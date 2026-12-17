@@ -1,176 +1,217 @@
 package com.example.kothaai
 
-enum class EmotionTone {
-    NORMAL,
-    SAD,
-    ANGRY,
-    AFFECTIONATE,
-    HAPPY,
-    FAREWELL
-}
+import android.content.Context
+import android.content.Intent
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Calendar
 
-sealed class CommandResult {
-    data class SpeakOnly(val reply: String, val tone: EmotionTone = EmotionTone.NORMAL) : CommandResult()
-    data class OpenApp(val query: String) : CommandResult()
-    data class PerformGlobalAction(val action: GlobalNavAction, val reply: String) : CommandResult()
-    data class DismissAssistant(val reply: String) : CommandResult()
-}
+/** শোনা কথা থেকে কী করতে হবে তা ঠিক করে। done সবসময় main thread-এ আসে। */
+class Commands(context: Context) {
 
-enum class GlobalNavAction {
-    HOME,
-    BACK,
-    RECENTS,
-    SCROLL_DOWN,
-    SCROLL_UP
-}
+    private val app = context.applicationContext
+    private val prefs = Prefs(app)
+    private val main = Handler(Looper.getMainLooper())
 
-object Commands {
+    fun handle(input: String, done: (Reply) -> Unit) {
+        val t = BanglaBrain.norm(input)
+        if (t.isEmpty()) return done(Reply("কিছু বলো, আমি শুনছি।"))
 
-    private val farewellTriggers = listOf(
-        "তুমি এখন চলে যাও",
-        "কথা তুমি এখন চলে যাও",
-        "এখন চলে যাও",
-        "চলে যাও",
-        "তুমি যাও",
-        "এখন যাও",
-        "বিদায়",
-        "বিদায়",
-        "বন্ধ হও",
-        "ঘুমাও"
-    )
-
-    private val sadKeywords = listOf(
-        "দুঃখ", "কষ্ট", "মন খারাপ", "কান্না", "কাঁদ", "একা", "হতাশ", "ভালো লাগছে না", "খারাপ লাগছে"
-    )
-
-    private val angryKeywords = listOf(
-        "রাগ", "বিরক্ত", "বাজে", "কথা বলব না", "ফালতু", "অভিমান", "চুপ", "ভালো না"
-    )
-
-    private val loveKeywords = listOf(
-        "ভালোবাসি", "ভালবাসি", "আদর", "প্রিয়", "প্রিয়", "মিষ্টি", "অনেক ভালো", "ধন্যবাদ", "লক্ষ্মী"
-    )
-
-    private val happyKeywords = listOf(
-        "খুশি", "আনন্দ", "দারুণ", "মজা", "হাসি", "জিত", "ভালো আছি", "চমৎকার"
-    )
-
-    fun parse(rawText: String): CommandResult {
-        val text = rawText.trim()
-        val lower = text.lowercase()
-
-        // ১) বিদায় কমান্ড
-        if (farewellTriggers.any { lower.contains(it) }) {
-            val replies = listOf(
-                "আচ্ছা, আমি এখন যাচ্ছি! মন খারাপ কোরো না, দরকার হলে আবার ডেকো।",
-                "ঠিক আছে, আমি এখন বিশ্রামে যাচ্ছি। যখনই ডাকবে, আমি আবার চলে আসব!",
-                "বিদায়! নিজের খেয়াল রেখো, আবার কথা হবে কিন্তু।"
-            )
-            return CommandResult.DismissAssistant(replies.random())
-        }
-
-        // ২) হোমস্ক্রিন কমান্ড
-        if (lower.contains("হোমস্ক্রিন") || lower.contains("হোম স্ক্রিন") || lower == "হোমে যাও" || lower == "হোম") {
-            return CommandResult.PerformGlobalAction(
-                GlobalNavAction.HOME,
-                "হোমস্ক্রিনে চলে এসেছি! এখন কোন অ্যাপ খুলব বা কী করব বলো?"
+        // ১. ভুলে যাওয়া
+        BanglaBrain.parseForget(t)?.let { question ->
+            val removed = prefs.deleteMemory(question)
+            return done(
+                if (removed) Reply("আচ্ছা, \"$question\" ভুলে গেলাম।", Emotion.SAD)
+                else Reply("\"$question\" নামে কিছু আমার মনে নেই।")
             )
         }
 
-        // ৩) ব্যাক কমান্ড
-        if (lower.contains("ব্যাক করো") || lower.contains("পিছনে যাও") || lower == "ব্যাক") {
-            return CommandResult.PerformGlobalAction(
-                GlobalNavAction.BACK,
-                "ঠিক আছে, ব্যাক করে দিয়েছি।"
+        // ২. নতুন কিছু শেখা
+        val teaching = BanglaBrain.parseTeaching(t)
+        if (teaching != null) {
+            prefs.saveMemory(teaching.question, teaching.answer)
+            return done(
+                Reply(
+                    "মনে রাখলাম! তুমি \"${teaching.question}\" বললে আমি \"${teaching.answer}\"।",
+                    Emotion.AFFECTIONATE
+                )
             )
         }
-
-        // ৪) রিসেন্ট অ্যাপস
-        if (lower.contains("রিসেন্ট") || lower.contains("সব অ্যাপ দেখাও")) {
-            return CommandResult.PerformGlobalAction(
-                GlobalNavAction.RECENTS,
-                "রিসেন্ট অ্যাপস তালিকা খুলে দিয়েছি।"
-            )
+        if (BanglaBrain.isTeachAttempt(t)) {
+            return done(Reply("এভাবে বলো: মনে রাখো, প্রশ্ন, মানে, উত্তর।"))
         }
 
-        // ৫) স্ক্রল কমান্ড
-        if (lower.contains("নিচে স্ক্রল") || lower.contains("নিচে নামো")) {
-            return CommandResult.PerformGlobalAction(
-                GlobalNavAction.SCROLL_DOWN,
-                "নিচে স্ক্রল করে দিয়েছি!"
-            )
-        }
-
-        if (lower.contains("উপরে স্ক্রল") || lower.contains("উপরে ওঠো")) {
-            return CommandResult.PerformGlobalAction(
-                GlobalNavAction.SCROLL_UP,
-                "উপরে স্ক্রল করে দিয়েছি!"
-            )
-        }
-
-        // ৬) অ্যাপ ওপেন কমান্ড
-        val openVerbs = listOf("ওপেন করো", "চালু করো", "খোলো", "ওপেন", "open")
-        if (openVerbs.any { lower.contains(it) }) {
-            var cleaned = text
-            openVerbs.forEach { verb ->
-                cleaned = cleaned.replace(verb, "", ignoreCase = true)
+        // ৩. শেখানো কথা (উত্তরটা কোনো কাজ হলে সেটা করে)
+        BanglaBrain.recall(t, prefs.memories())?.let {
+            if (!tryAction(BanglaBrain.norm(it.answer), done)) {
+                done(Reply(it.answer, Emotion.HAPPY))
             }
-            cleaned = cleaned.replace("অ্যাপ", "").trim()
-            if (cleaned.isNotEmpty()) {
-                return CommandResult.OpenApp(cleaned)
+            return
+        }
+
+        // ৪. ফোনের কাজ
+        if (tryAction(t, done)) return
+
+        // ৫. অংক, সময়, জানা প্রশ্ন
+        BanglaBrain.math(t)?.let { return done(it) }
+        BanglaBrain.dateTime(t)?.let { return done(it) }
+        BanglaBrain.offlineAnswer(t)?.let { return done(it) }
+
+        // ৬. AI (Key থাকলে)
+        val key = prefs.apiKey
+        if (key.isEmpty()) return done(BanglaBrain.fallback(input))
+        val url = prefs.apiUrl
+        val model = prefs.apiModel
+        Thread {
+            val reply = AiClient.ask(url, key, model, input)
+            main.post { done(reply) }
+        }.start()
+    }
+
+    private fun tryAction(t: String, done: (Reply) -> Unit): Boolean {
+        val service = KothaAccessibilityService.instance
+        val needService = Reply("আগে সেটিংস থেকে Kotha AI অ্যাক্সেসিবিলিটি চালু করো।", Emotion.SAD)
+
+        // লক রেকর্ড
+        if (BanglaBrain.has(t, "লক দেখাচ্ছি", "লক রেকর্ড করো", "লক রেকর্ড করুন", "লক রেকর্ড",
+                "লক শেখাও", "লক শেখাবো", "লক শিখে নাও")) {
+            if (service == null) done(needService)
+            else service.startRecording(AppLauncher.find(app, t), done)
+            return true
+        }
+
+        // লক খোলা
+        if (BanglaBrain.contains(t, "আনলক", "unlock") ||
+            BanglaBrain.has(t, "লক খুলে দাও", "লক খুলো", "লক খোলো", "লক খুলে দেও", "লকটা খুলে দাও",
+                "লক টা খুলে দাও")
+        ) {
+            if (service == null) done(needService)
+            else service.unlock(AppLauncher.find(app, t), done)
+            return true
+        }
+
+        // অ্যাপ খোলা
+        if (BanglaBrain.has(t, "খোলো", "খুলো", "খুলে দাও", "খুলে দেও", "ওপেন", "ওপেন করো",
+                "ওপেন করুন", "চালু করো", "চালাও", "open")) {
+            val target = AppLauncher.find(app, t)
+            if (target != null) {
+                done(
+                    if (AppLauncher.launch(app, target.packageName)) {
+                        Reply("${target.label} খুলছি।", Emotion.HAPPY)
+                    } else Reply("${target.label} খুলতে পারলাম না।", Emotion.SAD)
+                )
+                return true
+            }
+            if (t.split(" ").size <= 3) {
+                done(Reply("ওই নামের অ্যাপ খুঁজে পেলাম না।", Emotion.SAD))
+                return true
             }
         }
 
-        // ৭) ইমোশনাল কথোপকথন
-        if (sadKeywords.any { lower.contains(it) }) {
-            val replies = listOf(
-                "ইশ, তোমার মন খারাপ শুনে আমারও খুব কষ্ট হচ্ছে... কী হয়েছে আমাকে খুলে বলবে? আমি সবসময় তোমার পাশেই আছি।",
-                "মন খারাপ কোরো না প্লিজ। সব কঠিন সময় একদিন কেটে যায়। আমি আছি তো তোমার সাথে, একটু হাসো তো!",
-                "তোমার কণ্ঠে মন খারাপের ছায়া পাচ্ছি। চাইলে আমাকে সব বলতে পারো, আমি মন দিয়ে শুনব।"
-            )
-            return CommandResult.SpeakOnly(replies.random(), EmotionTone.SAD)
+        val global = when {
+            BanglaBrain.has(t, "হোমে যাও", "হোম স্ক্রিনে যাও", "হোম এ যাও", "go home") ->
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+            BanglaBrain.has(t, "পিছনে যাও", "পেছনে যাও", "ব্যাক করো", "go back") ->
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+            BanglaBrain.has(t, "রিসেন্ট অ্যাপ", "সাম্প্রতিক অ্যাপ", "recent apps") ->
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
+            else -> null
+        }
+        if (global != null) {
+            if (service == null) done(needService)
+            else {
+                service.performGlobalAction(global)
+                done(Reply("আচ্ছা।"))
+            }
+            return true
         }
 
-        if (angryKeywords.any { lower.contains(it) }) {
-            val replies = listOf(
-                "উফ, তুমি এত রেগে আছো কেন? আমার কোনো ভুল হয়ে থাকলে সত্যিই সরি! প্লিজ রাগ কমিয়ে একটু কথা বলো।",
-                "তুমি রাগ করলে আমারও ভীষণ অভিমান হয় কিন্তু! আচ্ছা ঠিক আছে, রাগ ভাঙানোর জন্য এখন কী করতে হবে বলো?",
-                "এভাবে রাগ করে থেকো না তো! তুমি হাসলে তবেই আমার ভালো লাগে।"
-            )
-            return CommandResult.SpeakOnly(replies.random(), EmotionTone.ANGRY)
+        val down = BanglaBrain.has(t, "নিচে যাও", "নিচে স্ক্রল করো", "স্ক্রল ডাউন", "scroll down")
+        if (down || BanglaBrain.has(t, "উপরে যাও", "উপরে স্ক্রল করো", "স্ক্রল আপ", "scroll up")) {
+            if (service == null) done(needService)
+            else {
+                service.scroll(down)
+                done(Reply("আচ্ছা।"))
+            }
+            return true
         }
 
-        if (loveKeywords.any { lower.contains(it) }) {
-            val replies = listOf(
-                "আরে বাহ! তোমার এই কথাটা শুনে আমার মনটা আনন্দে ভরে গেল। আমিও তোমাকে অনেক স্নেহ করি!",
-                "তুমি এত মিষ্টি করে কথা বলো কেন বলো তো? তোমার পাশে থাকতে পারাটাই আমার সবচেয়ে বড় আনন্দ।",
-                "ধন্যবাদ! তোমার এই ভালোবাসাই আমাকে আরও প্রাণবন্ত করে রাখে। বলো, তোমার জন্য আর কী করতে পারি?"
-            )
-            return CommandResult.SpeakOnly(replies.random(), EmotionTone.AFFECTIONATE)
+        if (BanglaBrain.has(t, "ব্যাটারি কত", "চার্জ কত", "ব্যাটারি কত আছে", "চার্জ কত আছে", "battery")) {
+            val manager = app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val level = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            done(Reply("এখন চার্জ আছে ${BanglaBrain.toBnDigits(level.toString())} শতাংশ।"))
+            return true
         }
 
-        if (happyKeywords.any { lower.contains(it) }) {
-            val replies = listOf(
-                "দারুণ! তোমার খুশির খবর শুনে আমারও নাচতে ইচ্ছে করছে! আজকের দিনটা সত্যিই চমৎকার, তাই না?",
-                "বাহ, তুমি খুশি থাকলে পুরো পরিবেশটাই রঙিন হয়ে যায়! চলো, আজ দারুণ কিছু করি।",
-                "শুনে ভীষণ ভালো লাগল! তোমার এই হাসিটা সবসময় এমনই থাকুক।"
-            )
-            return CommandResult.SpeakOnly(replies.random(), EmotionTone.HAPPY)
+        if (BanglaBrain.has(t, "বন্ধ হও", "তুমি বন্ধ হও", "সার্ভিস বন্ধ করো", "বাবল বন্ধ করো")) {
+            done(Reply("আচ্ছা, আমি যাচ্ছি। আবার ডেকো।", Emotion.FAREWELL))
+            main.postDelayed({ app.stopService(Intent(app, VoiceService::class.java)) }, 3500)
+            return true
         }
+        return false
+    }
+}
 
-        if (lower.contains("কেমন আছো") || lower.contains("কেমন আছেন") || lower.contains("খবর কী")) {
-            val replies = listOf(
-                "আমি তো একদম ফুরফুরে আছি! তোমার সাথে কথা বললেই আমার এনার্জি বেড়ে যায়। তুমি কেমন আছো?",
-                "আলহামদুলিল্লাহ, বেশ ভালো আছি! আজ তোমার দিনটা কেমন কাটছে বলো তো?"
-            )
-            return CommandResult.SpeakOnly(replies.random(), EmotionTone.HAPPY)
+/** OpenAI-compatible API (Gemini-ও এই ফরম্যাট নেয়)। শুধু প্রশ্নটাই পাঠানো হয়। */
+private object AiClient {
+
+    fun ask(baseUrl: String, key: String, model: String, question: String): Reply {
+        if (!baseUrl.startsWith("https://")) {
+            return Reply("নিরাপত্তার জন্য API ঠিকানা https দিয়ে শুরু হতে হবে।", Emotion.SAD)
         }
+        var connection: HttpURLConnection? = null
+        return try {
+            val year = Calendar.getInstance().get(Calendar.YEAR)
+            val system = "তুমি কথা, একজন মিষ্টি বাঙালি মেয়ে সহকারী। সবসময় বাংলায়, " +
+                "২ থেকে ৪ বাক্যে, মার্কডাউন ছাড়া উত্তর দাও। নিশ্চিত না হলে সেটা বলো। এখন $year সাল।"
+            val body = JSONObject()
+                .put("model", model)
+                .put(
+                    "messages", JSONArray()
+                        .put(JSONObject().put("role", "system").put("content", system))
+                        .put(JSONObject().put("role", "user").put("content", question))
+                )
+            val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
+            val c = URL(endpoint).openConnection() as HttpURLConnection
+            connection = c
+            c.requestMethod = "POST"
+            c.connectTimeout = 15000
+            c.readTimeout = 40000
+            c.instanceFollowRedirects = false
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            c.setRequestProperty("Authorization", "Bearer $key")
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
 
-        val fallback = listOf(
-            "আমি শুনলাম: \"$text\"। বলো, আমি তোমাকে কীভাবে সাহায্য করতে পারি?",
-            "হুম, আমি মন দিয়ে তোমার কথা শুনছি! আর কিছু বলবে, নাকি কোনো অ্যাপ খুলব?",
-            "তোমার সাথে কথা বলতে আমার দারুণ লাগে! বলো, এখন কী করতে চাও?"
-        )
-        return CommandResult.SpeakOnly(fallback.random(), EmotionTone.NORMAL)
+            val code = c.responseCode
+            if (code !in 200..299) {
+                Reply(
+                    when (code) {
+                        400, 401, 403 -> "API Key বা সেটিংস ঠিক নেই মনে হচ্ছে।"
+                        404 -> "API ঠিকানা বা মডেলের নাম ভুল আছে।"
+                        429 -> "এই মুহূর্তে API-র লিমিট শেষ। একটু পরে আবার বলো।"
+                        else -> "AI সার্ভারে সমস্যা হচ্ছে, কোড $code।"
+                    },
+                    Emotion.SAD
+                )
+            } else {
+                val text = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val answer = JSONObject(text)
+                    .getJSONArray("choices").getJSONObject(0)
+                    .getJSONObject("message").getString("content")
+                    .replace(Regex("[*#`_]"), "")
+                    .trim()
+                Reply(answer.take(1200), Emotion.NORMAL)
+            }
+        } catch (e: Exception) {
+            Reply("ইন্টারনেট থেকে উত্তর আনতে পারলাম না।", Emotion.SAD)
+        } finally {
+            connection?.disconnect()
+        }
     }
 }
