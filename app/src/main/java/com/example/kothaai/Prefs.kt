@@ -1,95 +1,223 @@
 package com.example.kothaai
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
-data class ChatEntry(
-    val sender: String,
-    val text: String,
-    val emotion: String,
-    val timestamp: Long
+/** রেকর্ড করা একটা ট্যাপ বা সোয়াইপ */
+data class Stroke(val delayMs: Long, val durationMs: Long, val points: List<Pair<Float, Float>>)
+
+data class GestureLock(
+    val strokes: List<Stroke>,
+    val screenWidth: Int,
+    val screenHeight: Int,
+    val signature: List<Int>     // লক স্ক্রিন চেনার চিহ্ন (হ্যাশ)
 )
 
-object Prefs {
-    private const val PREF_NAME = "kotha_ai_local_prefs"
-    private const val KEY_CHAT_HISTORY = "chat_history"
-    private const val KEY_BUBBLE_X = "bubble_x"
-    private const val KEY_BUBBLE_Y = "bubble_y"
-    private const val KEY_TTS_ENABLED = "tts_enabled"
+data class AppLock(
+    val packageName: String,     // যে অ্যাপের লক
+    val label: String,
+    val lockPackage: String,     // লক স্ক্রিনটা যে প্যাকেজ দেখায়
+    val pin: String?,
+    val gesture: GestureLock?
+)
 
-    fun isTtsEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_TTS_ENABLED, true)
+/** PIN, জেসচার আর API Key ফোনের Keystore দিয়ে এনক্রিপ্ট করা হয় */
+private object Secret {
+    private const val ALIAS = "kotha_ai_key"
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build()
+        )
+        return generator.generateKey()
     }
 
-    fun setTtsEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_TTS_ENABLED, enabled)
-            .apply()
+    fun encrypt(plain: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val data = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(data, Base64.NO_WRAP)
     }
 
-    fun saveBubblePosition(context: Context, x: Int, y: Int) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putInt(KEY_BUBBLE_X, x)
-            .putInt(KEY_BUBBLE_Y, y)
-            .apply()
+    fun decrypt(stored: String): String? = try {
+        val (iv, data) = stored.split(":", limit = 2)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE, key(),
+            GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP))
+        )
+        String(cipher.doFinal(Base64.decode(data, Base64.NO_WRAP)), Charsets.UTF_8)
+    } catch (e: Exception) {
+        null
     }
+}
 
-    fun getBubblePosition(context: Context): Pair<Int, Int> {
-        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        return Pair(prefs.getInt(KEY_BUBBLE_X, 40), prefs.getInt(KEY_BUBBLE_Y, 320))
-    }
+class Prefs(context: Context) {
 
-    fun saveChatEntry(context: Context, entry: ChatEntry) {
-        val list = getChatHistory(context).toMutableList()
-        list.add(entry)
-        val trimmed = list.takeLast(120)
-        val arr = JSONArray()
-        trimmed.forEach { item ->
-            val obj = JSONObject().apply {
-                put("sender", item.sender)
-                put("text", item.text)
-                put("emotion", item.emotion)
-                put("timestamp", item.timestamp)
-            }
-            arr.put(obj)
-        }
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_CHAT_HISTORY, arr.toString())
-            .apply()
-    }
+    private val sp = context.applicationContext
+        .getSharedPreferences("kotha_prefs", Context.MODE_PRIVATE)
 
-    fun getChatHistory(context: Context): List<ChatEntry> {
-        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_CHAT_HISTORY, null) ?: return emptyList()
-        return try {
-            val arr = JSONArray(raw)
-            val result = mutableListOf<ChatEntry>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                result.add(
-                    ChatEntry(
-                        sender = obj.optString("sender", "ai"),
-                        text = obj.optString("text", ""),
-                        emotion = obj.optString("emotion", "NORMAL"),
-                        timestamp = obj.optLong("timestamp", 0L)
-                    )
-                )
-            }
-            result
-        } catch (_: Exception) {
-            emptyList()
+    // ---------------- শেখানো স্মৃতি ----------------
+
+    fun memories(): List<Teaching> {
+        val array = JSONArray(sp.getString("memories", "[]"))
+        return (0 until array.length()).map {
+            val o = array.getJSONObject(it)
+            Teaching(o.getString("q"), o.getString("a"))
         }
     }
 
-    fun clearChatHistory(context: Context) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .remove(KEY_CHAT_HISTORY)
-            .apply()
+    fun saveMemory(question: String, answer: String) {
+        val q = BanglaBrain.norm(question)
+        val list = memories().filter { BanglaBrain.norm(it.question) != q } +
+            Teaching(question.trim(), answer.trim())
+        writeMemories(list)
+    }
+
+    fun deleteMemory(question: String): Boolean {
+        val q = BanglaBrain.norm(question)
+        val old = memories()
+        val new = old.filter { BanglaBrain.norm(it.question) != q }
+        writeMemories(new)
+        return new.size < old.size
+    }
+
+    private fun writeMemories(list: List<Teaching>) {
+        val array = JSONArray()
+        list.forEach { array.put(JSONObject().put("q", it.question).put("a", it.answer)) }
+        sp.edit().putString("memories", array.toString()).apply()
+    }
+
+    // ---------------- AI সেটিংস ----------------
+
+    var apiKey: String
+        get() = sp.getString("api_key", null)?.let { Secret.decrypt(it) } ?: ""
+        set(value) {
+            if (value.isBlank()) sp.edit().remove("api_key").apply()
+            else sp.edit().putString("api_key", Secret.encrypt(value.trim())).apply()
+        }
+
+    var apiUrl: String
+        get() = sp.getString("api_url", null) ?: DEFAULT_URL
+        set(value) = sp.edit().putString("api_url", value.trim().ifEmpty { DEFAULT_URL }).apply()
+
+    var apiModel: String
+        get() = sp.getString("api_model", null) ?: DEFAULT_MODEL
+        set(value) = sp.edit().putString("api_model", value.trim().ifEmpty { DEFAULT_MODEL }).apply()
+
+    var voiceName: String?
+        get() = sp.getString("voice_name", null)
+        set(value) = sp.edit().putString("voice_name", value).apply()
+
+    // ---------------- অ্যাপ লক ----------------
+
+    private fun lockJson() = JSONObject(sp.getString("locks", "{}") ?: "{}")
+
+    private fun writeLocks(o: JSONObject) = sp.edit().putString("locks", o.toString()).apply()
+
+    fun locks(): List<AppLock> {
+        val all = lockJson()
+        return all.keys().asSequence().map { pkg ->
+            val o = all.getJSONObject(pkg)
+            AppLock(
+                packageName = pkg,
+                label = o.optString("label", pkg),
+                lockPackage = o.optString("lockPackage", pkg),
+                pin = if (o.has("pin")) Secret.decrypt(o.getString("pin")) else null,
+                gesture = if (o.has("gesture")) {
+                    Secret.decrypt(o.getString("gesture"))?.let { parseGesture(it) }
+                } else null
+            )
+        }.toList()
+    }
+
+    /** নতুন PIN দিলে আগের জেসচার মুছে যায়, উল্টোটাও তাই */
+    fun savePin(packageName: String, label: String, pin: String) {
+        val all = lockJson()
+        all.put(
+            packageName,
+            JSONObject().put("label", label).put("lockPackage", packageName)
+                .put("pin", Secret.encrypt(pin))
+        )
+        writeLocks(all)
+    }
+
+    fun saveGesture(
+        packageName: String,
+        label: String,
+        lockPackage: String,
+        gesture: GestureLock
+    ) {
+        val strokes = JSONArray()
+        gesture.strokes.forEach { s ->
+            val points = JSONArray()
+            s.points.forEach { points.put(it.first.toDouble()).put(it.second.toDouble()) }
+            strokes.put(
+                JSONObject().put("delay", s.delayMs).put("duration", s.durationMs).put("p", points)
+            )
+        }
+        val json = JSONObject()
+            .put("w", gesture.screenWidth)
+            .put("h", gesture.screenHeight)
+            .put("sig", JSONArray(gesture.signature))
+            .put("strokes", strokes)
+        val all = lockJson()
+        all.put(
+            packageName,
+            JSONObject().put("label", label).put("lockPackage", lockPackage)
+                .put("gesture", Secret.encrypt(json.toString()))
+        )
+        writeLocks(all)
+    }
+
+    fun deleteLock(packageName: String) {
+        val all = lockJson()
+        all.remove(packageName)
+        writeLocks(all)
+    }
+
+    private fun parseGesture(text: String): GestureLock {
+        val o = JSONObject(text)
+        val array = o.getJSONArray("strokes")
+        val strokes = (0 until array.length()).map { i ->
+            val s = array.getJSONObject(i)
+            val p = s.getJSONArray("p")
+            Stroke(
+                s.getLong("delay"),
+                s.getLong("duration"),
+                (0 until p.length() step 2).map {
+                    p.getDouble(it).toFloat() to p.getDouble(it + 1).toFloat()
+                }
+            )
+        }
+        val sig = o.getJSONArray("sig")
+        return GestureLock(
+            strokes, o.getInt("w"), o.getInt("h"),
+            (0 until sig.length()).map { sig.getInt(it) }
+        )
+    }
+
+    companion object {
+        const val DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        const val DEFAULT_MODEL = "gemini-2.5-flash"
     }
 }
