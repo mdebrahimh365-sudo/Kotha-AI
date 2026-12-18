@@ -9,40 +9,93 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import java.util.Locale
 
 /** বাংলা নারী কণ্ঠে কথা বলা আর বাংলা শোনা। সব ফাংশন main thread থেকে ডাকতে হবে। */
 class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
+    companion object {
+        /** ফোনে ভয়েস চেনার সার্ভিসই নেই */
+        const val ERR_UNAVAILABLE = -1
+
+        private val MALE_MARKERS = listOf("standard-b", "standard-d", "wavenet-b", "wavenet-d")
+        private val FEMALE_MARKERS = listOf("standard-a", "standard-c", "wavenet-a", "wavenet-c")
+    }
+
+    private class Waiting(val callback: () -> Unit, val watchdog: Runnable)
+
     private val app = context.applicationContext
     private val prefs = Prefs(app)
     private val main = Handler(Looper.getMainLooper())
+    private val waiting = HashMap<String, Waiting>()
     private var ready = false
     private var failed = false
-    private var pending: Reply? = null
+    private var pending: Pair<Reply, (() -> Unit)?>? = null
     private var recognizer: SpeechRecognizer? = null
 
-    // Google TTS না থাকলে Android নিজেই ফোনের ডিফল্ট ইঞ্জিন নেয়
-    private val tts = TextToSpeech(app, this, "com.google.android.tts")
+    /** ফোনে বাংলা TTS ভাষা আসলেই আছে কি না (চালু হওয়ার পর সঠিক) */
+    var bengaliReady = false
+        private set
+
+    private val tts: TextToSpeech = TextToSpeech(app, this, googleEngineOrNull())
+
+    private fun googleEngineOrNull(): String? = try {
+        app.packageManager.getPackageInfo("com.google.android.tts", 0)
+        "com.google.android.tts"
+    } catch (e: Exception) {
+        null   // ফোনের ডিফল্ট ইঞ্জিন
+    }
 
     override fun onInit(status: Int) {
         main.post {
             if (status != TextToSpeech.SUCCESS) {
                 failed = true
+                pending?.second?.let { main.post(it) }
+                pending = null
                 return@post
             }
-            if (tts.setLanguage(Locale("bn", "BD")) < TextToSpeech.LANG_AVAILABLE) {
-                tts.setLanguage(Locale("bn", "IN"))
-            }
+            var result = tts.setLanguage(Locale("bn", "BD"))
+            if (result < TextToSpeech.LANG_AVAILABLE) result = tts.setLanguage(Locale("bn", "IN"))
+            bengaliReady = result >= TextToSpeech.LANG_AVAILABLE
             applyVoice()
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) = finished(utteranceId, true)
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) = finished(utteranceId, true)
+
+                override fun onError(utteranceId: String?, errorCode: Int) =
+                    finished(utteranceId, true)
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) =
+                    finished(utteranceId, !interrupted)
+            })
             ready = true
-            pending?.let { speak(it) }
+            pending?.let { speak(it.first, it.second) }
             pending = null
         }
     }
 
-    /** পুরুষ কণ্ঠ বাদ দিয়ে বাকিগুলো: নারী কণ্ঠ আগে, অফলাইন আগে, bn-BD আগে */
+    // ---------------- কণ্ঠ বাছাই ----------------
+
+    private fun parts(name: String) = name.lowercase(Locale.ROOT).split('-', '_', '#', '.', ' ')
+
+    private fun isFemale(name: String): Boolean {
+        val n = name.lowercase(Locale.ROOT).replace('_', '-')
+        return "female" in n || "f00" in n || FEMALE_MARKERS.any { it in n } ||
+            parts(n).any { it == "ban" || it == "bnf" }
+    }
+
+    private fun isMale(name: String): Boolean {
+        val n = name.lowercase(Locale.ROOT).replace('_', '-').replace("female", "")
+        return "male" in n || "m00" in n || MALE_MARKERS.any { it in n } ||
+            parts(n).any { it == "bab" || it == "bnm" }
+    }
+
+    /** পুরুষ কণ্ঠ বাদ; নারী কণ্ঠ আগে, তারপর অফলাইন, তারপর bn-BD */
     private fun candidates(): List<Voice> {
         val voices = try {
             tts.voices ?: emptySet()
@@ -61,25 +114,13 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             )
     }
 
-    private fun parts(name: String) = name.lowercase(Locale.ROOT).split('-', '_', '#', '.', ' ')
-
-    private fun isFemale(name: String): Boolean {
-        val n = name.lowercase(Locale.ROOT)
-        return "female" in n || "f00" in n || parts(n).any { it == "ban" || it == "bnf" }
-    }
-
-    private fun isMale(name: String): Boolean {
-        val n = name.lowercase(Locale.ROOT).replace("female", "")
-        return "male" in n || "m00" in n || parts(n).any { it == "bab" || it == "bnm" }
-    }
-
     private fun applyVoice() {
         val list = candidates()
         val chosen = list.firstOrNull { it.name == prefs.voiceName } ?: list.firstOrNull()
         if (chosen != null) tts.voice = chosen
     }
 
-    /** পরের কণ্ঠটা বেছে নিয়ে সেভ করে, নাম ফেরত দেয় */
+    /** পরের কণ্ঠ বেছে সেভ করে, নাম ফেরত দেয় */
     fun nextVoice(): String? {
         if (!ready) return null
         val list = candidates()
@@ -92,28 +133,79 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         return next.name
     }
 
-    fun speak(reply: Reply) {
-        if (failed) return
-        if (!ready) {
-            pending = reply
+    // ---------------- বলা ----------------
+
+    private fun finished(id: String?, run: Boolean) {
+        main.post {
+            val w = waiting.remove(id ?: return@post) ?: return@post
+            main.removeCallbacks(w.watchdog)
+            if (run) w.callback()
+        }
+    }
+
+    private fun dropWaiting() {
+        waiting.values.forEach { main.removeCallbacks(it.watchdog) }
+        waiting.clear()
+    }
+
+    /** onDone শুধু বলা শেষ হলে চলে; থামানো বা বদলে দেওয়া হলে চলে না */
+    fun speak(reply: Reply, onDone: (() -> Unit)? = null) {
+        if (failed) {
+            onDone?.let { main.post(it) }
             return
+        }
+        if (!ready) {
+            pending = reply to onDone
+            return
+        }
+        dropWaiting()
+        val id = "kotha-${System.nanoTime()}"
+        if (onDone != null) {
+            // TTS কখনো সাড়া না দিলে লুপ যেন আটকে না যায়
+            val watchdog = Runnable { finished(id, true) }
+            waiting[id] = Waiting(onDone, watchdog)
+            main.postDelayed(watchdog, 6000L + reply.text.length * 150L)
         }
         tts.setPitch(reply.emotion.pitch)
         tts.setSpeechRate(reply.emotion.rate)
-        tts.speak(reply.text, TextToSpeech.QUEUE_FLUSH, Bundle(), "kotha-${System.nanoTime()}")
+        val r = tts.speak(reply.text.take(3500), TextToSpeech.QUEUE_FLUSH, Bundle(), id)
+        if (r != TextToSpeech.SUCCESS) finished(id, true)
     }
 
-    fun listen(onStart: () -> Unit, onResult: (String) -> Unit, onFail: (String) -> Unit) {
+    fun stop() {
+        dropWaiting()
+        if (ready) tts.stop()
+    }
+
+    // ---------------- শোনা ----------------
+
+    fun cancelListening() {
+        val r = recognizer ?: return
+        recognizer = null
+        try {
+            r.cancel()
+            r.destroy()
+        } catch (e: Exception) {
+        }
+    }
+
+    fun listen(
+        onStart: () -> Unit,
+        onResult: (List<String>) -> Unit,
+        onFail: (message: String, code: Int) -> Unit
+    ) {
         if (!SpeechRecognizer.isRecognitionAvailable(app)) {
-            onFail("এই ফোনে ভয়েস চেনার সার্ভিস নেই। Google অ্যাপ আপডেট করো।")
+            onFail("এই ফোনে ভয়েস চেনার সার্ভিস নেই। Google অ্যাপ আপডেট করো।", ERR_UNAVAILABLE)
             return
         }
-        tts.stop()
-        recognizer?.destroy()
+        cancelListening()
         val r = SpeechRecognizer.createSpeechRecognizer(app)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = onStart()
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (recognizer === r) onStart()
+            }
+
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -122,6 +214,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             override fun onEvent(eventType: Int, params: Bundle?) {}
 
             override fun onError(error: Int) {
+                if (recognizer !== r) return
+                cancelListening()
                 onFail(
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
@@ -129,17 +223,24 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
                         SpeechRecognizer.ERROR_NETWORK,
                         SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "ভয়েস চিনতে ইন্টারনেট লাগছে।"
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "মাইক্রোফোনের অনুমতি দাও।"
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "মাইক্রোফোন এখন অন্য কাজে ব্যস্ত।"
                         else -> "শুনতে সমস্যা হলো (কোড $error)।"
-                    }
+                    },
+                    error
                 )
             }
 
             override fun onResults(results: Bundle?) {
-                val text = results
+                if (recognizer !== r) return
+                val list = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                if (text.isNullOrBlank()) onError(SpeechRecognizer.ERROR_NO_MATCH)
-                else onResult(text)
+                    ?.filter { it.isNotBlank() }
+                cancelListening()
+                if (list.isNullOrEmpty()) {
+                    onFail("শুনতে পেলাম না, আবার বলবে?", SpeechRecognizer.ERROR_NO_MATCH)
+                } else {
+                    onResult(list)
+                }
             }
         })
         r.startListening(
@@ -150,13 +251,14 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
                 )
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
         )
     }
 
     fun shutdown() {
-        recognizer?.destroy()
-        recognizer = null
+        cancelListening()
+        dropWaiting()
         tts.stop()
         tts.shutdown()
     }
