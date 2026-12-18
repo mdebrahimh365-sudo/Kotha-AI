@@ -68,10 +68,9 @@ object AppLauncher {
         return apps.firstOrNull { it.packageName == pkg }
     }
 
-    fun launch(context: Context, packageName: String): Boolean {
-        // অ্যাক্সেসিবিলিটি সার্ভিস থেকে চালু করলে ব্যাকগ্রাউন্ডেও আটকায় না
+    /** অ্যাক্সেসিবিলিটি সার্ভিস থেকে চালু করলে ব্যাকগ্রাউন্ডেও আটকায় না */
+    fun start(context: Context, intent: Intent): Boolean {
         val from = KothaAccessibilityService.instance ?: context
-        val intent = from.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             from.startActivity(intent)
@@ -79,5 +78,10 @@ object AppLauncher {
         } catch (e: Exception) {
             false
         }
+    }
+
+    fun launch(context: Context, packageName: String): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        return start(context, intent)
     }
 }
