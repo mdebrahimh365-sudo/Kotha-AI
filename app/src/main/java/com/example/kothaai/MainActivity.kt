@@ -1,6 +1,7 @@
 package com.example.kothaai
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -170,10 +172,13 @@ private fun KothaScreen(refresh: Int, onChanged: () -> Unit) {
                         if (!micOk) {
                             permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                         } else {
+                            // বাবলের লুপ কিছুক্ষণ থামে, নইলে দুটো একসাথে মাইক চাইবে
+                            VoiceService.instance?.pauseFor(20000)
+                            voice.stop()
                             voice.listen(
                                 onStart = { reply = Reply("শুনছি…") },
-                                onResult = { ask(it) },
-                                onFail = { reply = Reply(it, Emotion.SAD) }
+                                onResult = { ask(it.first()) },
+                                onFail = { message, _ -> reply = Reply(message, Emotion.SAD) }
                             )
                         }
                     }) { Text("🎤 বলো") }
@@ -212,13 +217,32 @@ private fun KothaScreen(refresh: Int, onChanged: () -> Unit) {
             }
 
             Section("🎀 কণ্ঠ") {
+                Text(
+                    "বাবল চালু থাকলে \"হেই কথা\" বলে ডাকো। কথা শেষ করতে বলো \"বিদায়\" বা \"থামো\"। " +
+                        "ফোনে বাংলা মেয়েলি কণ্ঠ না থাকলে নিচের বোতামে Google-এর বাংলা ভয়েস নামাও।",
+                    fontSize = 13.sp
+                )
+                OutlinedButton(onClick = {
+                    try {
+                        context.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                    } catch (e: ActivityNotFoundException) {
+                        try {
+                            context.startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                        } catch (e2: ActivityNotFoundException) {
+                            toast(context, "ভয়েস ডাউনলোডের স্ক্রিন এই ফোনে পেলাম না। Google TTS অ্যাপ আপডেট করো।")
+                        }
+                    }
+                }) { Text("🎙 বাংলা ভয়েস ইনস্টল করো") }
                 Text("পুরুষ কণ্ঠ শোনালে পরের কণ্ঠ বেছে নাও।")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         val name = voice.nextVoice()
-                        toast(context, name ?: "বাংলা কণ্ঠ নেই। Google TTS-এ বাংলা ভয়েস ডাউনলোড করো।")
+                        toast(context, name ?: "বাংলা কণ্ঠ পেলাম না। উপরের বোতামে বাংলা ভয়েস ইনস্টল করো।")
                     }) { Text("পরের কণ্ঠ") }
                     OutlinedButton(onClick = {
+                        if (!voice.bengaliReady) {
+                            toast(context, "ফোনে বাংলা TTS নেই বা এখনো চালু হয়নি। ভয়েস ইনস্টল করো।")
+                        }
                         voice.speak(Reply("আমি কথা। তোমার সাথে কথা বলতে খুব ভালো লাগে।", Emotion.AFFECTIONATE))
                     }) { Text("শুনে দেখো") }
                 }
