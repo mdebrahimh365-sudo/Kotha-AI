@@ -1,4 +1,3 @@
-
 package com.example.kothaai
 
 import android.content.Context
@@ -122,9 +121,7 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putString("api_url", value.trim().ifEmpty { DEFAULT_URL }).apply()
 
     var apiModel: String
-        get() = sp.getString("api_model", null)
-            ?.takeIf { it != "gemini-2.5-flash" && it != "gemini-2.5-pro" }   // ১ ডিসেম্বর ২০২৬-এ বন্ধ
-            ?: DEFAULT_MODEL
+        get() = sp.getString("api_model", null) ?: DEFAULT_MODEL
         set(value) = sp.edit().putString("api_model", value.trim().ifEmpty { DEFAULT_MODEL }).apply()
 
     var voiceName: String?
@@ -221,6 +218,6 @@ class Prefs(context: Context) {
 
     companion object {
         const val DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-        const val DEFAULT_MODEL = "gemini-3.8-flash"
+        const val DEFAULT_MODEL = "gemini-2.5-flash"
     }
 }
