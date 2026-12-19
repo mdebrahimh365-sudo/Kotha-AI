@@ -121,8 +121,42 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putString("api_url", value.trim().ifEmpty { DEFAULT_URL }).apply()
 
     var apiModel: String
-        get() = sp.getString("api_model", null) ?: DEFAULT_MODEL
+        get() = sp.getString("api_model", null)
+            ?.takeIf { it != "gemini-2.5-flash" && it != "gemini-2.5-pro" }   // ১ ডিসেম্বর ২০২৬-এ বন্ধ
+            ?: DEFAULT_MODEL
         set(value) = sp.edit().putString("api_model", value.trim().ifEmpty { DEFAULT_MODEL }).apply()
+
+    // ---------------- চেহারা, ব্যক্তিত্ব, বাড়তি সেটিংস ----------------
+
+    var isDarkMode: Boolean
+        get() = sp.getBoolean("dark_mode", true)
+        set(value) {
+            sp.edit().putBoolean("dark_mode", value).apply()
+            UiState.dark = value
+        }
+
+    var personality: Persona
+        get() = Persona.from(sp.getString("persona", null))
+        set(value) {
+            sp.edit().putString("persona", value.name).apply()
+            UiState.persona = value
+        }
+
+    /** true হলে AI প্রশ্নের ভাষাতেই উত্তর দেয় (বাংলা বা ইংরেজি) */
+    var bilingual: Boolean
+        get() = sp.getBoolean("bilingual", false)
+        set(value) {
+            sp.edit().putBoolean("bilingual", value).apply()
+            UiState.bilingual = value
+        }
+
+    var readNotifications: Boolean
+        get() = sp.getBoolean("read_notifications", false)
+        set(value) = sp.edit().putBoolean("read_notifications", value).apply()
+
+    var city: String
+        get() = sp.getString("city", "") ?: ""
+        set(value) = sp.edit().putString("city", value.trim()).apply()
 
     var voiceName: String?
         get() = sp.getString("voice_name", null)
@@ -218,6 +252,6 @@ class Prefs(context: Context) {
 
     companion object {
         const val DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_MODEL = "gemini-3-flash-preview"
     }
 }
