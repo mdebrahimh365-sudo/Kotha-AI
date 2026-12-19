@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -80,133 +81,6 @@ class KothaAccessibilityService : AccessibilityService() {
         return result
     }
 
-    /** স্ক্রিনের দৃশ্যমান লেখাগুলো সংগ্রহ করে */
-    fun visibleTexts(): List<String> = nodes()
-        .filter { it.isVisibleToUser }
-        .mapNotNull { it.text?.toString()?.trim() }
-        .filter { it.isNotEmpty() }
-
-    /** ব্যাকগ্রাউন্ড / রিসেন্ট অ্যাপ ক্লিয়ার করে */
-    fun clearRecents(done: (Reply) -> Unit) {
-        performGlobalAction(GLOBAL_ACTION_RECENTS)
-        main.postDelayed({
-            val targets = listOf(
-                "clear all", "close all", "সব মুছুন", "সব বন্ধ করুন",
-                "সব ক্লিয়ার করুন", "সব পরিষ্কার করুন"
-            ).map { BanglaBrain.norm(it) }
-
-            val clearBtn = nodes().firstOrNull { node ->
-                if (!node.isVisibleToUser) return@firstOrNull false
-                val txt = BanglaBrain.norm(label(node))
-                val id = node.viewIdResourceName?.lowercase() ?: ""
-                txt in targets ||
-                    "clear_all" in id ||
-                    "clearanimview" in id ||
-                    "btn_clear" in id
-            }
-            if (clearBtn != null) {
-                tap(clearBtn) { ok ->
-                    if (ok) done(Reply("ব্যাকগ্রাউন্ডের সব অ্যাপ আমি ক্লিয়ার করে দিয়েছি বস!", Emotion.HAPPY))
-                    else done(Reply("ক্লিয়ার বাটনে চাপ দিতে পারলাম না।", Emotion.SAD))
-                }
-            } else {
-                done(Reply("রিসেন্ট অ্যাপ খুলেছি, তবে ক্লিয়ার বাটন খুঁজে পেলাম না।", Emotion.SAD))
-            }
-        }, 800)
-    }
-
-    /** YouTube-এ প্রথম ভিডিওতে ট্যাপ করে */
-    fun playFirstYouTubeVideo() {
-        main.postDelayed({
-            val size = screenSize()
-            val path = Path().apply {
-                moveTo(size.x * 0.5f, size.y * 0.35f)
-                lineTo(size.x * 0.5f + 1f, size.y * 0.35f)
-            }
-            gesture(path, 60) {}
-        }, 2800)
-    }
-
-    /** WhatsApp-এ নির্দিষ্ট নাম খুঁজে মেসেজ পাঠায় */
-    fun sendWhatsAppMessage(name: String, message: String, done: (Reply) -> Unit) {
-        val waPkg = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
-            packageManager.getLaunchIntentForPackage(pkg) != null
-        } ?: return done(Reply("ফোনে হোয়াটসঅ্যাপ ইনস্টল করা নেই বস।", Emotion.SAD))
-
-        if (!AppLauncher.launch(this, waPkg)) {
-            return done(Reply("হোয়াটসঅ্যাপ খুলতে পারলাম না।", Emotion.SAD))
-        }
-
-        main.postDelayed({
-            val searchNode = nodes().firstOrNull { node ->
-                if (!node.isVisibleToUser) return@firstOrNull false
-                val lbl = BanglaBrain.norm(label(node))
-                val id = node.viewIdResourceName?.lowercase() ?: ""
-                "search" in lbl || "সার্চ" in lbl || "খুঁজুন" in lbl || "menuitem_search" in id
-            }
-            if (searchNode == null) {
-                return@postDelayed done(Reply("হোয়াটসঅ্যাপের সার্চ বাটন খুঁজে পেলাম না।", Emotion.SAD))
-            }
-            tap(searchNode) { tapped ->
-                if (!tapped) return@tap done(Reply("সার্চ বাটনে চাপ দিতে পারলাম না।", Emotion.SAD))
-                main.postDelayed({
-                    val edit = nodes().firstOrNull { it.isEditable && it.isVisibleToUser }
-                    if (edit == null) {
-                        return@postDelayed done(Reply("নাম লেখার ঘর পেলাম না।", Emotion.SAD))
-                    }
-                    val args = Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, name)
-                    }
-                    edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-
-                    main.postDelayed({
-                        val contactNode = nodes().firstOrNull { node ->
-                            if (!node.isVisibleToUser || node.isEditable) return@firstOrNull false
-                            val txt = BanglaBrain.norm(node.text?.toString() ?: "")
-                            txt.isNotEmpty() && BanglaBrain.norm(name) in txt
-                        }
-                        if (contactNode == null) {
-                            return@postDelayed done(Reply("হোয়াটসঅ্যাপে '$name' নামে কাউকে পেলাম না।", Emotion.SAD))
-                        }
-                        tap(contactNode) { openedChat ->
-                            if (!openedChat) return@tap done(Reply("চ্যাট খুলতে পারলাম না।", Emotion.SAD))
-                            main.postDelayed({
-                                val msgBox = nodes().firstOrNull { it.isEditable && it.isVisibleToUser }
-                                if (msgBox == null) {
-                                    return@postDelayed done(Reply("মেসেজ লেখার ঘর খুঁজে পেলাম না।", Emotion.SAD))
-                                }
-                                val msgArgs = Bundle().apply {
-                                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
-                                }
-                                msgBox.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, msgArgs)
-
-                                main.postDelayed({
-                                    val sendBtn = nodes().firstOrNull { node ->
-                                        if (!node.isVisibleToUser) return@firstOrNull false
-                                        val lbl = BanglaBrain.norm(label(node))
-                                        val id = node.viewIdResourceName?.lowercase() ?: ""
-                                        lbl == "send" || lbl == "পাঠান" || "send" in id
-                                    }
-                                    if (sendBtn != null) {
-                                        tap(sendBtn) { sent ->
-                                            if (sent) {
-                                                done(Reply("বস, অলরেডি $name-এর কাছে মেসেজ পাঠানো হয়ে গেছে!", Emotion.HAPPY))
-                                            } else {
-                                                done(Reply("সেন্ড বাটনে চাপ দিতে পারলাম না।", Emotion.SAD))
-                                            }
-                                        }
-                                    } else {
-                                        done(Reply("মেসেজ লিখেছি, কিন্তু সেন্ড বাটন খুঁজে পেলাম না।", Emotion.SAD))
-                                    }
-                                }, 500)
-                            }, 800)
-                        }
-                    }, 1200)
-                }, 700)
-            }
-        }, 1800)
-    }
-
     /** লক স্ক্রিন চেনার জন্য ভিউ আইডি আর লেখার হ্যাশ */
     private fun signature(): List<Int> = nodes()
         .filter { it.isVisibleToUser }
@@ -230,6 +104,7 @@ class KothaAccessibilityService : AccessibilityService() {
     fun startRecording(target: AppInfo?, done: (Reply) -> Unit, launched: Boolean = false) {
         if (overlay != null) return done(Reply("রেকর্ডিং তো চলছেই।"))
         val lockPackage = currentPackage()
+        // অ্যাপের নাম বলা হলে আর সেটা সামনে না থাকলে আগে খুলে নেওয়া হয়
         if (!launched && target != null && lockPackage != target.packageName && !isLocker(lockPackage)) {
             if (!AppLauncher.launch(this, target.packageName)) {
                 return done(Reply("${target.label} খুলতে পারলাম না।", Emotion.SAD))
@@ -440,6 +315,7 @@ class KothaAccessibilityService : AccessibilityService() {
         if (size.x != gesture.screenWidth || size.y != gesture.screenHeight) {
             return finish(Reply("স্ক্রিন ঘোরানো বা সাইজ বদলানো আছে, তাই চাপলাম না।", Emotion.SAD))
         }
+        // অ্যাপ আগে থেকেই খোলা থাকলে ভুল জায়গায় চাপ পড়া ঠেকায়
         if (gesture.signature.isNotEmpty()) {
             val now = signature().toSet()
             val same = gesture.signature.count { it in now }
@@ -451,7 +327,7 @@ class KothaAccessibilityService : AccessibilityService() {
     }
 
     private fun playStroke(lock: AppLock, strokes: List<Stroke>, index: Int, finish: (Reply) -> Unit) {
-        val success = Reply("${lock.label} এর লক খুলে দিলাম!", Emotion.HAPPY)
+        val success = Reply("${lock.label} এর লক খুলে দিলাম!", Emotion.HAPPY, Next.STANDBY)
         if (index >= strokes.size) return finish(success)
         val foreground = currentPackage()
         if (index > 0 && foreground != null && foreground != lock.lockPackage &&
@@ -487,8 +363,9 @@ class KothaAccessibilityService : AccessibilityService() {
     // ---------------- PIN বসানো ----------------
 
     private fun enterPin(pin: String, finish: (Reply) -> Unit) {
-        val done = Reply("লক খোলার PIN বসিয়ে দিলাম।", Emotion.HAPPY)
+        val done = Reply("লক খোলার PIN বসিয়ে দিলাম।", Emotion.HAPPY, Next.STANDBY)
 
+        // শুধু পাসওয়ার্ড ঘরেই লেখা হয়, অন্য কোনো ঘরে নয়
         val field = nodes().firstOrNull { it.isPassword && it.isEditable && it.isVisibleToUser }
         if (field != null) {
             val args = Bundle().apply {
@@ -522,6 +399,7 @@ class KothaAccessibilityService : AccessibilityService() {
         val keys = mutableMapOf<Char, AccessibilityNodeInfo>()
         nodes().filter { it.isVisibleToUser }.forEach { node ->
             val text = BanglaBrain.toAsciiDigits(label(node))
+            // "2" বা "2 ABC" দুটোই ধরা হয়
             if (text.matches(Regex("\\d(\\s+[A-Za-z]+)?"))) keys.putIfAbsent(text[0], node)
         }
         return keys
@@ -573,14 +451,345 @@ class KothaAccessibilityService : AccessibilityService() {
         return button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
+    // ---------------- অপেক্ষা করে খোঁজা ----------------
+
+    fun isBusy() = busy
+
+    fun foregroundPackage(): String? = currentPackage()
+
+    /** check কিছু পেলে (বা সময় শেষ হলে null নিয়ে) after ডাকে */
+    private fun <T : Any> waitFor(timeoutMs: Long, check: () -> T?, after: (T?) -> Unit) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        fun poll() {
+            val found = try {
+                check()
+            } catch (e: Exception) {
+                null
+            }
+            when {
+                found != null -> after(found)
+                SystemClock.uptimeMillis() >= deadline -> after(null)
+                else -> main.postDelayed({ poll() }, 400)
+            }
+        }
+        poll()
+    }
+
+    /** পড়ার ক্রমে (উপর থেকে নিচে) সব ভিউ */
+    private fun walk(limit: Int = 1500): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo) {
+            if (out.size >= limit) return
+            out.add(node)
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                visit(child)
+            }
+        }
+        rootInActiveWindow?.let { visit(it) }
+        return out
+    }
+
+    /** স্ক্রিনে দেখা যাচ্ছে এমন লেখা। পাসওয়ার্ড আর টাইপ করার ঘর বাদ। */
+    fun screenLines(): List<String> = walk()
+        .filter { it.isVisibleToUser && !it.isPassword && !it.isEditable }
+        .mapNotNull { (it.text ?: it.contentDescription)?.toString() }
+
+    private fun top(node: AccessibilityNodeInfo): Int {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        return r.top
+    }
+
+    // ---------------- ব্যাকগ্রাউন্ড অ্যাপ ক্লিয়ার ----------------
+
+    private val clearIds = listOf("clear_all", "clearanimview", "btn_clear_all")
+    private val clearWords = listOf(
+        "clear all", "close all", "dismiss all", "সব মুছুন", "সব বন্ধ করুন", "সব সাফ করুন",
+        "সবগুলো মুছুন", "সবগুলো বন্ধ করুন", "সব মুছে ফেলুন"
+    ).map { BanglaBrain.norm(it) }
+
+    private fun findClearAll(): AccessibilityNodeInfo? = nodes().firstOrNull { n ->
+        val id = n.viewIdResourceName?.lowercase() ?: ""
+        n.isVisibleToUser && (clearIds.any { it in id } || BanglaBrain.norm(label(n)) in clearWords)
+    }
+
+    fun clearRecents(done: (Reply) -> Unit) {
+        if (busy) return done(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।"))
+        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
+            return done(Reply("ফোন রিসেন্ট অ্যাপের স্ক্রিন খুলতে দিল না।", Emotion.SAD))
+        }
+        busy = true
+        val finish: (Reply) -> Unit = {
+            busy = false
+            done(it)
+        }
+        main.postDelayed({
+            waitFor(2500, { findClearAll() }) { button ->
+                if (button == null) {
+                    finish(
+                        Reply(
+                            "রিসেন্ট স্ক্রিনে ক্লিয়ার-অল বোতাম পেলাম না। হয়তো কোনো অ্যাপ খোলা নেই, " +
+                                "বা এই ফোন বোতামটা পড়তে দেয় না। তাই কিছু ক্লিয়ার করিনি।", Emotion.SAD
+                        )
+                    )
+                } else {
+                    tap(button) { ok ->
+                        finish(
+                            if (ok) Reply("ব্যাকগ্রাউন্ডের সব অ্যাপ আমি ক্লিয়ার করে দিয়েছি বস!", Emotion.HAPPY)
+                            else Reply("ক্লিয়ার-অল বোতামটা চাপতে পারলাম না।", Emotion.SAD)
+                        )
+                    }
+                }
+            }
+        }, 700)
+    }
+
+    // ---------------- হোয়াটসঅ্যাপে মেসেজ ----------------
+
+    private val waPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
+    private val sendWords = listOf("send", "পাঠান", "পাঠাও").map { BanglaBrain.norm(it) }
+
+    fun whatsAppPackage(): String? =
+        waPackages.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
+
+    private fun isMessageBox(n: AccessibilityNodeInfo): Boolean {
+        if (!n.isEditable || !n.isVisibleToUser) return false
+        val id = n.viewIdResourceName?.lowercase() ?: ""
+        val hint = BanglaBrain.norm(n.hintText?.toString() ?: "")
+        return id.endsWith(":id/entry") || hint.contains("message") ||
+            hint.contains(BanglaBrain.norm("মেসেজ")) || hint.contains(BanglaBrain.norm("বার্তা"))
+    }
+
+    private fun findSearch(): AccessibilityNodeInfo? {
+        val words = listOf("search", "সার্চ", "খুঁজুন", "অনুসন্ধান").map { BanglaBrain.norm(it) }
+        return nodes().firstOrNull { n ->
+            if (!n.isVisibleToUser || n.isEditable) return@firstOrNull false
+            val id = n.viewIdResourceName?.lowercase() ?: ""
+            val l = BanglaBrain.norm(label(n))
+            "search" in id || (l.length <= 40 && words.any { l.contains(it) })
+        }
+    }
+
+    private fun findSearchField(): AccessibilityNodeInfo? =
+        nodes().firstOrNull { it.isEditable && it.isVisibleToUser && !isMessageBox(it) }
+
+    private fun findContact(name: String): AccessibilityNodeInfo? {
+        val target = BanglaBrain.norm(name)
+        val rows = nodes().filter { it.isVisibleToUser && !it.isEditable && !it.isPassword }
+        val exact = rows.filter { BanglaBrain.norm(label(it)) == target }
+        val loose = rows.filter {
+            val l = BanglaBrain.norm(label(it))
+            l.contains(target) && l.length <= target.length + 25
+        }
+        return exact.ifEmpty { loose }.minByOrNull { top(it) }
+    }
+
+    private fun findSend(): AccessibilityNodeInfo? = nodes().firstOrNull { n ->
+        val id = n.viewIdResourceName?.lowercase() ?: ""
+        n.isVisibleToUser && !n.isEditable &&
+            (id.endsWith(":id/send") || BanglaBrain.norm(label(n)) in sendWords)
+    }
+
+    private fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /**
+     * প্রতিটা ধাপ যাচাই করে এগোয়। কোনো ধাপ না মিললে থামে, আর বলে মেসেজ যায়নি।
+     * "পাঠানো হয়েছে" বলা হয় শুধু বক্স খালি হয়ে যাওয়া দেখে।
+     */
+    fun sendWhatsApp(name: String, message: String, done: (Reply) -> Unit) {
+        if (busy) return done(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।"))
+        val pkg = whatsAppPackage()
+            ?: return done(Reply("এই ফোনে হোয়াটসঅ্যাপ খুঁজে পেলাম না।", Emotion.SAD))
+        busy = true
+        VoiceService.instance?.setBubbleVisible(false)
+        val finish: (Reply) -> Unit = {
+            busy = false
+            VoiceService.instance?.setBubbleVisible(true)
+            done(it)
+        }
+        fun fail(why: String) =
+            finish(Reply("$why তাই কোনো মেসেজ পাঠাইনি।", Emotion.SAD))
+
+        if (!AppLauncher.launch(this, pkg)) return fail("হোয়াটসঅ্যাপ খুলতে পারলাম না।")
+
+        waitFor(9000, { if (currentPackage() == pkg) true else null }) { opened ->
+            if (opened == null) return@waitFor fail("হোয়াটসঅ্যাপ সামনে আসেনি।")
+            main.postDelayed({
+                waOpenSearch(false) { search ->
+                    if (search == null) return@waOpenSearch fail("সার্চ বোতাম পেলাম না।")
+                    val typeName = {
+                        waitFor(3000, { findSearchField() }) { field ->
+                            if (field == null) return@waitFor fail("সার্চের ঘর খুলল না।")
+                            if (!setText(field, name)) return@waitFor fail("সার্চে নাম লিখতে পারলাম না।")
+                            main.postDelayed({ waPickContact(name, message, ::fail, finish) }, 1500)
+                        }
+                    }
+                    if (search.isEditable) typeName()
+                    else tap(search) { ok ->
+                        if (ok) typeName() else fail("সার্চ বোতাম চাপতে পারলাম না।")
+                    }
+                }
+            }, 800)
+        }
+    }
+
+    private fun waOpenSearch(retry: Boolean, after: (AccessibilityNodeInfo?) -> Unit) {
+        waitFor(5000, { findSearch() ?: findSearchField() }) { found ->
+            if (found != null || retry) {
+                after(found)
+            } else {
+                // হয়তো কোনো চ্যাটের ভেতরে আছি, একধাপ পিছনে গিয়ে আবার চেষ্টা
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                main.postDelayed({ waOpenSearch(true, after) }, 900)
+            }
+        }
+    }
+
+    private fun waPickContact(
+        name: String,
+        message: String,
+        fail: (String) -> Unit,
+        finish: (Reply) -> Unit
+    ) {
+        waitFor(5000, { findContact(name) }) { contact ->
+            if (contact == null) {
+                return@waitFor fail("\"$name\" নামে কোনো চ্যাট বা কনট্যাক্ট পেলাম না।")
+            }
+            tap(contact) { ok ->
+                if (!ok) return@tap fail("চ্যাটটা খুলতে পারলাম না।")
+                waitFor(6000, { nodes().firstOrNull { isMessageBox(it) } }) { box ->
+                    if (box == null) {
+                        return@waitFor fail("চ্যাট খুলেছে কিনা নিশ্চিত হতে পারিনি।")
+                    }
+                    val target = BanglaBrain.norm(name)
+                    val header = nodes().any {
+                        it.isVisibleToUser && !it.isEditable &&
+                            BanglaBrain.norm(label(it)).contains(target)
+                    }
+                    if (!header) return@waitFor fail("ঠিক ব্যক্তির চ্যাট খুলেছে কিনা নিশ্চিত হতে পারিনি।")
+                    if (!setText(box, message)) return@waitFor fail("মেসেজ লিখতে পারলাম না।")
+                    main.postDelayed({ waPressSend(name, message, finish) }, 500)
+                }
+            }
+        }
+    }
+
+    private fun waPressSend(name: String, message: String, finish: (Reply) -> Unit) {
+        waitFor(3000, { findSend() }) { send ->
+            if (send == null) {
+                return@waitFor finish(
+                    Reply(
+                        "মেসেজ লিখেছি, কিন্তু পাঠানোর বোতাম পেলাম না। পাঠানো হয়নি, " +
+                            "চ্যাটে গিয়ে নিজে চাপো।", Emotion.SAD
+                    )
+                )
+            }
+            tap(send) { ok ->
+                if (!ok) {
+                    return@tap finish(
+                        Reply("পাঠানোর বোতাম চাপতে পারলাম না। মেসেজ পাঠানো হয়নি।", Emotion.SAD)
+                    )
+                }
+                main.postDelayed({
+                    waitFor(2500, {
+                        val box = nodes().firstOrNull { isMessageBox(it) }
+                        if (box != null && box.text?.toString()?.contains(message) != true) true else null
+                    }) { cleared ->
+                        finish(
+                            if (cleared != null) {
+                                Reply("বস, অলরেডি $name-এর কাছে মেসেজ পাঠানো হয়ে গেছে!", Emotion.HAPPY)
+                            } else {
+                                Reply(
+                                    "পাঠানোর বোতাম চাপলাম, কিন্তু মেসেজ গেছে কিনা নিশ্চিত না। " +
+                                        "চ্যাটটা একবার দেখে নাও।"
+                                )
+                            }
+                        )
+                    }
+                }, 900)
+            }
+        }
+    }
+
+    // ---------------- স্ক্রিনের যেকোনো বোতামে ক্লিক ----------------
+
+    private val riskyWords = listOf(
+        "pay", "payment", "পেমেন্ট", "send money", "টাকা পাঠান", "টাকা পাঠাও", "transfer",
+        "ট্রান্সফার", "delete", "ডিলিট", "মুছুন", "buy now", "কিনুন", "purchase", "confirm order",
+        "uninstall", "আনইনস্টল", "factory reset", "ফ্যাক্টরি রিসেট"
+    ).map { BanglaBrain.norm(it) }
+
+    private fun isRisky(text: String): Boolean = riskyWords.any { text.contains(it) }
+
+    /** দৃশ্যমান লেখা বা বোতামের নাম মিলিয়ে চাপে। টাকা-পয়সা বা মুছে ফেলার বোতাম চাপে না। */
+    fun clickByText(target: String, done: (Reply) -> Unit) {
+        val wanted = BanglaBrain.norm(target)
+        if (currentPackage() == packageName) {
+            return done(Reply("আমার নিজের স্ক্রিনের বোতাম আমি চাপি না। যে অ্যাপে চাপবো সেটা খুলে বলো।"))
+        }
+        if (isRisky(wanted)) return done(riskyReply())
+        val rows = nodes().filter { it.isVisibleToUser && !it.isPassword }
+        val exact = rows.filter { BanglaBrain.norm(label(it)) == wanted }
+        val loose = rows.filter {
+            val l = BanglaBrain.norm(label(it))
+            l.contains(wanted) && l.length <= wanted.length + 20
+        }
+        val pick = exact.ifEmpty { loose }.minByOrNull { top(it) }
+            ?: return done(
+                Reply("\"$target\" লেখা বা বোতাম স্ক্রিনে পেলাম না। স্ক্রিনে যেমন লেখা আছে ঠিক তেমন বলো।", Emotion.SAD)
+            )
+        if (isRisky(BanglaBrain.norm(label(pick)))) return done(riskyReply())
+        tap(pick) { ok ->
+            done(
+                if (ok) Reply("\"$target\"-এ চাপ দিলাম।", Emotion.HAPPY)
+                else Reply("\"$target\" পেয়েছি, কিন্তু চাপতে পারলাম না।", Emotion.SAD)
+            )
+        }
+    }
+
+    private fun riskyReply() = Reply(
+        "নিরাপত্তার জন্য টাকা-পয়সা, কেনাকাটা বা মুছে ফেলার বোতাম আমি ভয়েসে চাপি না। এটা তুমি নিজে চাপো।",
+        Emotion.SAD
+    )
+
+    // ---------------- ইউটিউবের প্রথম ভিডিও ----------------
+
+    private fun findYouTubeResult(): AccessibilityNodeInfo? {
+        if (currentPackage() != "com.google.android.youtube") return null
+        val skip = listOf("shorts", "sponsored", "বিজ্ঞাপন", "advert", "ad ·").map { BanglaBrain.norm(it) }
+        return nodes()
+            .filter { n ->
+                val d = n.contentDescription?.toString() ?: ""
+                val l = BanglaBrain.norm(d)
+                n.isVisibleToUser && d.length > 25 && " - " in d && skip.none { l.contains(it) } &&
+                    top(n) > 200
+            }
+            .minByOrNull { top(it) }
+    }
+
+    fun tapFirstYouTubeResult(done: (Boolean) -> Unit) {
+        main.postDelayed({
+            waitFor(9000, { findYouTubeResult() }) { result ->
+                if (result == null) done(false) else tap(result) { ok -> done(ok) }
+            }
+        }, 2500)
+    }
+
     // ---------------- স্ক্রল ----------------
 
-    fun scroll(down: Boolean) {
+    fun scroll(down: Boolean, after: (Boolean) -> Unit) {
         val size = screenSize()
         val x = size.x / 2f
         val path = Path()
         path.moveTo(x, size.y * if (down) 0.75f else 0.3f)
         path.lineTo(x, size.y * if (down) 0.3f else 0.75f)
-        gesture(path, 300) {}
+        gesture(path, 300, after)
     }
 }
