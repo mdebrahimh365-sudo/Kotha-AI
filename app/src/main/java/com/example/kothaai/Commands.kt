@@ -1,346 +1,611 @@
 package com.example.kothaai
 
+import android.Manifest
+import android.accessibilityservice.AccessibilityService
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Calendar
-import java.util.concurrent.Executors
 
-/** কথা যা শুনবে তা বুঝে কাজ করে Reply দেয় */
+/**
+ * শোনা কথা থেকে কী করতে হবে তা ঠিক করে। done সবসময় main thread-এ আসে।
+ * কোনো কাজ সফল হয়েছে বলা হয় শুধু তখনই, যখন সত্যিই হয়েছে বলে যাচাই করা গেছে।
+ */
 class Commands(context: Context) {
 
     private val app = context.applicationContext
     private val prefs = Prefs(app)
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
 
-    private var pendingWhatsApp: WhatsAppRequest? = null
-    private var lastSearchQuery: String? = null
+    private sealed class Pending {
+        class Whatsapp(val req: WhatsAppRequest) : Pending()
+        class Call(val name: String, val number: String) : Pending()
+    }
 
-    private fun service(): KothaAccessibilityService? = KothaAccessibilityService.instance
+    private var pending: Pending? = null
+    private var pendingAt = 0L
+    private var pendingTries = 0
 
-    private fun needAccessibility() = Reply(
-        "এটার জন্য সেটিংস থেকে কথা AI-এর অ্যাক্সেসিবিলিটি চালু করতে হবে।",
-        Emotion.SAD
+    private val browsers = setOf(
+        "com.android.chrome", "com.chrome.beta", "com.google.android.googlequicksearchbox",
+        "com.sec.android.app.sbrowser", "org.mozilla.firefox", "org.mozilla.firefox_beta",
+        "org.mozilla.fenix", "com.brave.browser", "com.microsoft.emmx", "com.opera.browser",
+        "com.opera.mini.native", "com.UCMobile.intl", "com.kiwibrowser.browser",
+        "com.duckduckgo.mobile.android", "com.vivaldi.browser", "com.mi.globalbrowser",
+        "com.android.browser", "com.huawei.browser"
     )
 
-    fun handle(candidates: List<String>, done: (Reply) -> Unit) {
-        val text = candidates.firstOrNull { it.isNotBlank() }?.trim() ?: return
-        handle(text, done)
-    }
+    private fun needService() =
+        Reply("বস, এটা করতে আগে সেটিংস থেকে Kotha AI অ্যাক্সেসিবিলিটি চালু করতে হবে।", Emotion.SAD)
 
-    fun handle(rawText: String, done: (Reply) -> Unit) {
-        val text = rawText.trim()
-        if (text.isEmpty()) return
+    fun handle(input: String, done: (Reply) -> Unit) {
+        val t = BanglaBrain.norm(input)
+        if (t.isEmpty()) return done(Reply("কিছু বলো, আমি শুনছি।"))
+        UiState.orb = OrbState.THINKING
+        val persona = prefs.personality
 
-        // ১. WhatsApp-এ মেসেজ পাঠানোর নিশ্চিতকরণ অপেক্ষা
-        pendingWhatsApp?.let { req ->
-            pendingWhatsApp = null
-            when {
-                BanglaBrain.isYes(text) -> sendWhatsApp(req, done)
-                BanglaBrain.isNo(text) -> done(Reply("আচ্ছা বস, মেসেজটা পাঠাইনি।", Emotion.NORMAL))
-                else -> {
-                    // নতুন কোনো প্রশ্ন বা কমান্ড বললে সেটাই চালানো হয়
-                    route(text, done)
-                }
-            }
-            return
-        }
+        // ০. হোয়াটসঅ্যাপ বা কলের অনুমতির উত্তর
+        if (answerPending(t, done)) return
 
-        route(text, done)
-    }
-
-    private fun route(text: String, done: (Reply) -> Unit) {
-        val t = BanglaBrain.norm(text)
-
-        // ২. বিদায়
-        if (BanglaBrain.isFarewell(text)) {
-            return done(BanglaBrain.farewellReply())
-        }
-
-        // ৩. শেখানো স্মৃতি সংরক্ষণ ও মোছা
-        BanglaBrain.parseForget(text)?.let { target ->
-            val removed = prefs.deleteMemory(target)
+        // ১. ভুলে যাওয়া
+        BanglaBrain.parseForget(t)?.let { question ->
+            val removed = prefs.deleteMemory(question)
             return done(
-                if (removed) Reply("আচ্ছা, \"$target\" কথাটা ভুলে গেলাম।", Emotion.HAPPY)
-                else Reply("\"$target\" নামে তো কিছু শেখানো ছিল না।", Emotion.SAD)
+                if (removed) Reply("আচ্ছা, \"$question\" ভুলে গেলাম।", Emotion.SAD)
+                else Reply("\"$question\" নামে কিছু আমার মনে নেই।")
             )
         }
 
-        if (BanglaBrain.isTeachAttempt(text)) {
-            val teaching = BanglaBrain.parseTeaching(text)
-            return if (teaching != null) {
-                prefs.saveMemory(teaching.question, teaching.answer)
-                done(
-                    Reply(
-                        "মনে রাখলাম! তুমি \"${teaching.question}\" বললে আমি \"${teaching.answer}\" বলবো।",
-                        Emotion.AFFECTIONATE
-                    )
-                )
-            } else {
-                done(
-                    Reply(
-                        "কী মনে রাখবো ঠিক বুঝিনি। এভাবে বলো: মনে রাখো প্রশ্ন মানে উত্তর।",
-                        Emotion.SAD
-                    )
-                )
-            }
-        }
-
-        // ৪. আগে থেকে শেখানো স্মৃতি মনে করা (সব কিছুর আগে)
-        BanglaBrain.recall(text, prefs.memories())?.let { memory ->
-            return done(Reply(memory.answer, Emotion.HAPPY))
-        }
-
-        // ৫. WhatsApp মেসেজ অনুরোধ
-        BanglaBrain.parseWhatsApp(text)?.let { req ->
-            if (req.message.isEmpty()) {
-                return done(
-                    Reply(
-                        "${req.name}-কে কী মেসেজ পাঠাবে সেটাও একসাথে বলো, যেমন: হোয়াটসঅ্যাপে ${req.name}-কে কেমন আছো লিখে পাঠাও।",
-                        Emotion.NORMAL
-                    )
-                )
-            }
-            pendingWhatsApp = req
+        // ২. নতুন কিছু শেখা
+        val teaching = BanglaBrain.parseTeaching(t)
+        if (teaching != null) {
+            prefs.saveMemory(teaching.question, teaching.answer)
             return done(
                 Reply(
-                    "বস, তুমি কি ${req.name}-এর কাছে '${req.message}' মেসেজটি পাঠাতে চাও?",
-                    Emotion.AFFECTIONATE,
-                    Next.LISTEN
+                    "মনে রাখলাম! তুমি \"${teaching.question}\" বললে আমি \"${teaching.answer}\"।",
+                    Emotion.AFFECTIONATE
                 )
             )
         }
-
-        // ৬. YouTube সার্চ ও ভিডিও চালানো
-        BanglaBrain.parseYouTube(text)?.let { req ->
-            return openYouTube(req, done)
+        if (BanglaBrain.isTeachAttempt(t)) {
+            return done(Reply("এভাবে বলো: মনে রাখো, প্রশ্ন, মানে, উত্তর।"))
         }
 
-        // ৭. ব্যাকগ্রাউন্ড / রিসেন্ট অ্যাপ ক্লিয়ার করা
-        if (BanglaBrain.isClearRecents(text)) {
-            val s = service() ?: return done(needAccessibility())
-            return s.clearRecents(done)
-        }
-
-        // ৮. স্ক্রল করা
-        if (BanglaBrain.has(t, "নিচে নামো", "নিচে যাও", "স্ক্রল ডাউন", "scroll down")) {
-            val s = service() ?: return done(needAccessibility())
-            s.scroll(true)
-            return done(Reply("নিচে নামলাম।"))
-        }
-        if (BanglaBrain.has(t, "উপরে ওঠো", "উপরে যাও", "স্ক্রল আপ", "scroll up")) {
-            val s = service() ?: return done(needAccessibility())
-            s.scroll(false)
-            return done(Reply("উপরে উঠলাম।"))
-        }
-
-        // ৯. লক শেখানো ও লক খোলা
-        if (BanglaBrain.contains(t, "লক দেখাচ্ছি", "লক রেকর্ড", "লক শেখাও")) {
-            val s = service() ?: return done(needAccessibility())
-            val target = AppLauncher.find(app, text)
-            return s.startRecording(target, done)
-        }
-        if (BanglaBrain.contains(t, "লক খুলে", "লক খোলো", "আনলক", "unlock")) {
-            val s = service() ?: return done(needAccessibility())
-            val target = AppLauncher.find(app, text)
-            return s.unlock(target, done)
-        }
-
-        // ১০. স্ক্রিনের লেখা পড়ে শোনানো
-        if (BanglaBrain.isReadAloud(text)) {
-            return readCurrentScreen(lastSearchQuery ?: text, done)
-        }
-
-        // ১১. গুগল সার্চ বা লাইভ তথ্য (খবর, আবহাওয়া, দাম)
-        val googleQuery = BanglaBrain.parseGoogleSearch(text) ?: BanglaBrain.liveQuery(text)
-        if (googleQuery != null) {
-            return searchGoogleAndRead(googleQuery, done)
-        }
-
-        // ১২. অ্যাপ খোলা ("ইউটিউব খোলো", "ফেসবুক ওপেন করো")
-        if (BanglaBrain.contains(t, "খোলো", "খুলে দাও", "চালু করো", "ওপেন", "open")) {
-            val target = AppLauncher.find(app, text)
-            if (target != null) {
-                return if (AppLauncher.launch(app, target.packageName)) {
-                    done(Reply("${target.label} খুলছি।", Emotion.HAPPY, Next.WAIT))
-                } else {
-                    done(Reply("${target.label} খুলতে পারলাম না।", Emotion.SAD))
-                }
-            }
-        }
-
-        // ১৩. গণিত
-        BanglaBrain.math(text)?.let { return done(it) }
-
-        // ১৪. সময়, তারিখ ও বার
-        BanglaBrain.dateTime(text)?.let { return done(it) }
-
-        // ১৫. বিল্ট-ইন সাধারণ জ্ঞান ও কথোপকথন
-        BanglaBrain.offlineAnswer(text)?.let { return done(it) }
-
-        // ১৬. ঐচ্ছিক AI Key সেট করা থাকলে সেখান থেকে উত্তর আনা
-        val key = prefs.apiKey
-        if (key.isNotBlank()) {
-            val url = prefs.apiUrl
-            val model = prefs.apiModel
-            worker.execute {
-                val reply = AiClient.ask(url, key, model, text, null)
-                main.post { done(reply) }
+        // ৩. শেখানো স্মৃতি সবার আগে: অন্য কোনো নিয়ম বা AI-এর আগে
+        BanglaBrain.recall(t, prefs.memories())?.let {
+            if (!act(it.answer, BanglaBrain.norm(it.answer), done)) {
+                done(Reply(it.answer, Emotion.HAPPY))
             }
             return
         }
 
-        // ১৭. কিছু না মিললে ফলব্যাক
-        done(BanglaBrain.fallback(text))
+        // ৪. বিদায়
+        if (BanglaBrain.isFarewell(t)) return done(BanglaBrain.farewellReply(persona))
+
+        // ৫. ফোনের কাজ
+        if (act(input, t, done)) return
+
+        // ৬. অংক, সময়, মনের কথা, আবহাওয়া, আজকের খবর, জানা প্রশ্ন
+        BanglaBrain.math(t)?.let { return done(it) }
+        BanglaBrain.dateTime(t)?.let { return done(it) }
+        BanglaBrain.emotionReply(t, persona)?.let { return done(it) }
+        if (BanglaBrain.isPlainWeather(t)) return weather(done)
+        BanglaBrain.liveQuery(t)?.let { return googleSearch(it, done) }
+        BanglaBrain.offlineAnswer(t)?.let { return done(it) }
+
+        // ৭. AI (Key থাকলে), না থাকলে সৎভাবে "জানি না"
+        val key = prefs.apiKey
+        if (key.isEmpty()) return done(BanglaBrain.fallback(input))
+        val url = prefs.apiUrl
+        val model = prefs.apiModel
+        val bilingual = prefs.bilingual
+        Thread {
+            val reply = AiClient.ask(url, key, model, input, null, persona, bilingual)
+            main.post { done(reply) }
+        }.start()
     }
 
-    // ---------------- YouTube ----------------
+    private fun weather(done: (Reply) -> Unit) {
+        val city = prefs.city
+        if (city.isBlank()) {
+            return done(Reply("আবহাওয়া বলতে সেটিংসে তোমার শহরের নাম দাও।", Emotion.SAD))
+        }
+        Thread {
+            val w = PhoneTools.fetchWeather(city)
+            main.post {
+                done(
+                    if (w == null) Reply("এখন আবহাওয়ার তথ্য আনতে পারলাম না। ইন্টারনেট আর শহরের নাম দেখো।", Emotion.SAD)
+                    else Reply("$city এ এখন ${w.summary()}। তথ্য Open-Meteo থেকে।", Emotion.NORMAL)
+                )
+            }
+        }.start()
+    }
 
-    private fun openYouTube(req: YouTubeRequest, done: (Reply) -> Unit) {
-        val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
-            setPackage("com.google.android.youtube")
-            putExtra(SearchManager.QUERY, req.query)
+    // ---------------- হোয়াটসঅ্যাপ ----------------
+
+    private fun answerPending(t: String, done: (Reply) -> Unit): Boolean {
+        val req = pending ?: return false
+        if (SystemClock.elapsedRealtime() - pendingAt > 120_000) {
+            pending = null
+            return false
         }
-        val webIntent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(req.query))
-        )
-        val opened = AppLauncher.start(app, searchIntent) || AppLauncher.start(app, webIntent)
-        if (!opened) {
-            return done(Reply("ইউটিউব খুলতে পারলাম না বস।", Emotion.SAD))
+        return when {
+            BanglaBrain.isYes(t) -> {
+                pending = null
+                when (req) {
+                    is Pending.Whatsapp -> sendWhatsApp(req.req, done)
+                    is Pending.Call -> placeCall(req.number, done)
+                }
+                true
+            }
+            BanglaBrain.isNo(t) -> {
+                pending = null
+                done(
+                    Reply(
+                        if (req is Pending.Call) "ঠিক আছে বস, কল করছি না।"
+                        else "ঠিক আছে বস, মেসেজটা পাঠাচ্ছি না।"
+                    )
+                )
+                true
+            }
+            ++pendingTries >= 2 -> {
+                pending = null
+                false
+            }
+            else -> {
+                done(Reply("বুঝতে পারিনি বস। করবো কি? হ্যাঁ বা না বলো।"))
+                true
+            }
         }
-        if (req.autoPlay) {
-            service()?.playFirstYouTubeVideo()
+    }
+
+    private fun askWhatsApp(req: WhatsAppRequest, done: (Reply) -> Unit) {
+        val service = KothaAccessibilityService.instance ?: return done(needService())
+        if (service.whatsAppPackage() == null) {
+            return done(Reply("এই ফোনে হোয়াটসঅ্যাপ খুঁজে পেলাম না।", Emotion.SAD))
         }
+        if (req.message.isBlank()) {
+            return done(
+                Reply(
+                    "${req.name}-কে কী লিখে পাঠাবো? পুরোটা একসাথে বলো, যেমন: " +
+                        "হোয়াটসঅ্যাপে ${req.name}-কে আমি আসছি লিখে পাঠাও।"
+                )
+            )
+        }
+        pending = Pending.Whatsapp(req)
+        pendingAt = SystemClock.elapsedRealtime()
+        pendingTries = 0
         done(
             Reply(
-                "ঠিক আছে বস, ইউটিউবে তোমার পছন্দের '${req.query}' খুঁজে দিচ্ছি!",
-                Emotion.HAPPY,
-                Next.WAIT
+                "বস, তুমি কি ${req.name}-এর কাছে '${req.message}' মেসেজটি পাঠাতে চাও?",
+                Emotion.AFFECTIONATE
             )
         )
     }
 
-    // ---------------- WhatsApp ----------------
-
     private fun sendWhatsApp(req: WhatsAppRequest, done: (Reply) -> Unit) {
-        val s = service() ?: return done(needAccessibility())
-        s.sendWhatsAppMessage(req.name, req.message, done)
+        val service = KothaAccessibilityService.instance ?: return done(needService())
+        if (service.isBusy()) return done(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে। একটু পরে আবার বলো।"))
+        done(Reply("আচ্ছা বস, পাঠাচ্ছি। একটু অপেক্ষা করো।", Emotion.AFFECTIONATE, Next.WAIT))
+        service.sendWhatsApp(req.name, req.message, done)
     }
 
-    // ---------------- Google Search & Screen Reader ----------------
+    // ---------------- ফোন কল ----------------
 
-    private fun searchGoogleAndRead(query: String, done: (Reply) -> Unit) {
-        lastSearchQuery = query
-        val url = "https://www.google.com/search?q=" + Uri.encode(query)
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        if (!AppLauncher.start(app, intent)) {
-            return done(Reply("ব্রাউজার খুলতে পারলাম না।", Emotion.SAD))
+    private fun spokenNumber(number: String) =
+        BanglaBrain.toBnDigits(number).toCharArray().joinToString(" ")
+
+    private fun askCall(target: String, done: (Reply) -> Unit) {
+        val number = BanglaBrain.phoneNumber(target)
+        if (number != null) return confirmCall(number, number, 0, done)
+        if (!PhoneTools.has(app, Manifest.permission.READ_CONTACTS)) {
+            return done(
+                Reply(
+                    "কনট্যাক্ট থেকে নাম খুঁজতে সেটিংস ট্যাবে কনট্যাক্টের অনুমতি দাও। " +
+                        "নম্বর বললে অনুমতি ছাড়াই ডায়াল করতে পারি।", Emotion.SAD
+                )
+            )
         }
-        val s = service()
-        if (s == null) {
-            return done(Reply("গুগলে '$query' খুঁজে দিলাম। পড়ে শোনাতে চাইলে অ্যাক্সেসিবিলিটি চালু করো।"))
-        }
-        main.postDelayed({
-            readCurrentScreen(query, done)
-        }, 3200)
+        Thread {
+            val matches = PhoneTools.findContacts(app, target)
+            main.post {
+                if (matches.isEmpty()) {
+                    done(Reply("\"$target\" নামে কোনো কনট্যাক্ট পেলাম না।", Emotion.SAD))
+                } else {
+                    confirmCall(matches[0].name, matches[0].number, matches.size - 1, done)
+                }
+            }
+        }.start()
     }
 
-    private fun readCurrentScreen(question: String, done: (Reply) -> Unit) {
-        val s = service() ?: return done(needAccessibility())
-        val rawLines = s.visibleTexts()
-        val lines = BanglaBrain.cleanPageLines(rawLines)
+    private fun confirmCall(name: String, number: String, others: Int, done: (Reply) -> Unit) {
+        pending = Pending.Call(name, number)
+        pendingAt = SystemClock.elapsedRealtime()
+        pendingTries = 0
+        val extra = if (others > 0) " আরও ${BanglaBrain.toBnDigits(others.toString())}টা মিল আছে, প্রথমটা নিলাম।" else ""
+        done(
+            Reply(
+                "বস, $name-কে (${spokenNumber(number)}) কল দেবো?$extra হ্যাঁ বা না বলো।",
+                Emotion.AFFECTIONATE
+            )
+        )
+    }
+
+    private fun placeCall(number: String, done: (Reply) -> Unit) {
+        val granted = PhoneTools.has(app, Manifest.permission.CALL_PHONE)
+        val uri = Uri.parse("tel:" + Uri.encode(number))
+        val started = AppLauncher.start(
+            app, Intent(if (granted) Intent.ACTION_CALL else Intent.ACTION_DIAL, uri)
+        )
+        done(
+            when {
+                !started -> Reply("ফোনের ডায়ালার খুলতে পারলাম না।", Emotion.SAD)
+                granted -> Reply("কল লাগাচ্ছি।", Emotion.HAPPY, Next.STANDBY)
+                else -> Reply(
+                    "ডায়ালারে নম্বরটা বসিয়ে দিলাম, কল বোতামটা তুমি চাপো। সরাসরি কলের জন্য সেটিংসে কলের অনুমতি দাও।",
+                    Emotion.NORMAL, Next.STANDBY
+                )
+            }
+        )
+    }
+
+    // ---------------- ইউটিউব ----------------
+
+    private fun youtube(req: YouTubeRequest, done: (Reply) -> Unit) {
+        val pm = app.packageManager
+        val yt = "com.google.android.youtube"
+        var opened = false
+        if (pm.getLaunchIntentForPackage(yt) != null) {
+            opened = AppLauncher.start(
+                app,
+                Intent(Intent.ACTION_SEARCH).setPackage(yt).putExtra(SearchManager.QUERY, req.query)
+            )
+        }
+        if (!opened) {
+            val web = "https://www.youtube.com/results?search_query=" +
+                URLEncoder.encode(req.query, "UTF-8")
+            opened = AppLauncher.start(app, Intent(Intent.ACTION_VIEW, Uri.parse(web)))
+        }
+        if (!opened) return done(Reply("ইউটিউব বা ব্রাউজার খুলতে পারলাম না।", Emotion.SAD))
+
+        val searching = Reply("ঠিক আছে বস, ইউটিউবে তোমার পছন্দের ভিডিও খুঁজে দিচ্ছি!", Emotion.HAPPY)
+        val service = KothaAccessibilityService.instance
+        when {
+            !req.autoPlay -> done(searching.copy(next = Next.STANDBY))
+            service == null -> done(
+                Reply(
+                    "ইউটিউবে খুঁজে দিলাম, কিন্তু প্রথম ভিডিও নিজে চালাতে হবে। নিজে চালু করতে " +
+                        "অ্যাক্সেসিবিলিটি দরকার।",
+                    Emotion.NORMAL, Next.STANDBY
+                )
+            )
+            else -> {
+                done(searching.copy(next = Next.WAIT))
+                service.tapFirstYouTubeResult { tapped ->
+                    done(
+                        if (tapped) Reply("প্রথম ভিডিওটা চালু করে দিলাম।", Emotion.HAPPY, Next.STANDBY)
+                        else Reply(
+                            "ফলাফল খুলেছি, তবে প্রথম ভিডিওটা নিজে বেছে নাও।",
+                            Emotion.NORMAL, Next.STANDBY
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // ---------------- গুগল সার্চ ও স্ক্রিন পড়া ----------------
+
+    private fun googleSearch(query: String, done: (Reply) -> Unit) {
+        val url = "https://www.google.com/search?q=" + URLEncoder.encode(query, "UTF-8")
+        if (!AppLauncher.start(app, Intent(Intent.ACTION_VIEW, Uri.parse(url)))) {
+            return done(Reply("গুগল খুলতে পারলাম না। ফোনে ব্রাউজার আছে তো?", Emotion.SAD))
+        }
+        if (KothaAccessibilityService.instance == null) {
+            return done(
+                Reply(
+                    "গুগলে খুঁজে দিলাম। পড়ে শোনাতে হলে অ্যাক্সেসিবিলিটি চালু করতে হবে।",
+                    Emotion.NORMAL, Next.STANDBY
+                )
+            )
+        }
+        done(Reply("গুগলে খুঁজছি, একটু অপেক্ষা করো।", Emotion.NORMAL, Next.WAIT))
+        main.postDelayed({ readPage(query, 2, done) }, 3000)
+    }
+
+    /** ব্রাউজারের পাতা থেকে লেখা তুলে ২-৩ বাক্যে শোনায়। অন্য অ্যাপের স্ক্রিন পড়ে না। */
+    private fun readPage(query: String?, attempts: Int, done: (Reply) -> Unit) {
+        val service = KothaAccessibilityService.instance ?: return done(needService())
+        val pkg = service.foregroundPackage()
+        if (pkg == app.packageName) {
+            return done(
+                Reply("আমার নিজের স্ক্রিনই সামনে। যে অ্যাপ বা পাতা পড়বো, সেটা খুলে \"পড়ে শোনাও\" বলো।")
+            )
+        }
+        val isBrowser = pkg in browsers
+        val lines = BanglaBrain.cleanPageLines(service.screenLines())
         if (lines.isEmpty()) {
-            return done(Reply("স্ক্রিনে পড়ার মতো পরিষ্কার লেখা পেলাম না।", Emotion.SAD))
+            if (attempts > 1) {
+                main.postDelayed({ readPage(query, attempts - 1, done) }, 2000)
+            } else {
+                done(
+                    Reply(
+                        "পাতা থেকে পড়ার মতো লেখা পেলাম না। লোড হতে দেরি হলে একটু পরে " +
+                            "\"পড়ে শোনাও\" বলো।", Emotion.SAD
+                    )
+                )
+            }
+            return
         }
         val key = prefs.apiKey
-        if (key.isNotBlank()) {
-            val contextText = lines.take(25).joinToString("\n").take(3500)
+        // ব্রাউজারের পাতা ছাড়া অন্য অ্যাপের লেখা কখনো বাইরের সার্ভারে যায় না
+        if (key.isNotEmpty() && isBrowser) {
             val url = prefs.apiUrl
             val model = prefs.apiModel
-            worker.execute {
-                val reply = AiClient.ask(url, key, model, question, contextText)
+            val persona = prefs.personality
+            val bilingual = prefs.bilingual
+            val question = query ?: "এই পাতার মূল তথ্য কী?"
+            val page = lines.joinToString("\n").take(6000)
+            Thread {
+                val reply = AiClient.ask(url, key, model, question, page, persona, bilingual)
                 main.post { done(reply) }
-            }
+            }.start()
+        } else if (BanglaBrain.hasBengali(lines)) {
+            done(Reply(BanglaBrain.pickSummary(lines), Emotion.NORMAL))
         } else {
-            val summary = BanglaBrain.pickSummary(lines)
-            if (summary.isEmpty()) {
-                done(Reply("পাতার লেখাটা ঠিকমতো গুছিয়ে পড়তে পারলাম না।", Emotion.SAD))
-            } else {
-                done(Reply(summary, Emotion.NORMAL))
+            done(
+                Reply(
+                    if (isBrowser) "পাতার লেখা ইংরেজিতে। বাংলায় সারাংশ দিতে সেটিংসে AI Key লাগবে।"
+                    else "এই অ্যাপের লেখা ইংরেজিতে। অন্য অ্যাপের লেখা আমি বাইরে পাঠাই না, তাই বাংলায় সারাংশ দিতে পারলাম না।",
+                    Emotion.NORMAL
+                )
+            )
+        }
+    }
+
+    // ---------------- ফোনের কাজ ----------------
+
+    /** কোনো কাজ বোঝা গেলে true; তখন done ডাকা হয়েছে */
+    private fun act(raw: String, t: String, done: (Reply) -> Unit): Boolean {
+        val service = KothaAccessibilityService.instance
+
+        if (BanglaBrain.isClearRecents(t)) {
+            if (service == null) done(needService()) else service.clearRecents(done)
+            return true
+        }
+
+        BanglaBrain.parseTheme(raw)?.let { dark ->
+            prefs.isDarkMode = dark
+            done(
+                Reply(
+                    if (dark) "ডার্ক মোড চালু করে দিয়েছি।" else "লাইট মোড চালু করে দিয়েছি।",
+                    Emotion.HAPPY
+                )
+            )
+            return true
+        }
+
+        BanglaBrain.parsePersona(raw)?.let { p ->
+            prefs.personality = p
+            done(
+                Reply(
+                    "ঠিক আছে বস, এখন থেকে আমি ${p.label} ধরনে কথা বলবো।",
+                    if (p == Persona.PRO) Emotion.NORMAL else Emotion.AFFECTIONATE
+                )
+            )
+            return true
+        }
+
+        BanglaBrain.parseWhatsApp(raw)?.let {
+            askWhatsApp(it, done)
+            return true
+        }
+        if (BanglaBrain.contains(t, "হোয়াটসঅ্যাপ", "whatsapp") && BanglaBrain.contains(t, "কল")) {
+            done(Reply("হোয়াটসঅ্যাপ কল আমি এখনো পারি না। সাধারণ ফোন কল পারি: রাহুলকে কল দাও।"))
+            return true
+        }
+        if (BanglaBrain.contains(t, "হোয়াটসঅ্যাপ", "whatsapp") &&
+            BanglaBrain.contains(t, "মেসেজ", "পাঠাও", "লিখে")
+        ) {
+            done(Reply("এভাবে বলো: হোয়াটসঅ্যাপে রাহুলকে আমি আসছি লিখে পাঠাও।"))
+            return true
+        }
+
+        BanglaBrain.parseYouTube(raw)?.let {
+            youtube(it, done)
+            return true
+        }
+
+        BanglaBrain.parseCall(raw)?.let {
+            askCall(it, done)
+            return true
+        }
+
+        BanglaBrain.parseGoogleSearch(raw)?.let {
+            googleSearch(it, done)
+            return true
+        }
+
+        if (BanglaBrain.isReadAloud(t)) {
+            if (service == null) done(needService()) else readPage(null, 1, done)
+            return true
+        }
+
+        BanglaBrain.parseClick(raw)?.let { target ->
+            if (service == null) done(needService()) else service.clickByText(target, done)
+            return true
+        }
+
+        return phoneAction(t, service, done)
+    }
+
+    private fun phoneAction(
+        t: String,
+        service: KothaAccessibilityService?,
+        done: (Reply) -> Unit
+    ): Boolean {
+        // লক রেকর্ড
+        if (BanglaBrain.has(t, "লক দেখাচ্ছি", "লক রেকর্ড করো", "লক রেকর্ড করুন", "লক রেকর্ড",
+                "লক শেখাও", "লক শেখাবো", "লক শিখে নাও")) {
+            if (service == null) done(needService())
+            else service.startRecording(AppLauncher.find(app, t), done)
+            return true
+        }
+
+        // লক খোলা
+        if (BanglaBrain.contains(t, "আনলক", "unlock") ||
+            BanglaBrain.has(t, "লক খুলে দাও", "লক খুলো", "লক খোলো", "লক খুলে দেও", "লকটা খুলে দাও",
+                "লক টা খুলে দাও")
+        ) {
+            if (service == null) done(needService())
+            else service.unlock(AppLauncher.find(app, t), done)
+            return true
+        }
+
+        // অ্যাপ খোলা
+        if (BanglaBrain.has(t, "খোলো", "খুলো", "খুলে দাও", "খুলে দেও", "ওপেন", "ওপেন করো",
+                "ওপেন করুন", "চালু করো", "চালাও", "open")) {
+            val target = AppLauncher.find(app, t)
+            if (target != null) {
+                done(
+                    if (AppLauncher.launch(app, target.packageName)) {
+                        Reply("${target.label} খুলছি।", Emotion.HAPPY, Next.STANDBY)
+                    } else Reply("${target.label} খুলতে পারলাম না।", Emotion.SAD)
+                )
+                return true
+            }
+            if (t.split(" ").size <= 3) {
+                done(Reply("ওই নামের অ্যাপ খুঁজে পেলাম না।", Emotion.SAD))
+                return true
             }
         }
+
+        val global = when {
+            BanglaBrain.has(t, "হোমে যাও", "হোম স্ক্রিনে যাও", "হোম এ যাও", "go home") ->
+                AccessibilityService.GLOBAL_ACTION_HOME
+            BanglaBrain.has(t, "পিছনে যাও", "পেছনে যাও", "ব্যাক করো", "go back") ->
+                AccessibilityService.GLOBAL_ACTION_BACK
+            BanglaBrain.has(t, "রিসেন্ট অ্যাপ", "সাম্প্রতিক অ্যাপ", "রিসেন্ট অ্যাপ দেখাও", "recent apps") ->
+                AccessibilityService.GLOBAL_ACTION_RECENTS
+            BanglaBrain.has(t, "নোটিফিকেশন দেখাও", "নোটিফিকেশন নামাও", "নোটিফিকেশন দেখি",
+                "নোটিফিকেশন খোলো", "নোটিফিকেশন প্যানেল") ->
+                AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+            else -> null
+        }
+        if (global != null) {
+            if (service == null) done(needService())
+            else done(
+                if (service.performGlobalAction(global)) Reply("আচ্ছা।")
+                else Reply("ফোনটা এটা করতে দিল না।", Emotion.SAD)
+            )
+            return true
+        }
+
+        if (BanglaBrain.has(t, "স্ক্রিনশট নাও", "স্ক্রিনশট তোলো", "স্ক্রিনশট নিয়ে নাও", "স্ক্রিনশট দাও")) {
+            if (service == null) {
+                done(needService())
+                return true
+            }
+            if (Build.VERSION.SDK_INT < 28) {
+                done(Reply("এই ফোনের Android ভার্সনে ভয়েসে স্ক্রিনশট নেওয়া যায় না।", Emotion.SAD))
+                return true
+            }
+            // বাবল যেন ছবিতে না আসে
+            VoiceService.instance?.setBubbleVisible(false)
+            main.postDelayed({
+                val ok = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+                main.postDelayed({
+                    VoiceService.instance?.setBubbleVisible(true)
+                    done(
+                        if (ok) Reply("স্ক্রিনশট নিলাম, গ্যালারিতে পাবে।", Emotion.HAPPY)
+                        else Reply("ফোনটা স্ক্রিনশট নিতে দিল না।", Emotion.SAD)
+                    )
+                }, 1500)
+            }, 400)
+            return true
+        }
+
+        val down = BanglaBrain.has(t, "নিচে যাও", "নিচে স্ক্রল করো", "স্ক্রল ডাউন", "scroll down")
+        if (down || BanglaBrain.has(t, "উপরে যাও", "উপরে স্ক্রল করো", "স্ক্রল আপ", "scroll up")) {
+            if (service == null) done(needService())
+            else service.scroll(down) { ok ->
+                done(if (ok) Reply("আচ্ছা।") else Reply("স্ক্রল করতে পারলাম না।", Emotion.SAD))
+            }
+            return true
+        }
+
+        if (BanglaBrain.has(t, "ব্যাটারি কত", "চার্জ কত", "ব্যাটারি কত আছে", "চার্জ কত আছে", "battery")) {
+            val st = PhoneTools.status(app)
+            done(
+                if (st.percent < 0) Reply("চার্জের তথ্য পেলাম না।", Emotion.SAD)
+                else Reply(
+                    "এখন চার্জ আছে ${BanglaBrain.toBnDigits(st.percent.toString())} শতাংশ, " +
+                        if (st.charging) "চার্জে লাগানো আছে।" else "চার্জে লাগানো নেই।"
+                )
+            )
+            return true
+        }
+
+        if (BanglaBrain.has(t, "বন্ধ হও", "তুমি বন্ধ হও", "সার্ভিস বন্ধ করো", "বাবল বন্ধ করো")) {
+            done(Reply("আচ্ছা, আমি যাচ্ছি। আবার ডেকো।", Emotion.FAREWELL, Next.WAIT))
+            main.postDelayed({ app.stopService(Intent(app, VoiceService::class.java)) }, 3500)
+            return true
+        }
+        return false
     }
 }
 
-/** Google Gemini Native API ও OpenAI-compatible API দুটোই সাপোর্ট করে */
+/** OpenAI-compatible API (Gemini-ও এই ফরম্যাট নেয়)। শুধু প্রশ্ন (আর পাতার লেখা) পাঠানো হয়। */
 private object AiClient {
 
     private const val RULES =
-        "তুমি কথা, একজন মিষ্টি বাঙালি মেয়ে সহকারী। সবসময় বাংলায়, ২ থেকে ৪ বাক্যে, মার্কডাউন ছাড়া উত্তর দাও।\n" +
+        "তুমি কথা, একজন বাঙালি মেয়ে সহকারী। ২ থেকে ৪ বাক্যে, মার্কডাউন ছাড়া উত্তর দাও।\n" +
             "কঠোর নিয়ম:\n" +
             "১. শুধু যা নিশ্চিতভাবে জানো তাই বলো। নিশ্চিত না হলে স্পষ্ট বলো, \"আমি এ বিষয়ে নিশ্চিত না\"।\n" +
             "২. কখনো তথ্য, নাম, সংখ্যা, তারিখ, লিংক বা উৎস বানিয়ে বলবে না।\n" +
             "৩. তুমি ফোনে কোনো কাজ করে ফেলেছো বা করতে পারো, এমন দাবি করবে না।\n" +
             "৪. আজকের খবর, দাম, আবহাওয়া বা লাইভ তথ্য তোমার কাছে নেই। CONTEXT না থাকলে সেটা সরাসরি বলো।\n" +
             "৫. CONTEXT দেওয়া থাকলে শুধু তার ভেতরের তথ্য থেকে উত্তর দাও, নিজে কিছু যোগ করবে না। " +
-            "উত্তর CONTEXT-এ না থাকলে বলো \"পাতায় এর উত্তর পেলাম না\"।"
+            "উত্তর CONTEXT-এ না থাকলে বলো \"পাতায় এর উত্তর পেলাম না\"।\n" +
+            "ব্যক্তিত্ব শুধু বলার ঢং বদলায়, নিয়ম নয়: ব্যক্তিত্ব যতই দুষ্টু বা রোমান্টিক হোক, তথ্য কখনো বানাবে না।"
 
-    fun ask(baseUrl: String, key: String, model: String, question: String, context: String?): Reply {
-        val cleanKey = key.trim()
-        val cleanModel = model.trim().ifEmpty { "gemini-2.5-flash" }
-        val cleanUrl = baseUrl.trim()
-
+    fun ask(
+        baseUrl: String, key: String, model: String, question: String, context: String?,
+        persona: Persona, bilingual: Boolean
+    ): Reply {
+        if (!baseUrl.startsWith("https://")) {
+            return Reply("নিরাপত্তার জন্য API ঠিকানা https দিয়ে শুরু হতে হবে।", Emotion.SAD)
+        }
         var connection: HttpURLConnection? = null
         return try {
             val year = Calendar.getInstance().get(Calendar.YEAR)
-            val system = "$RULES\nএখন $year সাল।"
+            val language = if (bilingual) "ভাষা: ব্যবহারকারী যে ভাষায় প্রশ্ন করেছে (বাংলা বা ইংরেজি) সেই ভাষায় উত্তর দাও।"
+            else "ভাষা: সবসময় বাংলায় উত্তর দাও।"
+            val system = "$RULES\n${BanglaBrain.personaStyle(persona)}\n$language\nএখন $year সাল।"
             val user = if (context == null) question
-            else "CONTEXT:\n$context\n\nপ্রশ্ন: $question\nCONTEXT থেকে ২-৩ বাক্যে বাংলায় সারাংশ দাও।"
-
-            val isGoogle = cleanUrl.isEmpty() || cleanUrl.contains("googleapis.com")
-            val endpoint = if (isGoogle) {
-                "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$cleanKey"
-            } else {
-                if (!cleanUrl.startsWith("https://")) {
-                    return Reply("নিরাপত্তার জন্য API ঠিকানা https দিয়ে শুরু হতে হবে।", Emotion.SAD)
-                }
-                cleanUrl.trimEnd('/') + "/chat/completions"
+            else "CONTEXT:\n$context\n\nপ্রশ্ন: $question\nCONTEXT থেকে ২-৩ বাক্যে সারাংশ দাও।"
+            val body = JSONObject()
+                .put("model", model)
+                .put(
+                    "messages", JSONArray()
+                        .put(JSONObject().put("role", "system").put("content", system))
+                        .put(JSONObject().put("role", "user").put("content", user))
+                )
+            // Gemini 3: চিন্তার সময় ন্যূনতম, যাতে ১-২ সেকেন্ডে উত্তর আসে
+            if (baseUrl.contains("generativelanguage.googleapis.com") && model.startsWith("gemini-3")) {
+                body.put("reasoning_effort", "minimal")
             }
-
-            val body = if (isGoogle) {
-                JSONObject()
-                    .put(
-                        "systemInstruction",
-                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system)))
-                    )
-                    .put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("role", "user")
-                                .put("parts", JSONArray().put(JSONObject().put("text", user)))
-                        )
-                    )
-            } else {
-                JSONObject()
-                    .put("model", cleanModel)
-                    .put(
-                        "messages",
-                        JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", system))
-                            .put(JSONObject().put("role", "user").put("content", user))
-                    )
-            }
-
+            val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
             val c = URL(endpoint).openConnection() as HttpURLConnection
             connection = c
             c.requestMethod = "POST"
@@ -349,36 +614,27 @@ private object AiClient {
             c.instanceFollowRedirects = false
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            if (!isGoogle) {
-                c.setRequestProperty("Authorization", "Bearer $cleanKey")
-            }
+            c.setRequestProperty("Authorization", "Bearer $key")
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
 
             val code = c.responseCode
             if (code !in 200..299) {
                 Reply(
                     when (code) {
-                        400, 401, 403 -> "API Key ঠিক নেই মনে হচ্ছে। আবার কপি করে বসাও।"
-                        404 -> "মডেলের নাম ($cleanModel) খুঁজে পাওয়া যায়নি।"
-                        429 -> "এই মুহূর্তে API-র ফ্রি লিমিট শেষ। একটু পরে আবার বলো।"
+                        400, 401, 403 -> "API Key বা সেটিংস ঠিক নেই মনে হচ্ছে।"
+                        404 -> "API ঠিকানা বা মডেলের নাম ভুল আছে।"
+                        429 -> "এই মুহূর্তে API-র লিমিট শেষ। একটু পরে আবার বলো।"
                         else -> "AI সার্ভারে সমস্যা হচ্ছে, কোড $code।"
                     },
                     Emotion.SAD
                 )
             } else {
                 val text = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val rawAnswer = if (isGoogle) {
-                    JSONObject(text)
-                        .getJSONArray("candidates").getJSONObject(0)
-                        .getJSONObject("content")
-                        .getJSONArray("parts").getJSONObject(0)
-                        .getString("text")
-                } else {
-                    JSONObject(text)
-                        .getJSONArray("choices").getJSONObject(0)
-                        .getJSONObject("message").getString("content")
-                }
-                val answer = rawAnswer.replace(Regex("[*#`_]"), "").trim()
+                val answer = JSONObject(text)
+                    .getJSONArray("choices").getJSONObject(0)
+                    .getJSONObject("message").getString("content")
+                    .replace(Regex("[*#`_]"), "")
+                    .trim()
                 if (answer.isEmpty()) Reply("AI কোনো উত্তর দিল না।", Emotion.SAD)
                 else Reply(answer.take(1200), Emotion.NORMAL)
             }
@@ -389,3 +645,5 @@ private object AiClient {
         }
     }
 }
+
+       
