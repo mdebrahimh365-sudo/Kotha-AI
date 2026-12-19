@@ -199,11 +199,32 @@ class VoiceService : Service() {
         voice.cancelListening()
     }
 
+    /** অরবের বোতামে: শুনতে থাকলে থামায়, নইলে সরাসরি শোনা শুরু করে */
+    fun toggleListening() {
+        if (UiState.orb == OrbState.LISTENING) {
+            gen++
+            voice.cancelListening()
+            startStandby()
+        } else {
+            onBubbleTap()
+        }
+    }
+
+    /** নোটিফিকেশন পাঠক: কথোপকথনের মাঝখানে নয়, শুধু স্ট্যান্ডবাইয়ে বলে */
+    fun announce(text: String) {
+        if (!alive || mode == Mode.ACTIVE) return
+        if (UiState.orb == OrbState.SPEAKING || UiState.orb == OrbState.THINKING) return
+        gen++
+        voice.cancelListening()
+        deliver(Reply(text, Emotion.NORMAL, Next.STANDBY), gen, false)
+    }
+
     private fun startStandby() {
         if (!alive) return
         gen++
         mode = Mode.STANDBY
         silentTurns = 0
+        if (UiState.orb != OrbState.SPEAKING) UiState.orb = OrbState.READY
         face("💤")
         val g = gen
         main.postDelayed({ listenOnce(g) }, 500)
@@ -228,7 +249,8 @@ class VoiceService : Service() {
         voice.listen(
             onStart = { if (g == gen) face(if (mode == Mode.ACTIVE) "👂" else "💤") },
             onResult = { heard -> if (g == gen) onHeard(heard, g) },
-            onFail = { message, code -> if (g == gen) onListenFail(message, code, g) }
+            onFail = { message, code -> if (g == gen) onListenFail(message, code, g) },
+            showState = mode == Mode.ACTIVE
         )
     }
 
@@ -251,7 +273,7 @@ class VoiceService : Service() {
         mode = Mode.ACTIVE
         silentTurns = 0
         if (rest.isEmpty()) {
-            deliver(Reply(BanglaBrain.GREETING, Emotion.AFFECTIONATE, Next.LISTEN), gen)
+            deliver(Reply(BanglaBrain.greeting(Prefs(this).personality), Emotion.AFFECTIONATE, Next.LISTEN), gen)
         } else {
             process(rest)
         }
@@ -292,10 +314,10 @@ class VoiceService : Service() {
     }
 
     /** উত্তর দেখায় ও বলে; বলা শেষ হলে reply.next অনুযায়ী এগোয় */
-    private fun deliver(reply: Reply, g: Int) {
+    private fun deliver(reply: Reply, g: Int, toast: Boolean = true) {
         if (!alive) return
         face(reply.emotion.emoji)
-        Toast.makeText(this, reply.text, Toast.LENGTH_LONG).show()
+        if (toast) Toast.makeText(this, reply.text, Toast.LENGTH_LONG).show()
         voice.speak(reply) {
             if (g != gen || !alive) return@speak
             when (reply.next) {
