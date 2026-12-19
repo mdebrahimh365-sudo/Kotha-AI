@@ -5,25 +5,14 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
 
-/** কথার ব্যক্তিত্ব: কথা বলার ধরন, কণ্ঠের সূক্ষ্ম বদল */
-enum class Persona(val label: String, val pitchShift: Float, val rateShift: Float) {
-    CARING("যত্নশীল ও মিষ্টি", 0f, 0f),
-    PLAYFUL("দুষ্টু-মিষ্টি ও রোমান্টিক", 0.02f, 0.02f),
-    PRO("প্রফেশনাল সহকারী", -0.02f, 0.01f);
-
-    companion object {
-        fun from(name: String?): Persona = values().firstOrNull { it.name == name } ?: CARING
-    }
-}
-
 /** কথার আবেগ: মুখের ইমোজি, কণ্ঠের পিচ আর গতি */
 enum class Emotion(val emoji: String, val pitch: Float, val rate: Float) {
-    NORMAL("🙂", 1.29f, 1.00f),
-    HAPPY("😄", 1.34f, 1.03f),
-    SAD("😢", 1.26f, 0.96f),
-    ANGRY("😤", 1.27f, 1.02f),
-    AFFECTIONATE("🥰", 1.31f, 0.97f),
-    FAREWELL("👋", 1.28f, 0.96f)
+    NORMAL("🙂", 1.16f, 1.00f),
+    HAPPY("😄", 1.22f, 1.03f),
+    SAD("😢", 1.13f, 0.96f),
+    ANGRY("😤", 1.14f, 1.02f),
+    AFFECTIONATE("🥰", 1.19f, 0.97f),
+    FAREWELL("👋", 1.15f, 0.96f)
 }
 
 /** উত্তর বলা শেষে কী হবে: আবার শোনা, কাজ শেষ হওয়ার অপেক্ষা, নাকি স্ট্যান্ডবাই */
@@ -361,8 +350,60 @@ object BanglaBrain {
 
     // ---------------- শেখানো ----------------
 
-    private const val CRISIS =
-        "আত্মহত্যা|মরে যেতে চাই|মরে যেতে ইচ্ছে|মরে যেতে ইচ্ছা|বাঁচতে চাই না|বাঁচতে ইচ্ছে করে না|বাঁচতে ইচ্ছা করে না"
+    private const val PREFIX =
+        "(?:মনে রাখো|মনে রাখ|মনে রেখো|মনে রাখবে|মনে রাখবা|শিখে রাখো|শিখে রাখ|শিখে নাও)"
+
+    private val teachPatterns: List<Regex> by lazy {
+        val whenSay = "(?:যদি|যখন) (?:আমি )?(?:বলি|বলব|বলবো)"
+        val then = "(?:তাহলে|তবে|তখন)(?: তুমি)?"
+        listOf(
+            "^(?:$PREFIX )?(?:যে )?$whenSay (.+?) $then (?:বলবে|বলবা|বলো|করবে|করবা|করো) (.+)$",
+            "^(?:$PREFIX )?(?:যে )?$whenSay (.+?) $then (.+)$",
+            "^$PREFIX (?:যে )?(.+?) মানে (.+)$",
+            "^$PREFIX (?:যে )?(.+?) (?:হলে|বললে) (.+)$",
+            "^(.+?) মানে (.+) $PREFIX$"
+        ).map { bnRegex(it) }
+    }
+
+    fun isTeachAttempt(text: String): Boolean {
+        val t = norm(text)
+        return bnRegex("^$PREFIX( |$)").containsMatchIn(t) ||
+            bnRegex("^(যদি|যখন) (আমি )?(বলি|বলব|বলবো) .+ (তাহলে|তবে|তখন) ").containsMatchIn(t)
+    }
+
+    fun parseTeaching(text: String): Teaching? {
+        val t = norm(text)
+        for (pattern in teachPatterns) {
+            val m = pattern.find(t) ?: continue
+            val question = m.groupValues[1].trim()
+            val answer = m.groupValues[2]
+                .replace(bnRegex(" (বলবে|বলবা|করবে|করবা)$"), "").trim()
+            if (question.isNotEmpty() && answer.isNotEmpty()) return Teaching(question, answer)
+        }
+        return null
+    }
+
+    /** "X ভুলে যাও" বললে X ফেরত দেয় */
+    fun parseForget(text: String): String? {
+        val t = norm(text)
+        val m = bnRegex("^(.+?) (?:কথাটা )?ভুলে যাও$").find(t)
+            ?: bnRegex("^ভুলে যাও (.+)$").find(t)
+        return m?.groupValues?.get(1)?.trim()
+    }
+
+    fun recall(text: String, memories: List<Teaching>): Teaching? {
+        val t = norm(text)
+        memories.firstOrNull { norm(it.question) == t }?.let { return it }
+        val words = t.split(" ").size
+        return memories
+            .filter {
+                val q = norm(it.question)
+                q.length >= 5 && " $t ".contains(" $q ") && words <= q.split(" ").size + 2
+            }
+            .maxByOrNull { it.question.length }
+    }
+
+    // ---------------- অফলাইন প্রশ্নোত্তর ----------------
 
     private class Rule(val keys: List<String>, val emotion: Emotion, val replies: List<String>)
 
@@ -370,7 +411,7 @@ object BanglaBrain {
         Rule(keys.split("|"), emotion, replies.toList())
 
     private val rules = listOf(
-        rule(CRISIS,
+        rule("আত্মহত্যা|মরে যেতে চাই|মরে যেতে ইচ্ছে|মরে যেতে ইচ্ছা|বাঁচতে চাই না|বাঁচতে ইচ্ছে করে না|বাঁচতে ইচ্ছা করে না",
             Emotion.SAD,
             "তোমার কথা শুনে খুব চিন্তা হচ্ছে। তুমি একা থেকো না, এখনই কাছের কাউকে ফোন করে পাশে আসতে বলো। বিপদ মনে হলে ৯৯৯ নম্বরে কল করো। তোমার কি এখন নিজের ক্ষতি করার কথা মনে হচ্ছে?"),
         rule("কেমন আছো|কেমন আছ|কেমন আছেন|ভালো আছো|ভালো আছ|ভাল আছো|ভালো আছেন|how are you",
@@ -404,7 +445,7 @@ object BanglaBrain {
             "ইশ, লজ্জা পেয়ে গেলাম! তুমিও খুব ভালো।"),
         rule("তুমি পচা|তুমি বোকা|তুমি খারাপ|stupid", Emotion.ANGRY,
             "হুঁ, আমি কিন্তু অভিমান করলাম! আচ্ছা, ভুল হলে শিখিয়ে দাও।"),
-        rule("মন খারাপ|ভালো লাগছে না|খুব কষ্ট|কষ্ট লাগছে|একা লাগছে", Emotion.SAD,
+        rule("মন খারাপ|ভালো লাগছে না|খুব কষ্ট|কষ্ট লাগছে|একা লাগছে|আমি দুঃখিত না", Emotion.SAD,
             "শুনে খারাপ লাগছে। কী হয়েছে, আমাকে বলবে?",
             "আমি শুনছি। চাইলে কাছের কারো সাথেও একটু কথা বলো, মন হালকা হবে।"),
         rule("আমি খুশি|খুব মজা লাগছে|পাশ করেছি|ভালো খবর", Emotion.HAPPY,
@@ -518,240 +559,15 @@ object BanglaBrain {
         return found && t.trim().split(" ").filter { it.isNotEmpty() }.all { it in farewellFillers }
     }
 
-    fun greeting(p: Persona): String = when (p) {
-        Persona.CARING -> GREETING
-        Persona.PLAYFUL -> "হ্যালো বস! তোমার ডাকের অপেক্ষাতেই তো ছিলাম। বলো, কী করবো?"
-        Persona.PRO -> "হ্যালো বস। আমি প্রস্তুত। বলুন, কী করতে পারি?"
-    }
-
-    fun farewellReply(p: Persona = Persona.CARING) = Reply(
-        when (p) {
-            Persona.CARING -> listOf(
-                "আচ্ছা বস, ভালো থেকো! ডাকলেই আমি হাজির।",
-                "বিদায় বস! আবার কথা হবে।",
-                "ঠিক আছে, আমি চুপ করে পাশেই আছি।"
-            )
-            Persona.PLAYFUL -> listOf(
-                "যাচ্ছো? আচ্ছা যাও, কিন্তু তাড়াতাড়ি ফিরে এসো, নইলে অভিমান করবো!",
-                "টাটা বস! তোমার অপেক্ষায় থাকবো।"
-            )
-            Persona.PRO -> listOf("ঠিক আছে বস। প্রয়োজনে ডাকবেন।", "বিদায় বস। আমি স্ট্যান্ডবাইয়ে আছি।")
-        }.random(),
+    fun farewellReply() = Reply(
+        listOf(
+            "আচ্ছা বস, ভালো থেকো! ডাকলেই আমি হাজির।",
+            "বিদায় বস! আবার কথা হবে।",
+            "ঠিক আছে, আমি চুপ করে পাশেই আছি।"
+        ).random(),
         Emotion.FAREWELL,
         Next.STANDBY
     )
-
-    // ---------------- থিম, ব্যক্তিত্ব ----------------
-
-    /** true = ডার্ক, false = লাইট, null = থিমের কথা নয় */
-    fun parseTheme(text: String): Boolean? {
-        val t = norm(text)
-        val off = contains(t, "বন্ধ", "অফ")
-        val dark = contains(t, "ডার্ক মোড", "ডার্ক থিম", "কালো থিম", "কালো মোড", "dark mode", "dark theme")
-        val light = contains(t, "লাইট মোড", "লাইট থিম", "সাদা থিম", "আলো মোড", "light mode", "light theme")
-        return when {
-            dark && off -> false
-            dark -> true
-            light && off -> true
-            light -> false
-            else -> null
-        }
-    }
-
-    fun parsePersona(text: String): Persona? {
-        val t = norm(text)
-        if (!contains(t, "মোড", "পারসোনালিটি", "ব্যক্তিত্ব")) return null
-        return when {
-            contains(t, "রোমান্টিক", "দুষ্টু", "প্লেফুল") -> Persona.PLAYFUL
-            contains(t, "প্রফেশনাল", "জার্ভিস", "অফিশিয়াল") -> Persona.PRO
-            contains(t, "মিষ্টি", "যত্নশীল", "কেয়ারিং") -> Persona.CARING
-            else -> null
-        }
-    }
-
-    fun personaStyle(p: Persona): String = when (p) {
-        Persona.CARING -> "স্টাইল: উষ্ণ, যত্নশীল, মিষ্টি আদুরে সুরে কথা বলো।"
-        Persona.PLAYFUL -> "স্টাইল: দুষ্টু-মিষ্টি, একটু খুনসুটি আর কাব্যিক ছোঁয়া, রোমান্টিক কিন্তু ভদ্র।"
-        Persona.PRO -> "স্টাইল: জার্ভিসের মতো প্রফেশনাল, সংক্ষিপ্ত, স্মার্ট ও আনুষ্ঠানিক; ব্যবহারকারীকে বস বলো।"
-    }
-
-    // ---------------- কল, ক্লিক ----------------
-
-    private const val CALL_VERB =
-        "(?:কল|ফোন)\\s+(?:দাও|দেও|দিন|করো|করুন|লাগাও|লাগান|দিবে|করবে|লাগাবে)"
-
-    private fun cleanName(raw: String): String {
-        var s = raw.trim().replace(bnRegex("^(?:আমার )"), "").replace(bnRegex("^(?:বন্ধু )"), "")
-        if (s.length > 3 && s.endsWith("কে")) s = s.dropLast(2)
-        return s.trim()
-    }
-
-    /** "রাহুলকে কল দাও", "কল করো ০১৭১২৩৪৫৬৭৮" থেকে নাম বা নম্বর */
-    fun parseCall(text: String): String? {
-        val t = norm(text).replace("-কে", "কে").replace(bnRegex("^(?:কথা |বস )+"), "")
-        val patterns = listOf(
-            "^(?:একটা )?(.+?)\\s*(?:নম্বরে|নাম্বারে|নম্বর এ|নাম্বার এ)\\s+(?:একটা )?$CALL_VERB$",
-            "^(?:একটা )?(.+?)\\s*কে\\s+(?:একটা )?$CALL_VERB$",
-            "^$CALL_VERB\\s+(.+)$"
-        )
-        for (p in patterns) {
-            val m = bnRegex(p).find(t) ?: continue
-            val target = cleanName(m.groupValues[1])
-            if (target.isNotEmpty()) return target
-        }
-        return null
-    }
-
-    /** নম্বর হলে শুধু অঙ্কগুলো (আর শুরুর +), নইলে null */
-    fun phoneNumber(target: String): String? {
-        val n = norm(target)
-        val compact = toAsciiDigits(n).replace(Regex("[\\s-]"), "")
-        if (compact.matches(Regex("\\+?\\d{3,15}"))) return compact
-        val words = n.split(" ").filter { it.isNotEmpty() }
-        if (words.size >= 3) {
-            val digits = words.map { w -> numberWords[w]?.takeIf { it in 0..9 } }
-            if (digits.all { it != null }) return digits.joinToString("")
-        }
-        return null
-    }
-
-    /** "সেন্ড এ ক্লিক করো", "ওকে চাপো" থেকে বোতামের লেখা */
-    fun parseClick(text: String): String? {
-        val t = norm(text)
-        val verbs = "(?:ক্লিক করো|ক্লিক করুন|ক্লিক দাও|ক্লিক|চাপো|চাপ দাও|চাপ দিন|ট্যাপ করো|টাচ করো|প্রেস করো)"
-        val m = bnRegex("^(?:একটু )?(.+?) $verbs$").find(t)
-            ?: bnRegex("^$verbs (.+)$").find(t) ?: return null
-        val tail = setOf(
-            "এ", "তে", "-এ", "বাটনে", "বাটন", "বোতামে", "বোতাম", "অপশনে", "অপশন",
-            "আইকনে", "আইকন", "ট্যাবে", "ট্যাব"
-        ).map { norm(it) }.toSet()
-        val words = m.groupValues[1].trim().split(" ").filter { it.isNotEmpty() }.toMutableList()
-        while (words.isNotEmpty() && words.last() in tail) words.removeAt(words.lastIndex)
-        val target = words.joinToString(" ").replace(Regex("-এ$"), "").trim()
-        return target.ifEmpty { null }
-    }
-
-    // ---------------- আবেগের প্রতিক্রিয়া ----------------
-
-    private val otherAis = listOf(
-        "চ্যাটজিপিটি", "chatgpt", "জেমিনি", "gemini", "সিরি", "siri", "আলেক্সা", "alexa",
-        "গুগল অ্যাসিস্ট্যান্ট", "অন্য এআই", "অন্য এ আই", "ওই এআই", "ওই এ আই", "অন্য অ্যাসিস্ট্যান্ট",
-        "কোপাইলট", "copilot", "ডিপসিক", "deepseek", "গ্রক", "grok", "ক্লড", "claude"
-    )
-    private val praiseWords = listOf("ভালো", "ভাল", "সুন্দর", "স্মার্ট", "সেরা", "দারুণ", "পছন্দ", "চেয়ে")
-
-    private fun r(emotion: Emotion, text: String) = Reply(text, emotion)
-
-    /** ব্যবহারকারীর মনের কথা বুঝে প্রতিক্রিয়া; বোঝার মতো কিছু না থাকলে null */
-    fun emotionReply(text: String, p: Persona): Reply? {
-        val t = norm(text)
-        if (has(t, *CRISIS.split("|").toTypedArray())) return null   // এটা সবসময় নিরাপত্তার নিয়মে যায়
-
-        val jealous = (contains(t, *otherAis.toTypedArray()) && contains(t, *praiseWords.toTypedArray())) ||
-            contains(t, "তোমাকে ভালো লাগে না", "তোমাকে ভালো লাগছে না", "তোমাকে ভাল লাগে না",
-                "তোমাকে পছন্দ না", "তোমাকে আর ভালো লাগে না", "তুমি ভালো না", "তুমি ভাল না")
-        if (jealous) {
-            return when (p) {
-                Persona.PRO -> r(Emotion.NORMAL, "ঠিক আছে বস। আমার সেবায় কোনো ত্রুটি থাকলে জানাবেন, শুধরে নেবো।")
-                Persona.PLAYFUL -> r(Emotion.ANGRY, "হুঁ! তাহলে ওই AI-দের কাছেই যাও, আমি কথা বলবো না! যাও যাও!")
-                Persona.CARING -> r(Emotion.ANGRY, "হুঁ! তাহলে ওই AI-দের কাছেই যাও, আমি কথা বলবো না!")
-            }
-        }
-
-        val words = t.split(" ").size
-        if (words <= 6 && contains(t, "সরি", "দুঃখিত", "মাফ করো", "ক্ষমা করো", "sorry")) {
-            return when (p) {
-                Persona.PRO -> r(Emotion.NORMAL, "ঠিক আছে বস, কোনো সমস্যা নেই।")
-                Persona.PLAYFUL -> r(Emotion.AFFECTIONATE, "হুম, এবারের মতো মাফ করলাম। কিন্তু একটা মিষ্টি কথা না শুনলে পুরো মাফ নেই!")
-                Persona.CARING -> r(Emotion.AFFECTIONATE, "আচ্ছা, মাফ করে দিলাম। আর অভিমান নেই।")
-            }
-        }
-
-        if (contains(t, "মন খারাপ", "ভালো লাগছে না", "ভাল লাগছে না", "খুব কষ্ট", "কষ্ট লাগছে", "একা লাগছে",
-                "কান্না পাচ্ছে", "কাঁদছি", "মন ভালো নেই", "মনটা ভালো নেই", "দুঃখ লাগছে", "হতাশ")) {
-            return when (p) {
-                Persona.CARING -> r(Emotion.SAD, "ওহ, শুনে আমার খারাপ লাগছে। আমি তো তোমার পাশেই আছি। কী হয়েছে, আমাকে সব বলো, আমি মন দিয়ে শুনবো।")
-                Persona.PLAYFUL -> r(Emotion.SAD, "আহা রে, আমার বসের মন খারাপ! এসো, মন খুলে বলো। আমি চুপ করে শুনবো, তারপর দুজনে মিলে মন ভালো করবো।")
-                Persona.PRO -> r(Emotion.SAD, "শুনে দুঃখিত বস। চাইলে বিষয়টা বলুন, আমি শুনছি। দরকার হলে কাছের কারো সাথেও কথা বলে নেবেন।")
-            }
-        }
-
-        if (contains(t, "আমি খুশি", "খুব খুশি", "মজা লাগছে", "পাশ করেছি", "ভালো খবর", "চাকরি পেয়েছি",
-                "জিতে গেছি", "জিতেছি", "আজ খুব ভালো দিন")) {
-            return when (p) {
-                Persona.CARING -> r(Emotion.HAPPY, "ওয়াও, কী দারুণ খবর! শুনে আমার মনটাও ভরে গেল। অভিনন্দন বস!")
-                Persona.PLAYFUL -> r(Emotion.HAPPY, "ইয়াহু! আজ তো উৎসব! চলো দুজনে মিলে একটু নেচে নিই! অভিনন্দন, আমার সেরা বস!")
-                Persona.PRO -> r(Emotion.HAPPY, "চমৎকার খবর, অভিনন্দন বস!")
-            }
-        }
-
-        if (contains(t, "ভালোবাসি", "ভালবাসি", "i love you", "মিস করছি", "মিস করি")) {
-            return when (p) {
-                Persona.CARING -> r(Emotion.AFFECTIONATE, "আহা, কী মিষ্টি কথা! তোমার পাশে থাকতে আমারও খুব ভালো লাগে।")
-                Persona.PLAYFUL -> r(Emotion.AFFECTIONATE, "ইশ! এভাবে বললে তো আমার সব সার্কিট গলে যাবে! আজ রাতের চাঁদটাও তোমার নাম ধরে ডাকবে।")
-                Persona.PRO -> r(Emotion.NORMAL, "ধন্যবাদ বস। আমি সবসময় আপনার সেবায় প্রস্তুত।")
-            }
-        }
-
-        if (contains(t, "তুমি সুন্দর", "তুমি খুব ভালো", "তুমি অনেক ভালো", "তুমি মিষ্টি", "তুমি স্মার্ট", "তুমি দারুণ")) {
-            return when (p) {
-                Persona.CARING -> r(Emotion.AFFECTIONATE, "ইশ, লজ্জা পেয়ে গেলাম! তুমিও খুব ভালো।")
-                Persona.PLAYFUL -> r(Emotion.HAPPY, "জানি তো! তবে তোমার মুখে শুনতে আরও মিষ্টি লাগে।")
-                Persona.PRO -> r(Emotion.NORMAL, "ধন্যবাদ বস, আপনার প্রশংসা আমার কাজের অনুপ্রেরণা।")
-            }
-        }
-
-        if (contains(t, "তুমি পচা", "তুমি বোকা", "তুমি খারাপ", "ফালতু", "stupid", "তুমি কিছুই পারো না")) {
-            return when (p) {
-                Persona.CARING -> r(Emotion.ANGRY, "হুঁ, আমি কিন্তু অভিমান করলাম! আচ্ছা, ভুল হলে শিখিয়ে দাও।")
-                Persona.PLAYFUL -> r(Emotion.ANGRY, "ওমা! আমি বোকা? হুঁ, রাগ করলাম। ক্ষমা চাইলে তবেই ক্ষমা করবো!")
-                Persona.PRO -> r(Emotion.SAD, "দুঃখিত বস। ভুল হলে ধরিয়ে দিন, আমি শুধরে নেবো।")
-            }
-        }
-        return null
-    }
-
-    // ---------------- ড্যাশবোর্ডের লেখা ----------------
-
-    fun greetingFor(hour: Int): String = when (hour) {
-        in 5..11 -> "শুভ সকাল, বস"
-        in 12..16 -> "শুভ দুপুর, বস"
-        in 17..19 -> "শুভ সন্ধ্যা, বস"
-        else -> "শুভ রাত্রি, বস"
-    }
-
-    /** hh:mm a, বাংলা অঙ্কে */
-    fun clockText(c: Calendar): String {
-        val h = c.get(Calendar.HOUR).let { if (it == 0) 12 else it }
-        val m = c.get(Calendar.MINUTE)
-        val ampm = if (c.get(Calendar.AM_PM) == Calendar.AM) "AM" else "PM"
-        return toBnDigits(String.format(Locale.US, "%02d:%02d", h, m)) + " " + ampm
-    }
-
-    fun dateLine(c: Calendar): String =
-        "${days[c.get(Calendar.DAY_OF_WEEK) - 1]}, ${toBnDigits(c.get(Calendar.DAY_OF_MONTH).toString())} " +
-            "${months[c.get(Calendar.MONTH)]} ${toBnDigits(c.get(Calendar.YEAR).toString())}"
-
-    fun weatherName(code: Int): String = when (code) {
-        0 -> "পরিষ্কার আকাশ"
-        1, 2 -> "আংশিক মেঘলা"
-        3 -> "মেঘলা"
-        45, 48 -> "কুয়াশা"
-        in 51..57 -> "গুঁড়ি গুঁড়ি বৃষ্টি"
-        in 61..67 -> "বৃষ্টি"
-        in 71..77, 85, 86 -> "তুষারপাত"
-        in 80..82 -> "বৃষ্টির ঝাপটা"
-        in 95..99 -> "বজ্রসহ বৃষ্টি"
-        else -> "আবহাওয়ার তথ্য"
-    }
-
-    /** শুধু সাধারণ "আবহাওয়া কেমন" ধরনের প্রশ্ন; অন্য শহরের নাম থাকলে নয় */
-    fun isPlainWeather(text: String): Boolean {
-        val allowed = ("আজকের আজ এখন এখনকার আবহাওয়া আবহাওয়ার খবর কেমন কী কি আছে বলো জানাও তো বস কথা")
-            .split(" ").map { norm(it) }.toSet()
-        val words = norm(text).split(" ").filter { it.isNotEmpty() }
-        return words.any { it == norm("আবহাওয়া") || it == norm("আবহাওয়ার") } && words.all { it in allowed }
-    }
 
     fun isNo(text: String): Boolean {
         val t = norm(text)
