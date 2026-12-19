@@ -34,6 +34,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     private var failed = false
     private var pending: Pair<Reply, (() -> Unit)?>? = null
     private var recognizer: SpeechRecognizer? = null
+    private var currentId: String? = null
 
     /** ফোনে বাংলা TTS ভাষা আসলেই আছে কি না (চালু হওয়ার পর সঠিক) */
     var bengaliReady = false
@@ -137,6 +138,9 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
     private fun finished(id: String?, run: Boolean) {
         main.post {
+            if (id != null && id == currentId && UiState.orb == OrbState.SPEAKING) {
+                UiState.orb = OrbState.READY
+            }
             val w = waiting.remove(id ?: return@post) ?: return@post
             main.removeCallbacks(w.watchdog)
             if (run) w.callback()
@@ -150,7 +154,10 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
     /** onDone শুধু বলা শেষ হলে চলে; থামানো বা বদলে দেওয়া হলে চলে না */
     fun speak(reply: Reply, onDone: (() -> Unit)? = null) {
+        UiState.emotion = reply.emotion
+        UiState.reply = reply.text
         if (failed) {
+            UiState.orb = OrbState.READY
             onDone?.let { main.post(it) }
             return
         }
@@ -160,14 +167,18 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         dropWaiting()
         val id = "kotha-${System.nanoTime()}"
+        currentId = id
+        UiState.orb = OrbState.SPEAKING
         if (onDone != null) {
             // TTS কখনো সাড়া না দিলে লুপ যেন আটকে না যায়
             val watchdog = Runnable { finished(id, true) }
             waiting[id] = Waiting(onDone, watchdog)
             main.postDelayed(watchdog, 6000L + reply.text.length * 150L)
         }
-        tts.setPitch(reply.emotion.pitch)
-        tts.setSpeechRate(reply.emotion.rate)
+        // ব্যক্তিত্ব অনুযায়ী সূক্ষ্ম বদল, কিন্তু সবসময় নারী কণ্ঠের সীমার ভেতরে
+        val persona = prefs.personality
+        tts.setPitch((reply.emotion.pitch + persona.pitchShift).coerceIn(1.24f, 1.36f))
+        tts.setSpeechRate((reply.emotion.rate + persona.rateShift).coerceIn(0.94f, 1.06f))
         val r = tts.speak(reply.text.take(3500), TextToSpeech.QUEUE_FLUSH, Bundle(), id)
         if (r != TextToSpeech.SUCCESS) finished(id, true)
     }
@@ -175,11 +186,13 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     fun stop() {
         dropWaiting()
         if (ready) tts.stop()
+        if (UiState.orb == OrbState.SPEAKING) UiState.orb = OrbState.READY
     }
 
     // ---------------- শোনা ----------------
 
     fun cancelListening() {
+        if (UiState.orb == OrbState.LISTENING) UiState.orb = OrbState.READY
         val r = recognizer ?: return
         recognizer = null
         try {
@@ -192,7 +205,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     fun listen(
         onStart: () -> Unit,
         onResult: (List<String>) -> Unit,
-        onFail: (message: String, code: Int) -> Unit
+        onFail: (message: String, code: Int) -> Unit,
+        showState: Boolean = true
     ) {
         if (!SpeechRecognizer.isRecognitionAvailable(app)) {
             onFail("এই ফোনে ভয়েস চেনার সার্ভিস নেই। Google অ্যাপ আপডেট করো।", ERR_UNAVAILABLE)
@@ -203,7 +217,10 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                if (recognizer === r) onStart()
+                if (recognizer === r) {
+                    if (showState) UiState.orb = OrbState.LISTENING
+                    onStart()
+                }
             }
 
             override fun onBeginningOfSpeech() {}
