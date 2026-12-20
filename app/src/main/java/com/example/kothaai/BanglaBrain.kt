@@ -39,6 +39,13 @@ data class WhatsAppRequest(val name: String, val message: String)
 
 data class YouTubeRequest(val query: String, val autoPlay: Boolean)
 
+/**
+ * স্ক্রিনে ক্লিক/ওপেন করার অনুরোধ।
+ * target: স্ক্রিনের লেখা (খালি হতে পারে), ordinal: "প্রথম/দ্বিতীয়" এর সংখ্যা,
+ * explicit: "ক্লিক করো/চাপো" বলা হয়েছে (ওপেন/ঢোকো/চালু করো বললে false)
+ */
+data class ClickRequest(val target: String, val ordinal: Int?, val explicit: Boolean)
+
 data class Teaching(val question: String, val answer: String)
 
 /** Android ছাড়া চলে এমন সব ভাষা-বোঝার লজিক */
@@ -670,21 +677,196 @@ object BanglaBrain {
         return null
     }
 
-    /** "সেন্ড এ ক্লিক করো", "ওকে চাপো" থেকে বোতামের লেখা */
-    fun parseClick(text: String): String? {
+    // ---------------- স্ক্রিন দেখা ও স্ক্রিনে ক্লিক ----------------
+
+    private val screenWords = setOf(
+        "স্ক্রিন", "স্ক্রিনে", "স্ক্রিনটা", "স্ক্রিনটি", "স্ক্রিনের", "স্ক্রিনকে", "screen"
+    ).map { norm(it) }.toSet()
+
+    /** "তুমি কি স্ক্রিন দেখতে পারছো?", "স্ক্রিনে কী আছে", "কোন অ্যাপে আছি" */
+    fun isScreenQuestion(text: String): Boolean {
         val t = norm(text)
-        val verbs = "(?:ক্লিক করো|ক্লিক করুন|ক্লিক দাও|ক্লিক|চাপো|চাপ দাও|চাপ দিন|ট্যাপ করো|টাচ করো|প্রেস করো)"
-        val m = bnRegex("^(?:একটু )?(.+?) $verbs$").find(t)
-            ?: bnRegex("^$verbs (.+)$").find(t) ?: return null
-        val tail = setOf(
-            "এ", "তে", "-এ", "বাটনে", "বাটন", "বোতামে", "বোতাম", "অপশনে", "অপশন",
-            "আইকনে", "আইকন", "ট্যাবে", "ট্যাব"
-        ).map { norm(it) }.toSet()
-        val words = m.groupValues[1].trim().split(" ").filter { it.isNotEmpty() }.toMutableList()
-        while (words.isNotEmpty() && words.last() in tail) words.removeAt(words.lastIndex)
-        val target = words.joinToString(" ").replace(Regex("-এ$"), "").trim()
-        return target.ifEmpty { null }
+        if (contains(
+                t, "কোন অ্যাপে আছি", "কোন এ্যাপে আছি", "কোন এপে আছি", "কোন অ্যাপ খোলা",
+                "কোন অ্যাপ চলছে", "কোন এপ খোলা"
+            )
+        ) return true
+        // "স্ক্রিনশট" যেন না ধরে, তাই পুরো শব্দ মেলানো হয়
+        if (t.split(" ").none { it in screenWords }) return false
+        return contains(
+            t, "দেখতে পাচ্ছ", "দেখতে পারছ", "দেখতে পাও", "দেখতে পারো", "দেখতে পায়", "দেখছ",
+            "দেখা যাচ্ছে", "দেখা যায়", "কী আছে", "কি আছে", "কী কী আছে", "কি কি আছে",
+            "কী দেখ", "কি দেখ"
+        )
     }
+
+    /** পর্দায় দেখানোর জন্য: লেখাটার শিরোনাম অংশ ("শিরোনাম - ১২ মিনিট - চ্যানেল" থেকে শুধু শিরোনাম) */
+    fun shortTitle(label: String, max: Int = 45): String {
+        var s = label.replace(Regex("\\s+"), " ").trim()
+        val cut = s.indexOf(" - ")
+        if (cut >= 3) s = s.substring(0, cut)
+        return if (s.length > max) s.take(max).trimEnd() else s
+    }
+
+    private val noiseLabels = listOf(
+        "navigate up", "back", "go back", "more options", "close", "menu",
+        "ফিরে যান", "আরও বিকল্প", "উপরে যান"
+    ).map { norm(it) }.toSet()
+
+    /** স্ক্রিনের লেখাগুলো থেকে বলার মতো শিরোনাম: সংখ্যা/চিহ্ন, মেনু-নোইজ আর পুনরাবৃত্তি বাদ */
+    fun cleanScreenItems(labels: List<String>, limit: Int = 5): List<String> {
+        val seen = HashSet<String>()
+        val out = ArrayList<String>()
+        for (raw in labels) {
+            val s = shortTitle(raw)
+            if (s.length < 2 || s.none { it.isLetter() }) continue
+            val n = norm(s)
+            if (n in noiseLabels || !seen.add(n)) continue
+            out.add(s)
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    /** স্ক্রিনের লেখা query-র সাথে কতটা মেলে: ০ পুরো মিল, ১ শুরুতে মিল, ২ ভেতরে মিল, ৩ সব শব্দ আছে; মেলে না হলে null */
+    fun matchTier(label: String, query: String): Int? {
+        val l = norm(label)
+        val q = norm(query)
+        if (q.length < 2 || l.isEmpty()) return null
+        if (l == q) return 0
+        if (l.startsWith(q)) return 1
+        if (l.contains(q)) return 2
+        val words = q.split(" ").filter { it.isNotEmpty() }
+        if (words.size >= 2 && words.all { l.contains(it) }) return 3
+        return null
+    }
+
+    private val riskyBn = listOf(
+        "পেমেন্ট", "টাকা পাঠান", "টাকা পাঠাও", "ট্রান্সফার", "ডিলিট", "মুছুন", "মুছে ফেল",
+        "কিনুন", "আনইনস্টল", "ফ্যাক্টরি রিসেট"
+    ).map { norm(it) }
+    private val riskyEn = listOf(
+        "pay", "send money", "transfer", "delete", "buy now", "purchase", "confirm order",
+        "place order", "checkout", "uninstall", "factory reset"
+    ).map { Regex("(?<![a-z0-9])" + Regex.escape(it)) }
+
+    /** টাকা-পয়সা, কেনাকাটা, মুছে ফেলার মতো বোতাম। ইংরেজি শব্দ শুধু শব্দের শুরু থেকে মেলে (display-তে pay ধরে না)। */
+    fun isRisky(text: String): Boolean {
+        val l = norm(text)
+        return riskyBn.any { l.contains(it) } || riskyEn.any { it.containsMatchIn(l) }
+    }
+
+    private val ordinalWords = listOf("প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম", "ষষ্ঠ")
+
+    fun ordinalWord(n: Int): String = ordinalWords.getOrElse(n - 1) { toBnDigits(n.toString()) + "-তম" }
+
+    private val ordinalMap: Map<String, Int> = buildMap {
+        ordinalWords.forEachIndexed { i, w -> put(norm(w), i + 1) }
+        listOf("১ম", "২য়", "৩য়", "৪র্থ", "৫ম", "৬ষ্ঠ").forEachIndexed { i, w -> put(norm(w), i + 1) }
+    }
+
+    private val wordSuffixes = listOf(
+        "-এ", "টাতে", "টিতে", "টাকে", "টিকে", "গুলো", "টার", "টির", "ের", "টা", "টি", "তে", "কে", "ে"
+    ).map { norm(it) }
+
+    private fun stripSuffix(word: String): String {
+        for (s in wordSuffixes) {
+            if (!word.endsWith(s) || word == s) continue
+            val rest = word.dropLast(s.length)
+            val minRest = if (s == "ে" || s == "কে") 3 else 2
+            if (rest.length >= minRest) return rest
+        }
+        return word
+    }
+
+    private fun ordinalOf(word: String): Int? = ordinalMap[word] ?: ordinalMap[stripSuffix(word)]
+
+    private val fillerNouns: Set<String> = run {
+        val bases = listOf(
+            "ভিডিও", "ভিডিয়ো", "লেখা", "লিংক", "লিঙ্ক", "অপশন", "বাটন", "বোতাম", "আইকন",
+            "ট্যাব", "মেনু", "কার্ড", "রেজাল্ট", "ফলাফল", "পোস্ট", "পেজ"
+        )
+        val sufs = listOf("", "টা", "টি", "টাতে", "টিতে", "টাকে", "টিকে", "টার", "টির", "তে", "কে", "ের", "গুলো")
+        bases.flatMap { b -> sufs.map { norm(b + it) } }.toSet()
+    }
+
+    private val fillerWords = setOf(
+        "এ", "তে", "-এ", "টা", "টি", "ওই", "এই", "ঐ", "সেই", "ওইটা", "এইটা", "একটু",
+        "করো", "করুন", "কর", "দাও", "দিন", "যাও"   // "ওপেন করো" এর মতো ক্রিয়ার বাকি অংশ
+    )
+        .map { norm(it) }.toSet()
+
+    private val chatWords = setOf("আমি", "আমার", "তুমি", "তোমার", "তোমাকে", "আমাকে").map { norm(it) }.toSet()
+
+    private const val HARD_VERBS =
+        "(?:ক্লিক করো|ক্লিক করুন|ক্লিক করে দাও|ক্লিক দাও|ক্লিক|চাপো|চাপ দাও|চাপ দিন|চেপে দাও|" +
+            "ট্যাপ করো|ট্যাপ করুন|টাচ করো|প্রেস করো)"
+    private const val SOFT_VERBS =
+        "(?:ওপেন করে দাও|ওপেন করো|ওপেন করুন|ওপেন কর|ওপেন দাও|ওপেন|চালু করে দাও|চালু করো|চালু করুন|" +
+            "চালাও|চালান|ঢুকে যাও|ঢুকে পড়ো|ঢোকো|ঢুকো|ঢুকুন|খুলে দাও|খোলো|খুলো|খুলুন|(?:এ|তে) যাও)"
+
+    /**
+     * "গজলের ভিডিওটা ওপেন করো" -> target "গজল"; "প্রথম ভিডিওটা ওপেন করো" -> ordinal 1;
+     * "সেন্ড এ ক্লিক করো" -> target "সেন্ড", explicit. ক্লিক-জাতীয় কিছু না হলে null।
+     */
+    fun parseClickRequest(text: String): ClickRequest? {
+        var t = norm(text).replace(bnRegex("^(?:(?:কথা|বস) )+"), "")
+        t = t.replace(bnRegex("(?: (?:না|তো|প্লিজ|বস|একটু|please))+$"), "")
+
+        var explicit = true
+        var body = (bnRegex("^(.+?)(?:\\s|-)$HARD_VERBS$").find(t)
+            ?: bnRegex("^$HARD_VERBS\\s+(.+)$").find(t))?.groupValues?.get(1)
+        if (body == null) {
+            explicit = false
+            body = (bnRegex("^(.+?)(?:\\s|-)$SOFT_VERBS$").find(t)
+                ?: bnRegex("^$SOFT_VERBS\\s+(.+)$").find(t))?.groupValues?.get(1)
+        }
+        if (body == null) return null
+
+        val words = body.trim().split(" ").filter { it.isNotEmpty() }.toMutableList()
+        if (words.isEmpty() || words.size > 5) return null
+        if (!explicit && words.any { it in chatWords }) return null
+
+        // "প্রথম", "দ্বিতীয়টা", "১ম", "এক নম্বর"
+        var ordinal: Int? = null
+        var i = 0
+        while (i < words.size && ordinal == null) {
+            val w = words[i]
+            val direct = ordinalOf(w)
+            val next = words.getOrNull(i + 1)
+            val nextIsNumber = next != null &&
+                (next.startsWith(norm("নম্বর")) || next.startsWith(norm("নাম্বার")))
+            val viaNumber = if (nextIsNumber) simpleNumber(w)?.toInt()?.takeIf { it in 1..9 } else null
+            when {
+                direct != null -> { ordinal = direct; words.removeAt(i) }
+                viaNumber != null -> { ordinal = viaNumber; words.removeAt(i + 1); words.removeAt(i) }
+                else -> i++
+            }
+        }
+
+        // শুরুর আর শেষের ভরাট শব্দ (ওই, এ, তে, ভিডিওটা ...) ফেলা
+        var hadNoun = false
+        while (words.isNotEmpty() && (words.first() in fillerWords || words.first() in fillerNouns)) {
+            if (words.first() in fillerNouns) hadNoun = true
+            words.removeAt(0)
+        }
+        while (words.isNotEmpty() && (words.last() in fillerWords || words.last() in fillerNouns)) {
+            if (words.last() in fillerNouns) hadNoun = true
+            words.removeAt(words.lastIndex)
+        }
+        if (words.isNotEmpty()) {
+            val last = stripSuffix(words.last())
+            words[words.lastIndex] = last
+        }
+        val target = words.joinToString(" ").trim()
+        if (target.isEmpty() && ordinal == null && !hadNoun) return null
+        if (target.length == 1) return null
+        return ClickRequest(target, ordinal, explicit)
+    }
+
+    /** "সেন্ড এ ক্লিক করো", "গজলের ভিডিওটা ওপেন করো" থেকে স্ক্রিনের লেখা (শুধু নাম থাকলে; ক্রমিক বা খালি হলে null) */
+    fun parseClick(text: String): String? =
+        parseClickRequest(text)?.target?.takeIf { it.isNotEmpty() }
 
     // ---------------- আবেগের প্রতিক্রিয়া ----------------
 
