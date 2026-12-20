@@ -530,6 +530,20 @@ class KothaAccessibilityService : AccessibilityService() {
         return BanglaBrain.cleanScreenItems(rows.map { it.second }, limit)
     }
 
+    /** স্ক্রিনের তথ্য পড়া যাচ্ছে কি না (rootInActiveWindow আছে কি) */
+    fun screenReady(): Boolean = rootInActiveWindow != null
+
+    /**
+     * স্ক্রিনের উপরের ৪-৫টা শিরোনাম/আইটেম কমা দিয়ে জুড়ে। পড়া না গেলে বা কিছু না পেলে কারণ বুঝিয়ে বলে।
+     */
+    fun describeScreen(): String {
+        if (rootInActiveWindow == null) {
+            return "এই মুহূর্তে স্ক্রিনের তথ্য পাচ্ছি না। স্ক্রিন বদলাচ্ছে বা ফোনটা পড়তে দিচ্ছে না, একটু পরে আবার বলো।"
+        }
+        val items = visibleTexts(5)
+        return if (items.isEmpty()) "পড়ার মতো কোনো লেখা পেলাম না" else items.joinToString(", ")
+    }
+
     /** সামনের অ্যাপের নাম (যেমন YouTube); না জানলে null */
     @Suppress("DEPRECATION")
     fun foregroundAppLabel(): String? {
@@ -886,7 +900,12 @@ class KothaAccessibilityService : AccessibilityService() {
      * চাপে; না পেলে সেই জায়গায় আঙুলের ট্যাপ। nth = একাধিক মিললে কত নম্বরটা (১ থেকে)।
      * টাকা-পয়সা, কেনাকাটা বা মুছে ফেলার বোতাম চাপে না।
      */
-    fun clickByText(target: String, nth: Int = 1, done: (ClickResult) -> Unit) {
+    fun clickByText(query: String, done: (Reply) -> Unit) = findAndClick(query, 1) { done(it.reply) }
+
+    /** স্ক্রিনের n-তম কার্ড/ভিডিওতে চাপে (ছোট টপ-বার আইকন বাদ) */
+    fun clickOrdinalItem(index: Int, done: (Reply) -> Unit) = clickNth(index) { done(it.reply) }
+
+    fun findAndClick(target: String, nth: Int = 1, done: (ClickResult) -> Unit) {
         if (busy) return done(ClickResult(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।")))
         if (currentPackage() == packageName) return done(ClickResult(ownScreenReply()))
         if (BanglaBrain.isRisky(target)) return done(ClickResult(riskyReply()))
