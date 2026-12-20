@@ -34,6 +34,9 @@ class Commands(context: Context) {
         class Scroll(val target: String, val nth: Int, val round: Int) : Pending()
     }
 
+    /** শেষবার কখন স্ক্রিনের আইটেম শুনিয়ে "কোনটা ওপেন করবো?" জিজ্ঞেস করা হয়েছে */
+    private var screenPromptAt = 0L
+
     private var pending: Pending? = null
     private var pendingAt = 0L
     private var pendingTries = 0
@@ -447,7 +450,7 @@ class Commands(context: Context) {
             return true
         }
 
-        if (BanglaBrain.isScreenQuestion(t)) {
+        if (BanglaBrain.isScreenCheck(t)) {
             describeScreen(service, done)
             return true
         }
@@ -463,6 +466,15 @@ class Commands(context: Context) {
         BanglaBrain.parseClickRequest(raw)?.let { req ->
             return handleClick(req, t, service, done)
         }
+        // "কোনটা ওপেন করবো?" এর উত্তরে শুধু "প্রথমটা" বললে। যেকোনো সময় একা "প্রথমটা" বললে যেন
+        // স্ক্রিনে ভুল চাপ না পড়ে, তাই শুধু স্ক্রিনের কথা হওয়ার ৯০ সেকেন্ডের মধ্যে ধরা হয়।
+        if (service != null && SystemClock.elapsedRealtime() - screenPromptAt < 90_000) {
+            BanglaBrain.parseOrdinalClick(raw)?.let { n ->
+                screenPromptAt = 0L
+                service.clickOrdinalItem(n, done)
+                return true
+            }
+        }
 
         return openApp(t, done)
     }
@@ -473,7 +485,8 @@ class Commands(context: Context) {
         if (service == null) {
             return done(
                 Reply(
-                    "না বস, এখনো স্ক্রিন দেখতে পারছি না। সেটিংস থেকে আমার অ্যাক্সেসিবিলিটি অনুমতি চালু করে দাও!",
+                    "না বস, অ্যাক্সেসিবিলিটি সার্ভিস এখনো কানেক্ট হয়নি। " +
+                        "সেটিংসে গিয়ে অ্যাক্সেসিবিলিটি অফ করে আবার অন করো!",
                     Emotion.SAD
                 )
             )
@@ -486,9 +499,11 @@ class Commands(context: Context) {
                 )
             )
         }
+        if (!service.screenReady()) return done(Reply(service.describeScreen(), Emotion.SAD))
         val appName = service.foregroundAppLabel()
         val items = service.visibleTexts(5)
         val where = if (appName != null) "$appName অ্যাপে" else "এই অ্যাপে"
+        if (items.isNotEmpty()) screenPromptAt = SystemClock.elapsedRealtime()
         done(
             if (items.isEmpty()) {
                 Reply(
@@ -498,8 +513,8 @@ class Commands(context: Context) {
                 )
             } else {
                 Reply(
-                    "হ্যাঁ বস, আমি স্ক্রিন দেখতে পাচ্ছি! এখন $where স্ক্রিনে ${items.joinToString(", ")} " +
-                        "দেখা যাচ্ছে। কোনটা ওপেন করবো বলো?",
+                    "হ্যাঁ বস, আমি তোমার মোবাইলের স্ক্রিন দেখতে পাচ্ছি! এখন $where স্ক্রিনে এগুলো দেখা যাচ্ছে: " +
+                        "${items.joinToString(", ")}। কোনটা ওপেন করবো বলো?",
                     Emotion.HAPPY
                 )
             }
@@ -539,7 +554,7 @@ class Commands(context: Context) {
     /** স্ক্রিনে লেখা খুঁজে চাপে। না পেলে নিচে স্ক্রল করে খুঁজবো কি না জিজ্ঞেস করে (সর্বোচ্চ ৩ বার)। */
     private fun clickTarget(target: String, nth: Int, round: Int, done: (Reply) -> Unit) {
         val service = KothaAccessibilityService.instance ?: return done(needService())
-        service.clickByText(target, nth) { result ->
+        service.findAndClick(target, nth) { result ->
             when {
                 !result.notFound -> done(result.reply)
                 round >= 3 -> done(
@@ -707,7 +722,8 @@ private object AiClient {
             "কঠোর নিয়ম:\n" +
             "১. শুধু যা নিশ্চিতভাবে জানো তাই বলো। নিশ্চিত না হলে স্পষ্ট বলো, \"আমি এ বিষয়ে নিশ্চিত না\"।\n" +
             "২. কখনো তথ্য, নাম, সংখ্যা, তারিখ, লিংক বা উৎস বানিয়ে বলবে না।\n" +
-            "৩. তুমি ফোনে কোনো কাজ করে ফেলেছো বা করতে পারো, এমন দাবি করবে না।\n" +
+            "৩. তুমি ফোনে কোনো কাজ করে ফেলেছো বা করতে পারো, এমন দাবি করবে না। ফোনের স্ক্রিন দেখা বা স্ক্রিনে চাপার কাজ অ্যাপ নিজেই করে, " +
+                "তাই স্ক্রিন দেখতে পারো কি না জিজ্ঞেস করলে হ্যাঁ বা না কিছুই বলবে না; শুধু বলবে \"বলো: স্ক্রিনে কী আছে\"।\n" +
             "৪. আজকের খবর, দাম, আবহাওয়া বা লাইভ তথ্য তোমার কাছে নেই। CONTEXT না থাকলে সেটা সরাসরি বলো।\n" +
             "৫. CONTEXT দেওয়া থাকলে শুধু তার ভেতরের তথ্য থেকে উত্তর দাও, নিজে কিছু যোগ করবে না। " +
             "উত্তর CONTEXT-এ না থাকলে বলো \"পাতায় এর উত্তর পেলাম না\"।\n" +
