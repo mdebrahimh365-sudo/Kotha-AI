@@ -29,6 +29,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 
+/** স্ক্রিনে ক্লিকের ফল। notFound হলে লেখাটা স্ক্রিনে ছিলই না (তখন নিচে স্ক্রল করে খোঁজা যায়)। */
+class ClickResult(val reply: Reply, val notFound: Boolean = false)
+
 class KothaAccessibilityService : AccessibilityService() {
 
     companion object {
@@ -69,11 +72,11 @@ class KothaAccessibilityService : AccessibilityService() {
 
     // ---------------- স্ক্রিনের উপাদান ----------------
 
-    private fun nodes(): List<AccessibilityNodeInfo> {
+    private fun nodes(limit: Int = 600): List<AccessibilityNodeInfo> {
         val result = mutableListOf<AccessibilityNodeInfo>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         rootInActiveWindow?.let { queue.add(it) }
-        while (queue.isNotEmpty() && result.size < 600) {
+        while (queue.isNotEmpty() && result.size < limit) {
             val node = queue.removeFirst()
             result.add(node)
             for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
@@ -405,18 +408,35 @@ class KothaAccessibilityService : AccessibilityService() {
         return keys
     }
 
-    private fun tap(node: AccessibilityNodeInfo, after: (Boolean) -> Unit) {
+    private fun bounds(node: AccessibilityNodeInfo): Rect {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        return r
+    }
+
+    /**
+     * node নিজে বা তার উপরের parents (সর্বোচ্চ parents স্তর) থেকে প্রথম ক্লিক-করা-যায় এমনটায় ACTION_CLICK দেয়।
+     * পুরো স্ক্রিন জোড়া কোনো বড় container-এ চাপে না। কিছুতেই না হলে node-এর দৃশ্যমান অংশের
+     * ঠিক মাঝখানে আঙুলের ট্যাপ (dispatchGesture) পাঠায়।
+     */
+    private fun tap(node: AccessibilityNodeInfo, parents: Int = 2, after: (Boolean) -> Unit) {
+        val size = screenSize()
+        val maxArea = size.x.toLong() * size.y * 85 / 100
         var target: AccessibilityNodeInfo? = node
-        repeat(3) {
-            val t = target ?: return@repeat
-            if (t.isClickable && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+        var level = 0
+        while (target != null && level <= parents) {
+            val t = target
+            val r = bounds(t)
+            val tooBig = level > 0 && r.width().toLong() * r.height() > maxArea
+            if (!tooBig && t.isClickable && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 return after(true)
             }
             target = t.parent
+            level++
         }
-        val r = Rect()
-        node.getBoundsInScreen(r)
-        if (r.isEmpty || r.left < 0 || r.top < 0) return after(false)
+        val r = bounds(node)
+        // স্ক্রিনের বাইরে বেরিয়ে থাকা অংশ বাদ দিয়ে শুধু যেটুকু দেখা যায় তার মাঝখানে
+        if (!r.intersect(0, 0, size.x, size.y) || r.isEmpty) return after(false)
         val path = Path()
         path.moveTo(r.exactCenterX(), r.exactCenterY())
         path.lineTo(r.exactCenterX() + 1, r.exactCenterY())
@@ -494,6 +514,32 @@ class KothaAccessibilityService : AccessibilityService() {
     fun screenLines(): List<String> = walk()
         .filter { it.isVisibleToUser && !it.isPassword && !it.isEditable }
         .mapNotNull { (it.text ?: it.contentDescription)?.toString() }
+
+    /**
+     * স্ক্রিনের উপর থেকে নিচে দেখা যাচ্ছে এমন প্রধান শিরোনাম/আইটেম (সর্বোচ্চ limit টা)।
+     * পাসওয়ার্ড আর টাইপ করার ঘর বাদ, সংখ্যা-চিহ্ন আর পুনরাবৃত্তিও বাদ। লেখা শুধু ফোনেই থাকে, কোথাও পাঠানো হয় না।
+     */
+    fun visibleTexts(limit: Int = 5): List<String> {
+        val rows = walk()
+            .filter { it.isVisibleToUser && !it.isPassword && !it.isEditable }
+            .mapNotNull { n ->
+                val s = (n.text ?: n.contentDescription)?.toString()?.trim()
+                if (s.isNullOrEmpty()) null else bounds(n) to s
+            }
+            .sortedWith(compareBy({ it.first.top }, { it.first.left }))
+        return BanglaBrain.cleanScreenItems(rows.map { it.second }, limit)
+    }
+
+    /** সামনের অ্যাপের নাম (যেমন YouTube); না জানলে null */
+    @Suppress("DEPRECATION")
+    fun foregroundAppLabel(): String? {
+        val pkg = currentPackage() ?: return null
+        return try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            null
+        }
+    }
 
     private fun top(node: AccessibilityNodeInfo): Int {
         val r = Rect()
@@ -718,40 +764,221 @@ class KothaAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ---------------- স্ক্রিনের যেকোনো বোতামে ক্লিক ----------------
+    // ---------------- স্ক্রিনের যেকোনো লেখা/ভিডিও/বোতামে ক্লিক ----------------
 
-    private val riskyWords = listOf(
-        "pay", "payment", "পেমেন্ট", "send money", "টাকা পাঠান", "টাকা পাঠাও", "transfer",
-        "ট্রান্সফার", "delete", "ডিলিট", "মুছুন", "buy now", "কিনুন", "purchase", "confirm order",
-        "uninstall", "আনইনস্টল", "factory reset", "ফ্যাক্টরি রিসেট"
-    ).map { BanglaBrain.norm(it) }
+    private class Hit(
+        val node: AccessibilityNodeInfo,
+        val text: String,
+        val tier: Int,
+        val clickable: Boolean
+    )
 
-    private fun isRisky(text: String): Boolean = riskyWords.any { text.contains(it) }
-
-    /** দৃশ্যমান লেখা বা বোতামের নাম মিলিয়ে চাপে। টাকা-পয়সা বা মুছে ফেলার বোতাম চাপে না। */
-    fun clickByText(target: String, done: (Reply) -> Unit) {
-        val wanted = BanglaBrain.norm(target)
-        if (currentPackage() == packageName) {
-            return done(Reply("আমার নিজের স্ক্রিনের বোতাম আমি চাপি না। যে অ্যাপে চাপবো সেটা খুলে বলো।"))
+    /** node বা তার ৫ স্তর উপর পর্যন্ত parent-এর মধ্যে ক্লিক-করা-যায় এমন কিছু আছে কি */
+    private fun hasClickableAncestor(node: AccessibilityNodeInfo): Boolean {
+        val size = screenSize()
+        val maxArea = size.x.toLong() * size.y * 85 / 100
+        var t: AccessibilityNodeInfo? = node
+        var level = 0
+        while (t != null && level <= 5) {
+            val r = bounds(t)
+            if (t.isClickable && (level == 0 || r.width().toLong() * r.height() <= maxArea)) return true
+            t = t.parent
+            level++
         }
-        if (isRisky(wanted)) return done(riskyReply())
-        val rows = nodes().filter { it.isVisibleToUser && !it.isPassword }
-        val exact = rows.filter { BanglaBrain.norm(label(it)) == wanted }
-        val loose = rows.filter {
-            val l = BanglaBrain.norm(label(it))
-            l.contains(wanted) && l.length <= wanted.length + 20
+        return false
+    }
+
+    /** node আর তার ভেতরের কয়েকটা ভিউয়ের লেখা জুড়ে (ছোট হাতের, নরমালাইজড) */
+    private fun deepText(node: AccessibilityNodeInfo, maxNodes: Int = 12): String {
+        val parts = ArrayList<String>()
+        var count = 0
+        fun visit(n: AccessibilityNodeInfo) {
+            if (count++ >= maxNodes) return
+            label(n).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it) }
         }
-        val pick = exact.ifEmpty { loose }.minByOrNull { top(it) }
-            ?: return done(
-                Reply("\"$target\" লেখা বা বোতাম স্ক্রিনে পেলাম না। স্ক্রিনে যেমন লেখা আছে ঠিক তেমন বলো।", Emotion.SAD)
+        visit(node)
+        return BanglaBrain.norm(parts.joinToString(" "))
+    }
+
+    /** ক্লিকের আগের স্ক্রিনের লেখার ছাপ */
+    private fun screenKeys(): Set<Int> = nodes(800)
+        .filter { it.isVisibleToUser }
+        .flatMap { listOfNotNull(it.text?.toString(), it.contentDescription?.toString()) }
+        .map { it.hashCode() }
+        .toSet()
+
+    private fun screenChanged(pkg: String?, before: Set<Int>): Boolean {
+        if (currentPackage() != pkg) return true
+        val now = screenKeys()
+        if (before.isEmpty() && now.isEmpty()) return false
+        val common = before.intersect(now).size
+        return common.toDouble() / maxOf(before.size, now.size) < 0.85
+    }
+
+    /** text আর contentDescription দুটোতেই query খোঁজা; ক্লিক-করা-যায় এমনগুলো আগে, তারপর ভালো মিল, তারপর উপরেরগুলো */
+    private fun findHits(query: String): List<Hit> {
+        val hits = ArrayList<Hit>()
+        for (n in nodes(1500)) {
+            if (!n.isVisibleToUser || n.isPassword) continue
+            var best: Int? = null
+            var bestText = ""
+            for (s in listOfNotNull(n.text?.toString(), n.contentDescription?.toString())) {
+                val tier = BanglaBrain.matchTier(s, query) ?: continue
+                if (best == null || tier < best) {
+                    best = tier
+                    bestText = s
+                }
+            }
+            if (best != null) hits.add(Hit(n, bestText, best, hasClickableAncestor(n)))
+        }
+        return hits
+            .sortedWith(
+                compareBy<Hit>({ if (it.clickable) 0 else 1 }, { it.tier }, { bounds(it.node).top }, { bounds(it.node).left })
             )
-        if (isRisky(BanglaBrain.norm(label(pick)))) return done(riskyReply())
-        tap(pick) { ok ->
-            done(
-                if (ok) Reply("\"$target\"-এ চাপ দিলাম।", Emotion.HAPPY)
-                else Reply("\"$target\" পেয়েছি, কিন্তু চাপতে পারলাম না।", Emotion.SAD)
+            // একই কার্ডের শিরোনাম আর কার্ড নিজে যেন দুবার না গোনা হয়
+            .distinctBy { h ->
+                var t: AccessibilityNodeInfo = h.node
+                var level = 0
+                while (level < 5 && !t.isClickable) {
+                    t = t.parent ?: break
+                    level++
+                }
+                bounds(if (t.isClickable) t else h.node).flattenToString()
+            }
+    }
+
+    /** ক্লিক করে ১-৩ সেকেন্ডের মধ্যে স্ক্রিন সত্যিই বদলালো কি না দেখে সৎভাবে জানায় */
+    private fun clickAndVerify(node: AccessibilityNodeInfo, title: String, done: (ClickResult) -> Unit) {
+        val beforePackage = currentPackage()
+        val before = screenKeys()
+        busy = true
+        tap(node, 5) { ok ->
+            if (!ok) {
+                busy = false
+                return@tap done(ClickResult(Reply("\"$title\" পেয়েছি, কিন্তু চাপতে পারলাম না।", Emotion.SAD)))
+            }
+            main.postDelayed({
+                waitFor(2500, { if (screenChanged(beforePackage, before)) true else null }) { changed ->
+                    busy = false
+                    done(
+                        ClickResult(
+                            if (changed != null) {
+                                Reply("ঠিক আছে বস, '$title' ওপেন করে দিয়েছি!", Emotion.HAPPY)
+                            } else {
+                                Reply(
+                                    "'$title'-এ চাপ দিলাম, কিন্তু স্ক্রিনে কোনো বদল দেখলাম না। " +
+                                        "হয়তো লোড হচ্ছে, একবার দেখে নাও।"
+                                )
+                            }
+                        )
+                    )
+                }
+            }, 600)
+        }
+    }
+
+    private fun ownScreenReply() =
+        Reply("আমার নিজের স্ক্রিনের কিছু আমি চাপি না। যে অ্যাপে চাপবো সেটা খুলে বলো।")
+
+    /**
+     * লেখা বা বোতামের নাম (আংশিক মিললেও চলে) স্ক্রিনে খুঁজে, লেখার উপরের ক্লিক-করা-যায় এমন কার্ড/বোতামে
+     * চাপে; না পেলে সেই জায়গায় আঙুলের ট্যাপ। nth = একাধিক মিললে কত নম্বরটা (১ থেকে)।
+     * টাকা-পয়সা, কেনাকাটা বা মুছে ফেলার বোতাম চাপে না।
+     */
+    fun clickByText(target: String, nth: Int = 1, done: (ClickResult) -> Unit) {
+        if (busy) return done(ClickResult(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।")))
+        if (currentPackage() == packageName) return done(ClickResult(ownScreenReply()))
+        if (BanglaBrain.isRisky(target)) return done(ClickResult(riskyReply()))
+        val all = findHits(target)
+        if (all.isEmpty()) {
+            return done(
+                ClickResult(
+                    Reply("স্ক্রিনে '$target' খুঁজে পেলাম না বস, একটু নিচে স্ক্রল করে দেখবো?", Emotion.SAD),
+                    notFound = true
+                )
             )
         }
+        val safe = all.filterNot { BanglaBrain.isRisky(it.text) }
+        if (safe.isEmpty()) return done(ClickResult(riskyReply()))
+        val pick = safe.getOrNull(nth - 1) ?: return done(
+            ClickResult(
+                Reply(
+                    "স্ক্রিনে '$target' মাত্র ${BanglaBrain.toBnDigits(safe.size.toString())}টা পেয়েছি, " +
+                        "তাই ${BanglaBrain.ordinalWord(nth)}টা ওপেন করতে পারলাম না।", Emotion.SAD
+                )
+            )
+        )
+        clickAndVerify(pick.node, BanglaBrain.shortTitle(pick.text), done)
+    }
+
+    /** স্ক্রিনের বড়, ক্লিক-করা-যায় এমন কার্ড/ভিডিও (উপর থেকে নিচে)। বিজ্ঞাপন আর শর্টস বাদ। */
+    private fun cards(): List<AccessibilityNodeInfo> {
+        val size = screenSize()
+        val minW = size.x * 0.55f
+        val minH = size.y * 0.09f
+        val maxH = size.y * 0.65f
+        val skip = listOf("shorts", "sponsored", "বিজ্ঞাপন", "advert", "ad ·").map { BanglaBrain.norm(it) }
+        val candidates = nodes(1500).filter { n ->
+            if (!n.isVisibleToUser || !n.isClickable || n.isScrollable || n.isPassword) return@filter false
+            val r = bounds(n)
+            if (r.width() < minW || r.height() < minH || r.height() > maxH) return@filter false
+            if (r.top < size.y * 0.07f) return@filter false
+            val text = deepText(n)
+            text.isNotEmpty() && skip.none { text.contains(it) }
+        }
+        val sorted = candidates.sortedWith(
+            compareBy<AccessibilityNodeInfo>(
+                { bounds(it).top },
+                { -(bounds(it).width().toLong() * bounds(it).height()) }
+            )
+        )
+        val kept = ArrayList<AccessibilityNodeInfo>()
+        val keptRects = ArrayList<Rect>()
+        for (n in sorted) {
+            val r = bounds(n)
+            // বড় কার্ডের ভেতরের কার্ড আলাদা করে গোনা হয় না
+            if (keptRects.none { it.contains(r) }) {
+                kept.add(n)
+                keptRects.add(r)
+            }
+        }
+        return kept
+    }
+
+    /** "প্রথম ভিডিওটা ওপেন করো": স্ক্রিনের n-তম কার্ডে চাপে */
+    fun clickNth(n: Int, done: (ClickResult) -> Unit) {
+        if (busy) return done(ClickResult(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।")))
+        if (currentPackage() == packageName) return done(ClickResult(ownScreenReply()))
+        val list = cards()
+        if (list.isEmpty()) {
+            return done(
+                ClickResult(
+                    Reply("স্ক্রিনে কোনো ভিডিও বা কার্ড বুঝতে পারলাম না। নাম বলে দাও, যেমন: গজল ওপেন করো।", Emotion.SAD)
+                )
+            )
+        }
+        val card = list.getOrNull(n - 1) ?: return done(
+            ClickResult(
+                Reply(
+                    "স্ক্রিনে মাত্র ${BanglaBrain.toBnDigits(list.size.toString())}টা কার্ড দেখছি, " +
+                        "তাই ${BanglaBrain.ordinalWord(n)}টা ওপেন করতে পারলাম না।", Emotion.SAD
+                )
+            )
+        )
+        if (BanglaBrain.isRisky(deepText(card))) return done(ClickResult(riskyReply()))
+        val raw = label(card).ifEmpty {
+            var found = ""
+            fun visit(x: AccessibilityNodeInfo, depth: Int) {
+                if (found.isNotEmpty() || depth > 6) return
+                label(x).takeIf { it.isNotEmpty() }?.let { found = it; return }
+                for (i in 0 until x.childCount) x.getChild(i)?.let { visit(it, depth + 1) }
+            }
+            visit(card, 0)
+            found
+        }
+        val title = BanglaBrain.shortTitle(raw).ifEmpty { "${BanglaBrain.ordinalWord(n)}টা" }
+        clickAndVerify(card, title, done)
     }
 
     private fun riskyReply() = Reply(
