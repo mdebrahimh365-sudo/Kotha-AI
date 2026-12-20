@@ -680,7 +680,8 @@ object BanglaBrain {
     // ---------------- স্ক্রিন দেখা ও স্ক্রিনে ক্লিক ----------------
 
     private val screenWords = setOf(
-        "স্ক্রিন", "স্ক্রিনে", "স্ক্রিনটা", "স্ক্রিনটি", "স্ক্রিনের", "স্ক্রিনকে", "screen"
+        "স্ক্রিন", "স্ক্রিনে", "স্ক্রিনটা", "স্ক্রিনটি", "স্ক্রিনের", "স্ক্রিনকে", "screen",
+        "পর্দা", "পর্দায়", "পর্দাটা", "পর্দার", "পর্দাতে"
     ).map { norm(it) }.toSet()
 
     /** "তুমি কি স্ক্রিন দেখতে পারছো?", "স্ক্রিনে কী আছে", "কোন অ্যাপে আছি" */
@@ -692,13 +693,18 @@ object BanglaBrain {
             )
         ) return true
         // "স্ক্রিনশট" যেন না ধরে, তাই পুরো শব্দ মেলানো হয়
-        if (t.split(" ").none { it in screenWords }) return false
+        // বাংলা STT কখনো "স্ক্রীন" (দীর্ঘ ী) লেখে, তাই ী/ূ কে ি/ু ধরে মেলানো হয়
+        if (t.split(" ").none { it.replace('ী', 'ি').replace('ূ', 'ু') in screenWords }) return false
         return contains(
             t, "দেখতে পাচ্ছ", "দেখতে পারছ", "দেখতে পাও", "দেখতে পারো", "দেখতে পায়", "দেখছ",
             "দেখা যাচ্ছে", "দেখা যায়", "কী আছে", "কি আছে", "কী কী আছে", "কি কি আছে",
-            "কী দেখ", "কি দেখ"
+            "কী দেখ", "কি দেখ", "স্ক্রিনে কী", "স্ক্রিনে কি", "পর্দায় কী", "পর্দায় কি",
+            "see", "on the screen", "on my screen", "on screen", "showing"
         )
     }
+
+    /** isScreenQuestion-এর আরেক নাম: "স্ক্রিন দেখতে পাচ্ছো", "স্ক্রিনে কী", "পর্দায় কী", "কোন অ্যাপে আছি" */
+    fun isScreenCheck(text: String): Boolean = isScreenQuestion(text)
 
     /** পর্দায় দেখানোর জন্য: লেখাটার শিরোনাম অংশ ("শিরোনাম - ১২ মিনিট - চ্যানেল" থেকে শুধু শিরোনাম) */
     fun shortTitle(label: String, max: Int = 45): String {
@@ -862,6 +868,17 @@ object BanglaBrain {
         if (target.isEmpty() && ordinal == null && !hadNoun) return null
         if (target.length == 1) return null
         return ClickRequest(target, ordinal, explicit)
+    }
+
+    /**
+     * "প্রথম ভিডিওটা ওপেন করো" -> ১, "দ্বিতীয়টা ওপেন করো" -> ২, "তৃতীয়টা" -> ৩।
+     * নাম ছাড়া শুধু ক্রমিক হলে সংখ্যা দেয়; একা "প্রথমটা"/"দ্বিতীয়টি" (শব্দের শেষে টা/টি) বললেও ধরে।
+     */
+    fun parseOrdinalClick(text: String): Int? {
+        parseClickRequest(text)?.let { if (it.target.isEmpty() && it.ordinal != null) return it.ordinal }
+        val words = norm(text).split(" ").filter { it.isNotEmpty() }
+        val w = words.singleOrNull() ?: return null
+        return if (w.endsWith(norm("টা")) || w.endsWith(norm("টি")) || w.endsWith(norm("টাই"))) ordinalOf(w.removeSuffix(norm("ই"))) else null
     }
 
     /** "সেন্ড এ ক্লিক করো", "গজলের ভিডিওটা ওপেন করো" থেকে স্ক্রিনের লেখা (শুধু নাম থাকলে; ক্রমিক বা খালি হলে null) */
