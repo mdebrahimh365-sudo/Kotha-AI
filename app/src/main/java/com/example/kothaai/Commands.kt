@@ -30,6 +30,8 @@ class Commands(context: Context) {
     private sealed class Pending {
         class Whatsapp(val req: WhatsAppRequest) : Pending()
         class Call(val name: String, val number: String) : Pending()
+        /** স্ক্রিনে না পাওয়া লেখা নিচে স্ক্রল করে খুঁজবো কি না; round = কতবার স্ক্রল হয়ে গেছে */
+        class Scroll(val target: String, val nth: Int, val round: Int) : Pending()
     }
 
     private var pending: Pending? = null
@@ -145,6 +147,7 @@ class Commands(context: Context) {
                 when (req) {
                     is Pending.Whatsapp -> sendWhatsApp(req.req, done)
                     is Pending.Call -> placeCall(req.number, done)
+                    is Pending.Scroll -> scrollAndClick(req, done)
                 }
                 true
             }
@@ -152,11 +155,19 @@ class Commands(context: Context) {
                 pending = null
                 done(
                     Reply(
-                        if (req is Pending.Call) "ঠিক আছে বস, কল করছি না।"
-                        else "ঠিক আছে বস, মেসেজটা পাঠাচ্ছি না।"
+                        when (req) {
+                            is Pending.Call -> "ঠিক আছে বস, কল করছি না।"
+                            is Pending.Scroll -> "ঠিক আছে বস, আর খুঁজছি না।"
+                            is Pending.Whatsapp -> "ঠিক আছে বস, মেসেজটা পাঠাচ্ছি না।"
+                        }
                     )
                 )
                 true
+            }
+            // স্ক্রল-খোঁজার প্রশ্নে হ্যাঁ/না ছাড়া অন্য কিছু বললে সেটাই নতুন কমান্ড
+            req is Pending.Scroll -> {
+                pending = null
+                false
             }
             ++pendingTries >= 2 -> {
                 pending = null
@@ -436,20 +447,161 @@ class Commands(context: Context) {
             return true
         }
 
+        if (BanglaBrain.isScreenQuestion(t)) {
+            describeScreen(service, done)
+            return true
+        }
+
         if (BanglaBrain.isReadAloud(t)) {
             if (service == null) done(needService()) else readPage(null, 1, done)
             return true
         }
 
-        BanglaBrain.parseClick(raw)?.let { target ->
-            if (service == null) done(needService()) else service.clickByText(target, done)
-            return true
+        // হোম/ব্যাক/স্ক্রল/স্ক্রিনশট/লক-এর মতো ফোনের নিজস্ব কাজ আগে, যাতে "হোম এ যাও" ক্লিক হয়ে না যায়
+        if (systemAction(t, service, done)) return true
+
+        BanglaBrain.parseClickRequest(raw)?.let { req ->
+            return handleClick(req, t, service, done)
         }
 
-        return phoneAction(t, service, done)
+        return openApp(t, done)
     }
 
-    private fun phoneAction(
+    // ---------------- স্ক্রিন দেখা ----------------
+
+    private fun describeScreen(service: KothaAccessibilityService?, done: (Reply) -> Unit) {
+        if (service == null) {
+            return done(
+                Reply(
+                    "না বস, এখনো স্ক্রিন দেখতে পারছি না। সেটিংস থেকে আমার অ্যাক্সেসিবিলিটি অনুমতি চালু করে দাও!",
+                    Emotion.SAD
+                )
+            )
+        }
+        if (service.foregroundPackage() == app.packageName) {
+            return done(
+                Reply(
+                    "এখন আমার নিজের অ্যাপের স্ক্রিনই সামনে। যে অ্যাপের স্ক্রিন দেখাতে চাও সেটা খুলে আবার জিজ্ঞেস করো।",
+                    Emotion.NORMAL
+                )
+            )
+        }
+        val appName = service.foregroundAppLabel()
+        val items = service.visibleTexts(5)
+        val where = if (appName != null) "$appName অ্যাপে" else "এই অ্যাপে"
+        done(
+            if (items.isEmpty()) {
+                Reply(
+                    "হ্যাঁ বস, $where আছি, কিন্তু স্ক্রিনে পড়ার মতো কোনো লেখা পাচ্ছি না। " +
+                        "ছবি বা ভিডিও ফুলস্ক্রিনে থাকলে, বা অ্যাপটা লেখা পড়তে না দিলে এমন হয়।",
+                    Emotion.NORMAL
+                )
+            } else {
+                Reply(
+                    "হ্যাঁ বস, আমি স্ক্রিন দেখতে পাচ্ছি! এখন $where স্ক্রিনে ${items.joinToString(", ")} " +
+                        "দেখা যাচ্ছে। কোনটা ওপেন করবো বলো?",
+                    Emotion.HAPPY
+                )
+            }
+        )
+    }
+
+    // ---------------- স্ক্রিনে ক্লিক / ওপেন ----------------
+
+    private fun handleClick(
+        req: ClickRequest,
+        t: String,
+        service: KothaAccessibilityService?,
+        done: (Reply) -> Unit
+    ): Boolean {
+        // "ইউটিউব খোলো", "ফেসবুক ওপেন করো": ইনস্টল করা অ্যাপের নাম বললে অ্যাপই খোলে
+        if (!req.explicit && req.ordinal == null) {
+            AppLauncher.find(app, t)?.let {
+                launchApp(it, done)
+                return true
+            }
+        }
+        if (service == null) {
+            done(needService())
+            return true
+        }
+        val ordinal = req.ordinal
+        when {
+            ordinal != null && req.target.isEmpty() -> service.clickNth(ordinal) { done(it.reply) }
+            req.target.isEmpty() -> done(
+                Reply("কোনটা ওপেন করবো বস? নামটা বলো, বা বলো: প্রথম ভিডিওটা ওপেন করো।")
+            )
+            else -> clickTarget(req.target, ordinal ?: 1, 0, done)
+        }
+        return true
+    }
+
+    /** স্ক্রিনে লেখা খুঁজে চাপে। না পেলে নিচে স্ক্রল করে খুঁজবো কি না জিজ্ঞেস করে (সর্বোচ্চ ৩ বার)। */
+    private fun clickTarget(target: String, nth: Int, round: Int, done: (Reply) -> Unit) {
+        val service = KothaAccessibilityService.instance ?: return done(needService())
+        service.clickByText(target, nth) { result ->
+            when {
+                !result.notFound -> done(result.reply)
+                round >= 3 -> done(
+                    Reply("তিনবার নিচে নেমেও '$target' পেলাম না বস। নামটা ঠিকমতো আবার বলো।", Emotion.SAD)
+                )
+                else -> {
+                    pending = Pending.Scroll(target, nth, round)
+                    pendingAt = SystemClock.elapsedRealtime()
+                    pendingTries = 0
+                    done(
+                        if (round == 0) result.reply
+                        else Reply("এখনো '$target' পেলাম না বস, আরও নিচে দেখবো?", Emotion.SAD)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun scrollAndClick(req: Pending.Scroll, done: (Reply) -> Unit) {
+        val service = KothaAccessibilityService.instance ?: return done(needService())
+        done(Reply("আচ্ছা বস, নিচে দেখছি।", Emotion.NORMAL, Next.WAIT))
+        service.scroll(true) { ok ->
+            if (!ok) {
+                done(Reply("স্ক্রল করতে পারলাম না।", Emotion.SAD))
+            } else {
+                main.postDelayed({ clickTarget(req.target, req.nth, req.round + 1, done) }, 900)
+            }
+        }
+    }
+
+    private fun launchApp(target: AppInfo, done: (Reply) -> Unit) {
+        done(
+            if (AppLauncher.launch(app, target.packageName)) {
+                Reply("${target.label} খুলছি।", Emotion.HAPPY, Next.STANDBY)
+            } else Reply("${target.label} খুলতে পারলাম না।", Emotion.SAD)
+        )
+    }
+
+    private fun openApp(t: String, done: (Reply) -> Unit): Boolean {
+        if (BanglaBrain.has(t, "খোলো", "খুলো", "খুলে দাও", "খুলে দেও", "ওপেন", "ওপেন করো",
+                "ওপেন করুন", "চালু করো", "চালাও", "open")) {
+            val target = AppLauncher.find(app, t)
+            if (target != null) {
+                launchApp(target, done)
+                return true
+            }
+            if (t.split(" ").size <= 3) {
+                done(Reply("ওই নামের অ্যাপ খুঁজে পেলাম না।", Emotion.SAD))
+                return true
+            }
+        }
+        // "ইউটিউবে যাও", "সেটিংসে ঢোকো": অ্যাপের নাম থাকলে তবেই খোলে
+        if (BanglaBrain.has(t, "যাও", "ঢোকো", "ঢুকো")) {
+            AppLauncher.find(app, t)?.let {
+                launchApp(it, done)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun systemAction(
         t: String,
         service: KothaAccessibilityService?,
         done: (Reply) -> Unit
@@ -470,24 +622,6 @@ class Commands(context: Context) {
             if (service == null) done(needService())
             else service.unlock(AppLauncher.find(app, t), done)
             return true
-        }
-
-        // অ্যাপ খোলা
-        if (BanglaBrain.has(t, "খোলো", "খুলো", "খুলে দাও", "খুলে দেও", "ওপেন", "ওপেন করো",
-                "ওপেন করুন", "চালু করো", "চালাও", "open")) {
-            val target = AppLauncher.find(app, t)
-            if (target != null) {
-                done(
-                    if (AppLauncher.launch(app, target.packageName)) {
-                        Reply("${target.label} খুলছি।", Emotion.HAPPY, Next.STANDBY)
-                    } else Reply("${target.label} খুলতে পারলাম না।", Emotion.SAD)
-                )
-                return true
-            }
-            if (t.split(" ").size <= 3) {
-                done(Reply("ওই নামের অ্যাপ খুঁজে পেলাম না।", Emotion.SAD))
-                return true
-            }
         }
 
         val global = when {
@@ -645,5 +779,3 @@ private object AiClient {
         }
     }
 }
-
-       
