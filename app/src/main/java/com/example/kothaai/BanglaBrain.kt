@@ -680,27 +680,53 @@ object BanglaBrain {
     // ---------------- স্ক্রিন দেখা ও স্ক্রিনে ক্লিক ----------------
 
     private val screenWords = setOf(
-        "স্ক্রিন", "স্ক্রিনে", "স্ক্রিনটা", "স্ক্রিনটি", "স্ক্রিনের", "স্ক্রিনকে", "screen",
-        "পর্দা", "পর্দায়", "পর্দাটা", "পর্দার", "পর্দাতে"
+        "স্ক্রিন", "স্ক্রিনে", "স্ক্রিনটা", "স্ক্রিনটি", "স্ক্রিনের", "স্ক্রিনকে", "screen", "screens",
+        "স্কিন", "স্কিনে", "স্কিনটা", "স্কিনের",
+        "পর্দা", "পর্দায়", "পর্দাটা", "পর্দার", "পর্দাতে", "পর্দাকে"
     ).map { norm(it) }.toSet()
 
-    /** "তুমি কি স্ক্রিন দেখতে পারছো?", "স্ক্রিনে কী আছে", "কোন অ্যাপে আছি" */
+    /** "দেখতে পাচ্ছো" ধরনের ক্রিয়া, পুরো শব্দ মিলিয়ে ("দেখতে পাচ্ছি না" যেন না ধরে) */
+    private val seeingPhrases = listOf(
+        "দেখতে পাচ্ছো", "দেখতে পাচ্ছ", "দেখতে পাচ্ছেন", "দেখতে পারছো", "দেখতে পারছ", "দেখতে পারছেন",
+        "দেখতে পাও", "দেখতে পারো", "দেখতে পাস", "দেখতে পারিস", "দেখছো", "দেখছ", "দেখছেন", "দেখিস"
+    )
+
+    /**
+     * স্ক্রিন বা চলতি অ্যাপ নিয়ে যেকোনো প্রশ্ন: "তুমি কি আমার মোবাইলের স্ক্রিন দেখতে পাচ্ছো?",
+     * "স্ক্রীনে কী আছে", "পর্দায় কী", "কোন অ্যাপে আছি", "কী দেখা যাচ্ছে", "can you see my screen"।
+     * স্ক্রিন শব্দ ছাড়াও ধরে, যদি প্রশ্নটা পরিষ্কার (যেমন "তুমি কি দেখতে পাচ্ছো")।
+     */
     fun isScreenQuestion(text: String): Boolean {
         val t = norm(text)
         if (contains(
-                t, "কোন অ্যাপে আছি", "কোন এ্যাপে আছি", "কোন এপে আছি", "কোন অ্যাপ খোলা",
-                "কোন অ্যাপ চলছে", "কোন এপ খোলা"
+                t, "কোন অ্যাপে আছি", "কোন এ্যাপে আছি", "কোন এপে আছি", "কোন অ্যাপে আছো",
+                "কোন অ্যাপ খোলা", "কোন অ্যাপ চলছে", "কোন এপ খোলা", "কোন এ্যাপ খোলা",
+                "কোন অ্যাপ ওপেন আছে", "বর্তমান অ্যাপ", "চলতি অ্যাপ"
+            ) ||
+            has(t, "which app", "what app", "current app", "what do you see", "what can you see",
+                "which app am i in", "what app am i in")
+        ) return true
+        val words = t.split(" ")
+        // বাংলা STT কখনো "স্ক্রীন" (দীর্ঘ ী) লেখে, তাই ী/ূ কে ি/ু ধরে মেলানো হয়।
+        // "স্ক্রিনশট" যেন না ধরে, তাই পুরো শব্দ মেলানো হয়।
+        val hasScreenWord = words.any { it.replace('ী', 'ি').replace('ূ', 'ু') in screenWords }
+        if (hasScreenWord) {
+            return contains(
+                t, "দেখতে পাচ্ছ", "দেখতে পারছ", "দেখতে পাও", "দেখতে পারো", "দেখতে পায়", "দেখছ",
+                "দেখা যাচ্ছে", "দেখা যায়", "কী আছে", "কি আছে", "কী কী আছে", "কি কি আছে",
+                "কী দেখ", "কি দেখ", "স্ক্রিনে কী", "স্ক্রিনে কি", "পর্দায় কী", "পর্দায় কি",
+                "see", "on the screen", "on my screen", "on screen", "showing"
+            )
+        }
+        // স্ক্রিন শব্দ ছাড়া: "কী দেখা যাচ্ছে", "তুমি কি দেখতে পাচ্ছো", "দেখছো"
+        if (has(t, "আমাকে", "আমায়", "আমার ছবি", "আমার মুখ", "ক্যামেরা", "ছবি")) return false
+        if (contains(t, "স্ক্রিনশট", "স্ক্রীনশট", "screenshot")) return false
+        if (contains(
+                t, "কী দেখা যাচ্ছে", "কি দেখা যাচ্ছে", "কী দেখতে পাচ্ছ", "কি দেখতে পাচ্ছ",
+                "কী দেখতে পারছ", "কি দেখতে পারছ", "কী দেখছ", "কি দেখছ"
             )
         ) return true
-        // "স্ক্রিনশট" যেন না ধরে, তাই পুরো শব্দ মেলানো হয়
-        // বাংলা STT কখনো "স্ক্রীন" (দীর্ঘ ী) লেখে, তাই ী/ূ কে ি/ু ধরে মেলানো হয়
-        if (t.split(" ").none { it.replace('ী', 'ি').replace('ূ', 'ু') in screenWords }) return false
-        return contains(
-            t, "দেখতে পাচ্ছ", "দেখতে পারছ", "দেখতে পাও", "দেখতে পারো", "দেখতে পায়", "দেখছ",
-            "দেখা যাচ্ছে", "দেখা যায়", "কী আছে", "কি আছে", "কী কী আছে", "কি কি আছে",
-            "কী দেখ", "কি দেখ", "স্ক্রিনে কী", "স্ক্রিনে কি", "পর্দায় কী", "পর্দায় কি",
-            "see", "on the screen", "on my screen", "on screen", "showing"
-        )
+        return words.size <= 4 && has(t, *seeingPhrases.toTypedArray())
     }
 
     /** isScreenQuestion-এর আরেক নাম: "স্ক্রিন দেখতে পাচ্ছো", "স্ক্রিনে কী", "পর্দায় কী", "কোন অ্যাপে আছি" */
@@ -732,6 +758,104 @@ object BanglaBrain {
             if (out.size >= limit) break
         }
         return out
+    }
+
+    // ---------------- ইউটিউবের ভিডিওর নাম পড়া ----------------
+
+    private val ytMeta = Regex(
+        "(?i)(\\d+\\s*(?:hours?|minutes?|seconds?|mins?|secs?)\\b|\\bgo to channel\\b|" +
+            "\\b\\d[\\d.,]*\\s*[kmb]?\\s*views?\\b|\\bwatching\\b|\\bplay video\\b|\\bnow playing\\b|" +
+            "\\blive\\b|ঘণ্টা|মিনিট|সেকেন্ড|ভিউ)"
+    )
+
+    /**
+     * ইউটিউব কার্ডের contentDescription ("নাম | সিরিজ - ১ minute, 45 seconds - Go to channel - ...") থেকে
+     * পরিষ্কার ভিডিওর নাম: সময়/ভিউ/চ্যানেলের অংশ বাদ, আর " | " এর আগের অংশ। কার্ডের মতো না হলে null।
+     */
+    fun youTubeVideoTitle(desc: String): String? {
+        val parts = desc.replace(Regex("\\s+"), " ").trim().split(" - ")
+        if (parts.size < 2) return null
+        var idx = -1
+        for (i in 1 until parts.size) {
+            if (ytMeta.containsMatchIn(parts[i])) {
+                idx = i
+                break
+            }
+        }
+        if (idx < 1) return null
+        var title = parts.take(idx).joinToString(" - ").trim()
+        val bar = title.indexOf(" | ")
+        if (bar >= 4) title = title.substring(0, bar).trim()
+        return title.takeIf { it.length >= 3 }?.take(70)?.trimEnd()
+    }
+
+    private val ytClutter = listOf(
+        "youtube", "notifications", "search", "add custom feed", "home", "subs", "subscriptions", "shorts",
+        "library", "you", "explore", "cast", "account", "subscribe", "create", "more options", "go to channel",
+        "ইউটিউব", "হোম", "সার্চ", "নোটিফিকেশন", "সাবস্ক্রিপশন", "শর্টস", "লাইব্রেরি", "আপনি", "অ্যাকাউন্ট",
+        "সাবস্ক্রাইব"
+    ).map { norm(it) }.toSet()
+    private val ytClutterPrefix = listOf(
+        "notifications", "subscriptions", "add custom feed", "go to channel", "cast", "search", "navigate"
+    ).map { norm(it) }
+
+    /** ইউটিউবের উপর-নিচের মেনুর লেখা (YouTube, Home, Shorts, Subscribe ...) */
+    fun isYouTubeClutter(label: String): Boolean {
+        val n = norm(label)
+        if (n.none { it.isLetter() }) return true
+        return n in ytClutter || ytClutterPrefix.any { n.startsWith(it) }
+    }
+
+    private val adWords = listOf("shorts", "sponsored", "বিজ্ঞাপন", "advert", "ad ·").map { norm(it) }
+
+    /** ইউটিউবের স্ক্রিনের লেখা (উপর থেকে নিচের ক্রমে) থেকে ভিডিওর নাম: কার্ডের বর্ণনা থেকে, বিজ্ঞাপন/শর্টস বাদ */
+    fun cleanVideoTitles(labels: List<String>, limit: Int = 3): List<String> {
+        val seen = HashSet<String>()
+        val out = ArrayList<String>()
+        for (raw in labels) {
+            val title = youTubeVideoTitle(raw) ?: continue
+            val n = norm(raw)
+            if (adWords.any { n.contains(it) } || isYouTubeClutter(title)) continue
+            if (!seen.add(norm(title))) continue
+            out.add(title)
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    /** ইউটিউবের মতো অ্যাপে কার্ড না পেলে সাধারণ আইটেম, তবে মেনুর লেখা বাদ */
+    fun cleanYouTubeItems(labels: List<String>, limit: Int = 5): List<String> =
+        cleanScreenItems(labels.filterNot { isYouTubeClutter(shortTitle(it)) }, limit)
+
+    private val knownApps = mapOf(
+        "com.google.android.youtube" to "YouTube",
+        "com.whatsapp" to "WhatsApp",
+        "com.whatsapp.w4b" to "WhatsApp Business",
+        "com.facebook.katana" to "Facebook",
+        "com.facebook.lite" to "Facebook Lite",
+        "com.facebook.orca" to "Messenger",
+        "com.instagram.android" to "Instagram",
+        "com.android.chrome" to "Chrome",
+        "com.google.android.googlequicksearchbox" to "Google",
+        "org.telegram.messenger" to "Telegram",
+        "com.google.android.gm" to "Gmail",
+        "com.google.android.apps.maps" to "Google Maps",
+        "com.android.vending" to "Play Store",
+        "com.android.settings" to "Settings",
+        "com.zhiliaoapp.musically" to "TikTok"
+    )
+
+    /** পরিচিত অ্যাপের পরিচিত নাম; না চিনলে null (তখন ফোনের লেবেল ব্যবহার হয়) */
+    fun knownAppName(packageName: String?): String? = packageName?.let { knownApps[it] }
+
+    /** AI যদি "স্ক্রিন দেখতে পাই না/পারি না" জাতীয় কিছু বলে ফেলে */
+    fun deniesScreen(text: String): Boolean {
+        val t = norm(text)
+        if (t.split(" ").none { it.replace('ী', 'ি') in screenWords }) return false
+        return contains(
+            t, "দেখতে পাচ্ছি না", "দেখতে পাই না", "দেখতে পারি না", "দেখতে পারছি না", "দেখতে পাব না",
+            "দেখা সম্ভব না", "দেখার ক্ষমতা নেই", "cannot see", "can't see", "unable to see"
+        )
     }
 
     /** স্ক্রিনের লেখা query-র সাথে কতটা মেলে: ০ পুরো মিল, ১ শুরুতে মিল, ২ ভেতরে মিল, ৩ সব শব্দ আছে; মেলে না হলে null */
