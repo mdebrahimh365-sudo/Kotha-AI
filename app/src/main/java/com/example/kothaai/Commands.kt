@@ -116,9 +116,15 @@ class Commands(context: Context) {
         val bilingual = prefs.bilingual
         Thread {
             val reply = AiClient.ask(url, key, model, input, null, persona, bilingual)
-            main.post { done(reply) }
+            main.post { done(guardScreenClaim(reply)) }
         }.start()
     }
+
+    /** AI যদি ভুল করে "স্ক্রিন দেখতে পাই না" বলে ফেলে, সেটা না শুনিয়ে সঠিক পথ দেখায় */
+    private fun guardScreenClaim(reply: Reply): Reply =
+        if (BanglaBrain.deniesScreen(reply.text)) {
+            Reply("স্ক্রিন দেখার কাজটা আমি নিজেই করি। বলো: স্ক্রিনে কী আছে, আমি দেখে বলবো।", Emotion.NORMAL)
+        } else reply
 
     private fun weather(done: (Reply) -> Unit) {
         val city = prefs.city
@@ -499,25 +505,29 @@ class Commands(context: Context) {
                 )
             )
         }
-        if (!service.screenReady()) return done(Reply(service.describeScreen(), Emotion.SAD))
-        val appName = service.foregroundAppLabel()
-        val items = service.visibleTexts(5)
-        val where = if (appName != null) "$appName অ্যাপে" else "এই অ্যাপে"
-        if (items.isNotEmpty()) screenPromptAt = SystemClock.elapsedRealtime()
-        done(
-            if (items.isEmpty()) {
+        val snap = service.screenSnapshot()
+            ?: return done(Reply(service.describeScreen(), Emotion.SAD))
+        val hello = "হ্যাঁ বস, আমি তোমার মোবাইলের স্ক্রিন দেখতে পাচ্ছি!"
+        if (snap.items.isEmpty()) {
+            return done(
                 Reply(
-                    "হ্যাঁ বস, $where আছি, কিন্তু স্ক্রিনে পড়ার মতো কোনো লেখা পাচ্ছি না। " +
+                    "$hello এখন ${snap.appName}-এ আছো, কিন্তু স্ক্রিনে পড়ার মতো কোনো লেখা পাচ্ছি না। " +
                         "ছবি বা ভিডিও ফুলস্ক্রিনে থাকলে, বা অ্যাপটা লেখা পড়তে না দিলে এমন হয়।",
                     Emotion.NORMAL
                 )
-            } else {
-                Reply(
-                    "হ্যাঁ বস, আমি তোমার মোবাইলের স্ক্রিন দেখতে পাচ্ছি! এখন $where স্ক্রিনে এগুলো দেখা যাচ্ছে: " +
-                        "${items.joinToString(", ")}। কোনটা ওপেন করবো বলো?",
-                    Emotion.HAPPY
-                )
-            }
+            )
+        }
+        screenPromptAt = SystemClock.elapsedRealtime()
+        val list = snap.items.joinToString(", ")
+        done(
+            Reply(
+                when {
+                    snap.videos -> "$hello এখন ${snap.appName}-এ এই ভিডিওগুলো দেখা যাচ্ছে: $list। কোনটা ওপেন করবো বলো?"
+                    snap.home -> "$hello এখন হোম স্ক্রিনে আছো, আর স্ক্রিনে এগুলো দেখা যাচ্ছে: $list। কোনটা ওপেন করবো বলো?"
+                    else -> "$hello এখন ${snap.appName} অ্যাপে আছো, আর স্ক্রিনে এগুলো দেখা যাচ্ছে: $list। কোনটা ওপেন করবো বলো?"
+                },
+                Emotion.HAPPY
+            )
         )
     }
 
@@ -722,8 +732,9 @@ private object AiClient {
             "কঠোর নিয়ম:\n" +
             "১. শুধু যা নিশ্চিতভাবে জানো তাই বলো। নিশ্চিত না হলে স্পষ্ট বলো, \"আমি এ বিষয়ে নিশ্চিত না\"।\n" +
             "২. কখনো তথ্য, নাম, সংখ্যা, তারিখ, লিংক বা উৎস বানিয়ে বলবে না।\n" +
-            "৩. তুমি ফোনে কোনো কাজ করে ফেলেছো বা করতে পারো, এমন দাবি করবে না। ফোনের স্ক্রিন দেখা বা স্ক্রিনে চাপার কাজ অ্যাপ নিজেই করে, " +
-                "তাই স্ক্রিন দেখতে পারো কি না জিজ্ঞেস করলে হ্যাঁ বা না কিছুই বলবে না; শুধু বলবে \"বলো: স্ক্রিনে কী আছে\"।\n" +
+            "৩. তুমি ফোনে কোনো কাজ করে ফেলেছো বা করতে পারো, এমন দাবি করবে না। ফোনের স্ক্রিন দেখা, স্ক্রিনে কোন অ্যাপ বা ভিডিও আছে তা বলা, " +
+                "আর স্ক্রিনে চাপার কাজ অ্যাপ নিজেই করে। তাই কখনো বলবে না \"আমি স্ক্রিন দেখতে পাই না\" বা \"স্ক্রিন দেখতে পারি না\", " +
+                "আবার \"দেখতে পাচ্ছি\" ও বলবে না; স্ক্রিনের প্রশ্ন এলে শুধু বলবে \"বলো: স্ক্রিনে কী আছে\"।\n" +
             "৪. আজকের খবর, দাম, আবহাওয়া বা লাইভ তথ্য তোমার কাছে নেই। CONTEXT না থাকলে সেটা সরাসরি বলো।\n" +
             "৫. CONTEXT দেওয়া থাকলে শুধু তার ভেতরের তথ্য থেকে উত্তর দাও, নিজে কিছু যোগ করবে না। " +
             "উত্তর CONTEXT-এ না থাকলে বলো \"পাতায় এর উত্তর পেলাম না\"।\n" +
