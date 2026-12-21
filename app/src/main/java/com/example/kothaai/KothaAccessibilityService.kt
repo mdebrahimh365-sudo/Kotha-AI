@@ -32,6 +32,15 @@ import android.widget.Toast
 /** স্ক্রিনে ক্লিকের ফল। notFound হলে লেখাটা স্ক্রিনে ছিলই না (তখন নিচে স্ক্রল করে খোঁজা যায়)। */
 class ClickResult(val reply: Reply, val notFound: Boolean = false)
 
+/** স্ক্রিনে এখন কী আছে: অ্যাপের নাম, ইউটিউবের ভিডিওর নাম বা সাধারণ আইটেম */
+class ScreenSnapshot(
+    val appName: String,
+    /** items আসলে ভিডিওর নাম (ইউটিউবের কার্ড থেকে) */
+    val videos: Boolean,
+    val home: Boolean,
+    val items: List<String>
+)
+
 class KothaAccessibilityService : AccessibilityService() {
 
     companion object {
@@ -419,7 +428,8 @@ class KothaAccessibilityService : AccessibilityService() {
      * পুরো স্ক্রিন জোড়া কোনো বড় container-এ চাপে না। কিছুতেই না হলে node-এর দৃশ্যমান অংশের
      * ঠিক মাঝখানে আঙুলের ট্যাপ (dispatchGesture) পাঠায়।
      */
-    private fun tap(node: AccessibilityNodeInfo, parents: Int = 2, after: (Boolean) -> Unit) {
+    /** node বা তার উপরের parents স্তর পর্যন্ত প্রথম ক্লিক-করা-যায় এমনটায় ACTION_CLICK; পুরো স্ক্রিন জোড়া container বাদ */
+    private fun performClick(node: AccessibilityNodeInfo, parents: Int): Boolean {
         val size = screenSize()
         val maxArea = size.x.toLong() * size.y * 85 / 100
         var target: AccessibilityNodeInfo? = node
@@ -428,12 +438,16 @@ class KothaAccessibilityService : AccessibilityService() {
             val t = target
             val r = bounds(t)
             val tooBig = level > 0 && r.width().toLong() * r.height() > maxArea
-            if (!tooBig && t.isClickable && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                return after(true)
-            }
+            if (!tooBig && t.isClickable && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             target = t.parent
             level++
         }
+        return false
+    }
+
+    /** node-এর দৃশ্যমান অংশের ঠিক মাঝখানে আঙুলের ট্যাপ (dispatchGesture) */
+    private fun tapCenter(node: AccessibilityNodeInfo, after: (Boolean) -> Unit) {
+        val size = screenSize()
         val r = bounds(node)
         // স্ক্রিনের বাইরে বেরিয়ে থাকা অংশ বাদ দিয়ে শুধু যেটুকু দেখা যায় তার মাঝখানে
         if (!r.intersect(0, 0, size.x, size.y) || r.isEmpty) return after(false)
@@ -441,6 +455,12 @@ class KothaAccessibilityService : AccessibilityService() {
         path.moveTo(r.exactCenterX(), r.exactCenterY())
         path.lineTo(r.exactCenterX() + 1, r.exactCenterY())
         gesture(path, 60, after)
+    }
+
+    /** আগে ACTION_CLICK (parents স্তর উপর পর্যন্ত), না হলে মাঝখানে ট্যাপ */
+    private fun tap(node: AccessibilityNodeInfo, parents: Int = 2, after: (Boolean) -> Unit) {
+        if (performClick(node, parents)) return after(true)
+        tapCenter(node, after)
     }
 
     private fun pressDigit(pin: String, index: Int, finish: (Reply) -> Unit, done: Reply) {
@@ -515,39 +535,65 @@ class KothaAccessibilityService : AccessibilityService() {
         .filter { it.isVisibleToUser && !it.isPassword && !it.isEditable }
         .mapNotNull { (it.text ?: it.contentDescription)?.toString() }
 
+    /** দৃশ্যমান সব লেখা (text আর contentDescription দুটোই), উপর থেকে নিচে, বাঁ থেকে ডানে। পাসওয়ার্ড আর টাইপের ঘর বাদ। */
+    private fun screenLabels(): List<String> = walk()
+        .filter { it.isVisibleToUser && !it.isPassword && !it.isEditable }
+        .flatMap { n ->
+            listOfNotNull(n.text?.toString(), n.contentDescription?.toString())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { bounds(n) to it }
+        }
+        .sortedWith(compareBy({ it.first.top }, { it.first.left }))
+        .map { it.second }
+
     /**
      * স্ক্রিনের উপর থেকে নিচে দেখা যাচ্ছে এমন প্রধান শিরোনাম/আইটেম (সর্বোচ্চ limit টা)।
      * পাসওয়ার্ড আর টাইপ করার ঘর বাদ, সংখ্যা-চিহ্ন আর পুনরাবৃত্তিও বাদ। লেখা শুধু ফোনেই থাকে, কোথাও পাঠানো হয় না।
      */
-    fun visibleTexts(limit: Int = 5): List<String> {
-        val rows = walk()
-            .filter { it.isVisibleToUser && !it.isPassword && !it.isEditable }
-            .mapNotNull { n ->
-                val s = (n.text ?: n.contentDescription)?.toString()?.trim()
-                if (s.isNullOrEmpty()) null else bounds(n) to s
-            }
-            .sortedWith(compareBy({ it.first.top }, { it.first.left }))
-        return BanglaBrain.cleanScreenItems(rows.map { it.second }, limit)
-    }
+    fun visibleTexts(limit: Int = 5): List<String> = BanglaBrain.cleanScreenItems(screenLabels(), limit)
 
     /** স্ক্রিনের তথ্য পড়া যাচ্ছে কি না (rootInActiveWindow আছে কি) */
     fun screenReady(): Boolean = rootInActiveWindow != null
 
+    private fun isYouTube(pkg: String?) = pkg == "com.google.android.youtube"
+
     /**
-     * স্ক্রিনের উপরের ৪-৫টা শিরোনাম/আইটেম কমা দিয়ে জুড়ে। পড়া না গেলে বা কিছু না পেলে কারণ বুঝিয়ে বলে।
+     * সামনের অ্যাপের নাম আর স্ক্রিনের প্রধান আইটেম। ইউটিউবে কার্ডের contentDescription থেকে ভিডিওর
+     * পরিষ্কার নাম (সময়/ভিউ/চ্যানেল বাদ) আর মেনুর লেখা (Home, Shorts, Subscribe ...) বাদ। পড়া না গেলে null।
      */
-    fun describeScreen(): String {
-        if (rootInActiveWindow == null) {
-            return "এই মুহূর্তে স্ক্রিনের তথ্য পাচ্ছি না। স্ক্রিন বদলাচ্ছে বা ফোনটা পড়তে দিচ্ছে না, একটু পরে আবার বলো।"
+    fun screenSnapshot(): ScreenSnapshot? {
+        val root = rootInActiveWindow ?: return null
+        val pkg = root.packageName?.toString()
+        val labels = screenLabels()
+        val home = pkg != null && pkg == homePackage()
+        val appName = when {
+            home -> "হোম স্ক্রিন"
+            else -> foregroundAppLabel() ?: "এই অ্যাপ"
         }
-        val items = visibleTexts(5)
-        return if (items.isEmpty()) "পড়ার মতো কোনো লেখা পেলাম না" else items.joinToString(", ")
+        if (isYouTube(pkg)) {
+            val videos = BanglaBrain.cleanVideoTitles(labels, 3)
+            if (videos.isNotEmpty()) return ScreenSnapshot(appName, true, false, videos)
+            return ScreenSnapshot(appName, false, false, BanglaBrain.cleanYouTubeItems(labels, 5))
+        }
+        return ScreenSnapshot(appName, false, home, BanglaBrain.cleanScreenItems(labels, 5))
     }
 
-    /** সামনের অ্যাপের নাম (যেমন YouTube); না জানলে null */
+    /**
+     * স্ক্রিনের প্রধান ৩-৫টা আইটেম কমা দিয়ে জুড়ে (ইউটিউবে ভিডিওর নাম)।
+     * পড়া না গেলে বা কিছু না পেলে কারণ বুঝিয়ে বলে।
+     */
+    fun describeScreen(): String {
+        val snap = screenSnapshot()
+            ?: return "এই মুহূর্তে স্ক্রিনের তথ্য পাচ্ছি না। স্ক্রিন বদলাচ্ছে বা ফোনটা পড়তে দিচ্ছে না, একটু পরে আবার বলো।"
+        return if (snap.items.isEmpty()) "পড়ার মতো কোনো লেখা পেলাম না" else snap.items.joinToString(", ")
+    }
+
+    /** সামনের অ্যাপের নাম: পরিচিত হলে YouTube/WhatsApp/Facebook/Chrome-এর মতো নাম, নইলে ফোনের লেবেল; না জানলে null */
     @Suppress("DEPRECATION")
     fun foregroundAppLabel(): String? {
         val pkg = currentPackage() ?: return null
+        BanglaBrain.knownAppName(pkg)?.let { return it }
         return try {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
         } catch (e: Exception) {
@@ -787,6 +833,21 @@ class KothaAccessibilityService : AccessibilityService() {
         val clickable: Boolean
     )
 
+    /** node বা তার ৫ স্তর উপরের প্রথম ক্লিক-করা-যায় এমন container (পুরো স্ক্রিন জোড়া বাদ); না থাকলে null */
+    private fun clickContainer(node: AccessibilityNodeInfo, parents: Int = 5): AccessibilityNodeInfo? {
+        val size = screenSize()
+        val maxArea = size.x.toLong() * size.y * 85 / 100
+        var t: AccessibilityNodeInfo? = node
+        var level = 0
+        while (t != null && level <= parents) {
+            val r = bounds(t)
+            if (t.isClickable && (level == 0 || r.width().toLong() * r.height() <= maxArea)) return t
+            t = t.parent
+            level++
+        }
+        return null
+    }
+
     /** node বা তার ৫ স্তর উপর পর্যন্ত parent-এর মধ্যে ক্লিক-করা-যায় এমন কিছু আছে কি */
     private fun hasClickableAncestor(node: AccessibilityNodeInfo): Boolean {
         val size = screenSize()
@@ -862,33 +923,82 @@ class KothaAccessibilityService : AccessibilityService() {
             }
     }
 
-    /** ক্লিক করে ১-৩ সেকেন্ডের মধ্যে স্ক্রিন সত্যিই বদলালো কি না দেখে সৎভাবে জানায় */
-    private fun clickAndVerify(node: AccessibilityNodeInfo, title: String, done: (ClickResult) -> Unit) {
+    /** বড় কার্ড/ভিডিওর মতো (ছোট বোতাম বা সুইচ নয়): এতে দ্বিতীয় পদ্ধতিতে আবার চেষ্টা নিরাপদ */
+    private fun cardLike(r: Rect): Boolean {
+        val size = screenSize()
+        return r.width() >= size.x * 0.45f && r.height() >= size.y * 0.06f
+    }
+
+    /**
+     * node-এর ক্লিক-করা-যায় এমন container-এ চাপে, তারপর ১-৩ সেকেন্ডের মধ্যে স্ক্রিন সত্যিই বদলালো কি না দেখে।
+     * বড় কার্ড বদলালো না হলে অন্য পদ্ধতিতে (ACTION_CLICK <-> কার্ডের মাঝখানে ট্যাপ) আরেকবার চেষ্টা করে;
+     * ছোট বোতাম/সুইচে দুবার চাপে না, যাতে চালু-বন্ধ উল্টে না যায়। ফল সৎভাবে জানায়।
+     */
+    private fun clickAndVerify(
+        node: AccessibilityNodeInfo,
+        title: String,
+        gestureFirst: Boolean,
+        done: (ClickResult) -> Unit
+    ) {
+        val target = clickContainer(node, 5) ?: node
         val beforePackage = currentPackage()
         val before = screenKeys()
+        val canRetry = cardLike(bounds(target))
+        var dispatched = false
         busy = true
-        tap(node, 5) { ok ->
-            if (!ok) {
-                busy = false
-                return@tap done(ClickResult(Reply("\"$title\" পেয়েছি, কিন্তু চাপতে পারলাম না।", Emotion.SAD)))
-            }
-            main.postDelayed({
-                waitFor(2500, { if (screenChanged(beforePackage, before)) true else null }) { changed ->
-                    busy = false
-                    done(
-                        ClickResult(
-                            if (changed != null) {
-                                Reply("ঠিক আছে বস, '$title' ওপেন করে দিয়েছি!", Emotion.HAPPY)
-                            } else {
-                                Reply(
-                                    "'$title'-এ চাপ দিলাম, কিন্তু স্ক্রিনে কোনো বদল দেখলাম না। " +
-                                        "হয়তো লোড হচ্ছে, একবার দেখে নাও।"
-                                )
-                            }
+
+        fun finish(changed: Boolean) {
+            busy = false
+            done(
+                ClickResult(
+                    when {
+                        changed -> Reply("ঠিক আছে বস, '$title' ওপেন করে দিয়েছি!", Emotion.HAPPY)
+                        !dispatched -> Reply("\"$title\" পেয়েছি, কিন্তু চাপতে পারলাম না।", Emotion.SAD)
+                        else -> Reply(
+                            "'$title'-এ চাপ দিলাম, কিন্তু স্ক্রিনে কোনো বদল দেখলাম না। " +
+                                "হয়তো লোড হচ্ছে, একবার দেখে নাও।"
                         )
-                    )
+                    }
+                )
+            )
+        }
+
+        fun attempt(useGesture: Boolean, after: (Boolean) -> Unit) {
+            if (useGesture) {
+                target.refresh()
+                tapCenter(target, after)
+            } else {
+                after(performClick(target, 0))
+            }
+        }
+
+        fun verify(onUnchanged: () -> Unit) {
+            main.postDelayed({
+                waitFor(2200, { if (screenChanged(beforePackage, before)) true else null }) { changed ->
+                    if (changed != null) finish(true) else onUnchanged()
                 }
-            }, 600)
+            }, 500)
+        }
+
+        fun second(useGesture: Boolean) {
+            attempt(useGesture) { ok ->
+                if (ok) dispatched = true
+                if (ok) verify { finish(false) } else finish(false)
+            }
+        }
+
+        attempt(gestureFirst) { ok1 ->
+            if (ok1) dispatched = true
+            if (!ok1) {
+                // প্রথম পদ্ধতি চালানোই গেল না: অন্যটা চেষ্টা
+                second(!gestureFirst)
+            } else {
+                verify {
+                    // দেরিতে বদলে থাকলে আবার চাপা যাবে না
+                    if (canRetry && !screenChanged(beforePackage, before)) second(!gestureFirst)
+                    else finish(screenChanged(beforePackage, before))
+                }
+            }
         }
     }
 
@@ -928,21 +1038,31 @@ class KothaAccessibilityService : AccessibilityService() {
                 )
             )
         )
-        clickAndVerify(pick.node, BanglaBrain.shortTitle(pick.text), done)
+        val title = BanglaBrain.youTubeVideoTitle(pick.text) ?: BanglaBrain.shortTitle(pick.text)
+        clickAndVerify(pick.node, title, false, done)
     }
 
-    /** স্ক্রিনের বড়, ক্লিক-করা-যায় এমন কার্ড/ভিডিও (উপর থেকে নিচে)। বিজ্ঞাপন আর শর্টস বাদ। */
+    /**
+     * স্ক্রিনের মূল ফিডের কার্ড/ভিডিও থাম্বনেইল (উপর থেকে নিচে): চওড়া স্ক্রিনের ৪৫%-এর বেশি, উঁচু ১০০dp-র বেশি,
+     * উপরের হেডারের নিচে (top ≥ ১৮০px), নিচের নেভিগেশন বারের উপরে। বিজ্ঞাপন আর শর্টস বাদ।
+     * ক্লিক-করা-যায় এমন, বা ইউটিউবের ভিডিও-কার্ডের বর্ণনা আছে এমন ভিউ।
+     */
     private fun cards(): List<AccessibilityNodeInfo> {
         val size = screenSize()
-        val minW = size.x * 0.55f
-        val minH = size.y * 0.09f
+        val density = resources.displayMetrics.density
+        val minW = size.x * 0.45f
+        val minH = 100f * density
         val maxH = size.y * 0.65f
+        val minTop = minOf(180, (size.y * 0.1f).toInt())
+        val navTop = size.y - 80f * density
         val skip = listOf("shorts", "sponsored", "বিজ্ঞাপন", "advert", "ad ·").map { BanglaBrain.norm(it) }
         val candidates = nodes(1500).filter { n ->
-            if (!n.isVisibleToUser || !n.isClickable || n.isScrollable || n.isPassword) return@filter false
+            if (!n.isVisibleToUser || n.isScrollable || n.isPassword) return@filter false
             val r = bounds(n)
             if (r.width() < minW || r.height() < minH || r.height() > maxH) return@filter false
-            if (r.top < size.y * 0.07f) return@filter false
+            if (r.top < minTop || r.centerY() >= navTop) return@filter false
+            val looksLikeVideo = BanglaBrain.youTubeVideoTitle(n.contentDescription?.toString() ?: "") != null
+            if (!n.isClickable && !looksLikeVideo) return@filter false
             val text = deepText(n)
             text.isNotEmpty() && skip.none { text.contains(it) }
         }
@@ -965,7 +1085,7 @@ class KothaAccessibilityService : AccessibilityService() {
         return kept
     }
 
-    /** "প্রথম ভিডিওটা ওপেন করো": স্ক্রিনের n-তম কার্ডে চাপে */
+    /** "প্রথম ভিডিওটা ওপেন করো": স্ক্রিনের n-তম কার্ডে আগে মাঝখানে ট্যাপ, না খুললে ACTION_CLICK */
     fun clickNth(n: Int, done: (ClickResult) -> Unit) {
         if (busy) return done(ClickResult(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।")))
         if (currentPackage() == packageName) return done(ClickResult(ownScreenReply()))
@@ -996,8 +1116,9 @@ class KothaAccessibilityService : AccessibilityService() {
             visit(card, 0)
             found
         }
-        val title = BanglaBrain.shortTitle(raw).ifEmpty { "${BanglaBrain.ordinalWord(n)}টা" }
-        clickAndVerify(card, title, done)
+        val title = (BanglaBrain.youTubeVideoTitle(raw) ?: BanglaBrain.shortTitle(raw))
+            .ifEmpty { "${BanglaBrain.ordinalWord(n)}টা" }
+        clickAndVerify(card, title, true, done)
     }
 
     private fun riskyReply() = Reply(
