@@ -456,6 +456,12 @@ class Commands(context: Context) {
             return true
         }
 
+        // ভিডিও দেখতে দেখতে: লাইক, সাবস্ক্রাইব, থামাও, আবার চালাও
+        BanglaBrain.parseVideoAction(t)?.let { action ->
+            if (service == null) done(needService()) else service.videoAction(action, done)
+            return true
+        }
+
         if (BanglaBrain.isScreenCheck(t)) {
             describeScreen(service, done)
             return true
@@ -551,6 +557,15 @@ class Commands(context: Context) {
             return true
         }
         val ordinal = req.ordinal
+        // "ভিডিওটা চালাও" যখন প্লেয়ারের পজ/প্লে বোতাম দেখা যাচ্ছে: সম্ভবত আবার চালাতে বলছে, ফিডের ১ম ভিডিও নয়
+        if (req.defaulted && service.playbackControlsVisible()) {
+            if (BanglaBrain.has(t, "চালাও", "চালু করো", "চালান", "চালু")) {
+                service.videoAction(VideoAction.PLAY, done)
+            } else {
+                done(Reply("এই ভিডিওটাই তো খোলা আছে বস। নিচের কোনটা ওপেন করবো? নাম বলো, বা বলো: দ্বিতীয়টা।"))
+            }
+            return true
+        }
         when {
             ordinal != null && req.target.isEmpty() -> service.clickNth(ordinal) { done(it.reply) }
             req.target.isEmpty() -> done(

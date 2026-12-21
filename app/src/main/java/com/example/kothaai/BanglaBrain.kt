@@ -44,7 +44,19 @@ data class YouTubeRequest(val query: String, val autoPlay: Boolean)
  * target: স্ক্রিনের লেখা (খালি হতে পারে), ordinal: "প্রথম/দ্বিতীয়" এর সংখ্যা,
  * explicit: "ক্লিক করো/চাপো" বলা হয়েছে (ওপেন/ঢোকো/চালু করো বললে false)
  */
-data class ClickRequest(val target: String, val ordinal: Int?, val explicit: Boolean)
+data class ClickRequest(
+    val target: String,
+    val ordinal: Int?,
+    val explicit: Boolean,
+    /** "ভিডিওটা ওপেন করো" — নাম বা ক্রম বলা হয়নি, তাই ১ম ধরা হয়েছে */
+    val defaulted: Boolean = false
+)
+
+/** ভিডিও দেখতে দেখতে হাত না লাগিয়ে করার কাজ */
+enum class VideoAction { LIKE, DISLIKE, SUBSCRIBE, SHARE, PAUSE, PLAY }
+
+/** স্ক্রিনের একটা লেখা কোনো ভিডিও-বোতামের সাথে মেলে কি না। ALREADY = বোতামটা আগেই চাপা (যেমন Liked/Subscribed) */
+enum class ControlMatch { NO, YES, ALREADY }
 
 data class Teaching(val question: String, val answer: String)
 
@@ -765,7 +777,7 @@ object BanglaBrain {
     private val ytMeta = Regex(
         "(?i)(\\d+\\s*(?:hours?|minutes?|seconds?|mins?|secs?)\\b|\\bgo to channel\\b|" +
             "\\b\\d[\\d.,]*\\s*[kmb]?\\s*views?\\b|\\bwatching\\b|\\bplay video\\b|\\bnow playing\\b|" +
-            "\\blive\\b|ঘণ্টা|মিনিট|সেকেন্ড|ভিউ)"
+            "\\blive\\b|ঘণ্টা|ঘন্টা|মিনিট|সেকেন্ড|ভিউ)"
     )
 
     /**
@@ -793,7 +805,10 @@ object BanglaBrain {
         "youtube", "notifications", "search", "add custom feed", "home", "subs", "subscriptions", "shorts",
         "library", "you", "explore", "cast", "account", "subscribe", "create", "more options", "go to channel",
         "ইউটিউব", "হোম", "সার্চ", "নোটিফিকেশন", "সাবস্ক্রিপশন", "শর্টস", "লাইব্রেরি", "আপনি", "অ্যাকাউন্ট",
-        "সাবস্ক্রাইব"
+        "সাবস্ক্রাইব",
+        // উপরের চিপ, বিজ্ঞাপনের বোতাম, মিউট-হিন্ট
+        "music", "live", "podcasts", "more", "all", "gaming", "news", "tap to mute", "tap to unmute",
+        "install", "shop now", "learn more", "sign up", "sponsored"
     ).map { norm(it) }.toSet()
     private val ytClutterPrefix = listOf(
         "notifications", "subscriptions", "add custom feed", "go to channel", "cast", "search", "navigate"
@@ -826,6 +841,133 @@ object BanglaBrain {
     /** ইউটিউবের মতো অ্যাপে কার্ড না পেলে সাধারণ আইটেম, তবে মেনুর লেখা বাদ */
     fun cleanYouTubeItems(labels: List<String>, limit: Int = 5): List<String> =
         cleanScreenItems(labels.filterNot { isYouTubeClutter(shortTitle(it)) }, limit)
+
+    private val adStart = Regex("^(?:ads?|sponsored)\\s*(?:[·•\\-–|:]|$)")
+
+    /** বিজ্ঞাপনের চিহ্ন: Sponsored, Ad ·, Install, Shop now ইত্যাদি */
+    fun isAdLabel(label: String): Boolean {
+        val l = label.trim().lowercase()
+        if (l.isEmpty()) return false
+        if (l.contains("sponsored") || adStart.containsMatchIn(l)) return true
+        if (l == "install" || l == "shop now" || l == "learn more" || l == "sign up" ||
+            l == "book now" || l == "apply now" || l == "get offer" || l == "download"
+        ) return true
+        return norm(l).startsWith(norm("বিজ্ঞাপন"))
+    }
+
+    private val metaLine = Regex(
+        "(?i)(\\bviews?\\b|\\bago\\b|\\bwatching\\b|\\bgo to channel\\b|\\bplay video\\b|^\\d{1,2}:\\d{2}|[·•]|ভিউ|দেখা হয়েছে)"
+    )
+
+    /**
+     * একটা ভিডিও-কার্ডের লেখাগুলো (কার্ডের নিজের বর্ণনা আগে, তারপর ভেতরের ভিউয়ের) থেকে আসল ভিডিওর নাম।
+     * ইংরেজি বা বাংলা দুই নামই চলে। ভিউ/সময়/চ্যানেল, বিজ্ঞাপন আর মেনুর লেখা বাদ। না পেলে null।
+     */
+    fun pickCardTitle(labels: List<String>): String? {
+        // কার্ডের কোথাও Sponsored/Install/Shop now থাকলে সেটা বিজ্ঞাপন, পুরো কার্ডই বাদ
+        if (labels.any { isAdLabel(it) }) return null
+        for (l in labels) youTubeVideoTitle(l)?.let { if (!isAdLabel(l)) return it }
+        for (raw in labels) {
+            val s = raw.replace(Regex("\\s+"), " ").trim()
+            if (s.length < 8 || s.none { it.isLetter() }) continue
+            if (isAdLabel(s) || isYouTubeClutter(s) || metaLine.containsMatchIn(s)) continue
+            return s.take(70).trimEnd()
+        }
+        return null
+    }
+
+    // ---------------- ভিডিওতে লাইক/সাবস্ক্রাইব/পজ ----------------
+
+    private val actionVerbs = setOf("করো", "কর", "করুন", "দাও", "দিন", "মারো", "দেন", "দে").map { norm(it) }.toSet()
+    private val subscribeWord = Regex("^সাবস্?ক্রাই[বভ](?:টা|টি|ে)?$")
+
+    private fun isSubscribeWord(w: String): Boolean {
+        val k = ordKey(w)
+        return k == "subscribe" || subscribeWord.containsMatchIn(k)
+    }
+
+    /**
+     * "লাইক দাও", "ভিডিওতে লাইক করো", "সাবস্ক্রাইব করো", "ডিসলাইক করো", "শেয়ার করো",
+     * "ভিডিও থামাও", "পজ করো", "আবার চালাও", "প্লে করো"। "আমি লাইক করি" বা "প্লে স্টোর খোলো" ধরে না।
+     */
+    fun parseVideoAction(text: String): VideoAction? {
+        val t = norm(text).replace(bnRegex("^(?:(?:কথা|বস) )+"), "")
+        val words = t.split(" ").filter { it.isNotEmpty() }
+        if (words.isEmpty() || words.size > 6) return null
+        val verb = words.any { it in actionVerbs }
+        val short = words.size <= 2
+        fun any(vararg x: String) = words.any { w -> x.any { ordKey(it) == ordKey(w) } }
+        if (any("স্টোর", "store")) return null
+        if (any("ডিসলাইক", "ডিজলাইক", "dislike") && (verb || short)) return VideoAction.DISLIKE
+        if (any("লাইক", "like") && (verb || short)) return VideoAction.LIKE
+        if (words.any { isSubscribeWord(it) } && (verb || short)) return VideoAction.SUBSCRIBE
+        if (any("শেয়ার", "share") && verb && words.size <= 4) return VideoAction.SHARE
+        if (words.size <= 4) {
+            if (any("থামাও", "থামিয়ে", "থামান", "পজ", "পোজ", "pause")) return VideoAction.PAUSE
+            if (any("রিজিউম", "resume")) return VideoAction.PLAY
+            if (any("প্লে", "play") && (verb || short)) return VideoAction.PLAY
+            if (any("আবার") && any("চালাও", "চালু", "চালান", "চালিয়ে")) return VideoAction.PLAY
+            if (any("চালিয়ে") && any("যাও")) return VideoAction.PLAY
+        }
+        return null
+    }
+
+    private val likeRe = Regex("(?<![a-z])like(?![a-z])")
+    private val dislikeRe = Regex("(?<![a-z])dislike(?![a-z])")
+    private val subscribeRe = Regex("(?<![a-z])subscribe(?![a-z])")
+    private val shareRe = Regex("(?<![a-z])share(?![a-z])")
+
+    /**
+     * স্ক্রিনের একটা লেখা (text/contentDescription) কোন বোতাম? "like this video along with ..." = LIKE-এর YES,
+     * "Liked"/"Unlike" = ALREADY (আবার চাপলে লাইক উঠে যাবে, তাই চাপা হয় না)। Dislike, Unsubscribe, Subscriptions
+     * ট্যাব, কমেন্টের লাইক আর ভিডিও-কার্ড কখনো মেলে না।
+     */
+    fun videoControlMatch(action: VideoAction, label: String): ControlMatch {
+        val raw = label.trim()
+        if (raw.isEmpty() || raw.length > 110) return ControlMatch.NO
+        if (youTubeVideoTitle(raw) != null) return ControlMatch.NO
+        val l = raw.lowercase()
+        val n = norm(raw)
+        if (l.contains("comment") || l.contains("reply") || n.contains(norm("মন্তব্য")) || l.contains("liked by")) {
+            return ControlMatch.NO
+        }
+        return when (action) {
+            VideoAction.LIKE -> when {
+                dislikeRe.containsMatchIn(l) || l.contains("disliked") || n.contains(norm("ডিসলাইক")) -> ControlMatch.NO
+                l.contains("unlike") || l.contains("liked") || l.contains("remove like") ||
+                    n.contains(norm("লাইক করা হয়েছে")) || n.contains(norm("লাইক সরান")) -> ControlMatch.ALREADY
+                likeRe.containsMatchIn(l) || n.contains(norm("লাইক")) -> ControlMatch.YES
+                else -> ControlMatch.NO
+            }
+            VideoAction.DISLIKE -> when {
+                l.contains("disliked") || l.contains("undislike") -> ControlMatch.ALREADY
+                dislikeRe.containsMatchIn(l) || n.contains(norm("ডিসলাইক")) -> ControlMatch.YES
+                else -> ControlMatch.NO
+            }
+            VideoAction.SUBSCRIBE -> when {
+                l.contains("subscriptions") || n.contains(norm("সাবস্ক্রিপশন")) -> ControlMatch.NO
+                l.contains("unsubscribe") || l.contains("subscribed") ||
+                    n.contains(norm("সাবস্ক্রাইব করা হয়েছে")) || n.contains(norm("আনসাবস্ক্রাইব")) ||
+                    n.contains(norm("সাবস্ক্রাইবড")) -> ControlMatch.ALREADY
+                subscribeRe.containsMatchIn(l) || n.contains(norm("সাবস্ক্রাইব")) -> ControlMatch.YES
+                else -> ControlMatch.NO
+            }
+            VideoAction.SHARE ->
+                if (shareRe.containsMatchIn(l) || n.contains(norm("শেয়ার"))) ControlMatch.YES else ControlMatch.NO
+            else -> ControlMatch.NO
+        }
+    }
+
+    /** প্লেয়ারের বোতামের লেখা: true = ভিডিও চলছে (বোতাম "Pause video"), false = থেমে আছে ("Play video"/"Replay"), নইলে null */
+    fun playbackButtonState(label: String): Boolean? {
+        val l = label.trim().lowercase()
+        return when (l) {
+            "pause video", "pause", "pause (k)", "থামান", "পজ", "পজ করুন", "ভিডিও পজ করুন" -> true
+            "play video", "play", "play (k)", "replay video", "replay", "resume", "প্লে করুন", "চালান",
+            "ভিডিও চালান", "ভিডিও প্লে করুন", "আবার চালান" -> false
+            else -> null
+        }
+    }
 
     private val knownApps = mapOf(
         "com.google.android.youtube" to "YouTube",
@@ -890,9 +1032,18 @@ object BanglaBrain {
 
     fun ordinalWord(n: Int): String = ordinalWords.getOrElse(n - 1) { toBnDigits(n.toString()) + "-তম" }
 
+    /** STT কখনো "দ্বিতীয়" কে "দ্বিতিয়" লেখে, তাই ী/ূ কে ি/ু ধরে চাবি বানানো হয় */
+    private fun ordKey(w: String): String = norm(w).replace('ী', 'ি').replace('ূ', 'ু')
+
     private val ordinalMap: Map<String, Int> = buildMap {
-        ordinalWords.forEachIndexed { i, w -> put(norm(w), i + 1) }
-        listOf("১ম", "২য়", "৩য়", "৪র্থ", "৫ম", "৬ষ্ঠ").forEachIndexed { i, w -> put(norm(w), i + 1) }
+        ordinalWords.forEachIndexed { i, w -> put(ordKey(w), i + 1) }
+        listOf("১ম", "২য়", "৩য়", "৪র্থ", "৫ম", "৬ষ্ঠ").forEachIndexed { i, w -> put(ordKey(w), i + 1) }
+        // STT-র ইংরেজি রূপ আর "উপরের/নিচের ভিডিও"
+        listOf("ফার্স্ট", "সেকেন্ড", "থার্ড").forEachIndexed { i, w -> put(ordKey(w), i + 1) }
+        listOf("first", "second", "third").forEachIndexed { i, w -> put(ordKey(w), i + 1) }
+        put(ordKey("উপরের"), 1)
+        put(ordKey("ওপরের"), 1)
+        put(ordKey("নিচের"), 2)
     }
 
     private val wordSuffixes = listOf(
@@ -909,7 +1060,7 @@ object BanglaBrain {
         return word
     }
 
-    private fun ordinalOf(word: String): Int? = ordinalMap[word] ?: ordinalMap[stripSuffix(word)]
+    private fun ordinalOf(word: String): Int? = ordinalMap[ordKey(word)] ?: ordinalMap[ordKey(stripSuffix(word))]
 
     private val fillerNouns: Set<String> = run {
         val bases = listOf(
@@ -922,7 +1073,8 @@ object BanglaBrain {
 
     private val fillerWords = setOf(
         "এ", "তে", "-এ", "টা", "টি", "ওই", "এই", "ঐ", "সেই", "ওইটা", "এইটা", "একটু",
-        "করো", "করুন", "কর", "দাও", "দিন", "যাও"   // "ওপেন করো" এর মতো ক্রিয়ার বাকি অংশ
+        "করো", "করুন", "কর", "দাও", "দিন", "যাও",   // "ওপেন করো" এর মতো ক্রিয়ার বাকি অংশ
+        "লাইনের", "লাইন", "সারির", "সারি", "পজিশনের"   // STT-র বাড়তি শব্দ: "লাইনের দ্বিতীয়"
     )
         .map { norm(it) }.toSet()
 
@@ -976,12 +1128,19 @@ object BanglaBrain {
 
         // শুরুর আর শেষের ভরাট শব্দ (ওই, এ, তে, ভিডিওটা ...) ফেলা
         var hadNoun = false
+        var hadVideoNoun = false
+        fun noteNoun(w: String) {
+            if (w in fillerNouns) {
+                hadNoun = true
+                if (w.startsWith(norm("ভিডিও")) || w.startsWith(norm("ভিডিয়ো"))) hadVideoNoun = true
+            }
+        }
         while (words.isNotEmpty() && (words.first() in fillerWords || words.first() in fillerNouns)) {
-            if (words.first() in fillerNouns) hadNoun = true
+            noteNoun(words.first())
             words.removeAt(0)
         }
         while (words.isNotEmpty() && (words.last() in fillerWords || words.last() in fillerNouns)) {
-            if (words.last() in fillerNouns) hadNoun = true
+            noteNoun(words.last())
             words.removeAt(words.lastIndex)
         }
         if (words.isNotEmpty()) {
@@ -991,6 +1150,8 @@ object BanglaBrain {
         val target = words.joinToString(" ").trim()
         if (target.isEmpty() && ordinal == null && !hadNoun) return null
         if (target.length == 1) return null
+        // "ভিডিওটা ওপেন করো" / "ওই ভিডিওটা ওপেন করো": নাম বা ক্রম না বললে স্ক্রিনের ১ম ভিডিও
+        if (target.isEmpty() && ordinal == null && hadVideoNoun) return ClickRequest("", 1, explicit, defaulted = true)
         return ClickRequest(target, ordinal, explicit)
     }
 

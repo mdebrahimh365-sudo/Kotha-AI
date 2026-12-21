@@ -572,6 +572,12 @@ class KothaAccessibilityService : AccessibilityService() {
             else -> foregroundAppLabel() ?: "এই অ্যাপ"
         }
         if (isYouTube(pkg)) {
+            // "প্রথম/দ্বিতীয়" ক্লিকে যে কার্ডগুলো গোনা হয়, শিরোনামও সেই কার্ড থেকেই: বিজ্ঞাপন আর উপরের চিপ বাদ
+            val fromCards = cards()
+                .mapNotNull { BanglaBrain.pickCardTitle(deepLabels(it, 40)) }
+                .distinct()
+                .take(3)
+            if (fromCards.isNotEmpty()) return ScreenSnapshot(appName, true, false, fromCards)
             val videos = BanglaBrain.cleanVideoTitles(labels, 3)
             if (videos.isNotEmpty()) return ScreenSnapshot(appName, true, false, videos)
             return ScreenSnapshot(appName, false, false, BanglaBrain.cleanYouTubeItems(labels, 5))
@@ -876,6 +882,20 @@ class KothaAccessibilityService : AccessibilityService() {
         return BanglaBrain.norm(parts.joinToString(" "))
     }
 
+    /** node আর তার ভেতরের ভিউগুলোর text ও contentDescription (node-এর নিজেরটা আগে), পাসওয়ার্ড বাদ */
+    private fun deepLabels(node: AccessibilityNodeInfo, maxNodes: Int = 40): List<String> {
+        val out = ArrayList<String>()
+        var count = 0
+        fun visit(n: AccessibilityNodeInfo) {
+            if (count++ >= maxNodes || n.isPassword) return
+            n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            n.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it) }
+        }
+        visit(node)
+        return out
+    }
+
     /** ক্লিকের আগের স্ক্রিনের লেখার ছাপ */
     private fun screenKeys(): Set<Int> = nodes(800)
         .filter { it.isVisibleToUser }
@@ -1028,7 +1048,8 @@ class KothaAccessibilityService : AccessibilityService() {
                 )
             )
         }
-        val safe = all.filterNot { BanglaBrain.isRisky(it.text) }
+        // ভিডিও-কার্ড খোলা নিরাপদ; শিরোনামে "pay/delete" থাকলেও আটকানো হয় না
+        val safe = all.filter { BanglaBrain.youTubeVideoTitle(it.text) != null || !BanglaBrain.isRisky(it.text) }
         if (safe.isEmpty()) return done(ClickResult(riskyReply()))
         val pick = safe.getOrNull(nth - 1) ?: return done(
             ClickResult(
@@ -1043,28 +1064,38 @@ class KothaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * স্ক্রিনের মূল ফিডের কার্ড/ভিডিও থাম্বনেইল (উপর থেকে নিচে): চওড়া স্ক্রিনের ৪৫%-এর বেশি, উঁচু ১০০dp-র বেশি,
-     * উপরের হেডারের নিচে (top ≥ ১৮০px), নিচের নেভিগেশন বারের উপরে। বিজ্ঞাপন আর শর্টস বাদ।
+     * স্ক্রিনের মূল ফিডের কার্ড/ভিডিও থাম্বনেইল (উপর থেকে নিচে)।
+     * সাধারণ অ্যাপ: স্ক্রিনের ৪৫%-এর বেশি চওড়া, ১০০dp-র বেশি উঁচু, top ≥ ১৮০px, নিচের নেভিগেশন বারের উপরে।
+     * ইউটিউব: চওড়া ৪৫%+, উঁচু ১৪০dp+, top ≥ ২২০px, bottom ≤ স্ক্রিনের উচ্চতা − ১৪০px (আধা-দেখা কার্ড বাদ)।
+     * কার্ডের ভেতরে কোথাও Sponsored/Ad ·/Install/Shop now থাকলে বিজ্ঞাপন, তাই বাদ। শর্টসও বাদ।
      * ক্লিক-করা-যায় এমন, বা ইউটিউবের ভিডিও-কার্ডের বর্ণনা আছে এমন ভিউ।
      */
     private fun cards(): List<AccessibilityNodeInfo> {
         val size = screenSize()
         val density = resources.displayMetrics.density
+        val yt = isYouTube(currentPackage())
         val minW = size.x * 0.45f
-        val minH = 100f * density
+        val minH = (if (yt) 140f else 100f) * density
         val maxH = size.y * 0.65f
-        val minTop = minOf(180, (size.y * 0.1f).toInt())
+        val minTop = if (yt) minOf(220, (size.y * 0.12f).toInt()) else minOf(180, (size.y * 0.1f).toInt())
         val navTop = size.y - 80f * density
-        val skip = listOf("shorts", "sponsored", "বিজ্ঞাপন", "advert", "ad ·").map { BanglaBrain.norm(it) }
         val candidates = nodes(1500).filter { n ->
             if (!n.isVisibleToUser || n.isScrollable || n.isPassword) return@filter false
             val r = bounds(n)
             if (r.width() < minW || r.height() < minH || r.height() > maxH) return@filter false
-            if (r.top < minTop || r.centerY() >= navTop) return@filter false
+            if (r.top < minTop) return@filter false
+            if (yt) {
+                if (r.bottom > size.y - 140) return@filter false
+            } else if (r.centerY() >= navTop) return@filter false
+            val labels = deepLabels(n, 40)
+            if (labels.isEmpty() || labels.any { BanglaBrain.isAdLabel(it) }) return@filter false
+            if (labels.any { l ->
+                    val k = BanglaBrain.norm(l)
+                    k == "shorts" || k.contains("play short")
+                }
+            ) return@filter false
             val looksLikeVideo = BanglaBrain.youTubeVideoTitle(n.contentDescription?.toString() ?: "") != null
-            if (!n.isClickable && !looksLikeVideo) return@filter false
-            val text = deepText(n)
-            text.isNotEmpty() && skip.none { text.contains(it) }
+            n.isClickable || looksLikeVideo
         }
         val sorted = candidates.sortedWith(
             compareBy<AccessibilityNodeInfo>(
@@ -1105,20 +1136,210 @@ class KothaAccessibilityService : AccessibilityService() {
                 )
             )
         )
-        if (BanglaBrain.isRisky(deepText(card))) return done(ClickResult(riskyReply()))
-        val raw = label(card).ifEmpty {
-            var found = ""
-            fun visit(x: AccessibilityNodeInfo, depth: Int) {
-                if (found.isNotEmpty() || depth > 6) return
-                label(x).takeIf { it.isNotEmpty() }?.let { found = it; return }
-                for (i in 0 until x.childCount) x.getChild(i)?.let { visit(it, depth + 1) }
-            }
-            visit(card, 0)
-            found
+        val labels = deepLabels(card, 40)
+        val videoTitle = BanglaBrain.pickCardTitle(labels)
+        // সাধারণ অ্যাপে টাকা-পয়সা/মুছে ফেলার কার্ড চাপা হয় না; ভিডিওর নাম চিনলে নিরাপদ
+        if (videoTitle == null && BanglaBrain.isRisky(labels.joinToString(" "))) {
+            return done(ClickResult(riskyReply()))
         }
-        val title = (BanglaBrain.youTubeVideoTitle(raw) ?: BanglaBrain.shortTitle(raw))
+        val title = (videoTitle ?: BanglaBrain.shortTitle(labels.firstOrNull() ?: ""))
             .ifEmpty { "${BanglaBrain.ordinalWord(n)}টা" }
         clickAndVerify(card, title, true, done)
+    }
+
+    // ---------------- ভিডিও কন্ট্রোল: লাইক, সাবস্ক্রাইব, পজ/প্লে ----------------
+
+    private fun statusBarHeight(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else 0
+    }
+
+    private fun tapAt(x: Float, y: Float, after: (Boolean) -> Unit) {
+        val path = Path()
+        path.moveTo(x, y)
+        path.lineTo(x + 1, y)
+        gesture(path, 60, after)
+    }
+
+    /** ইউটিউবের প্লেয়ারের ভিউ (ছোট মিনি-প্লেয়ার আর ফিডের ইনলাইন প্রিভিউ বাদ); সবচেয়ে ছোটটা, যেটা শুধু ভিডিওর অংশ */
+    private fun playerNode(): AccessibilityNodeInfo? {
+        if (!isYouTube(currentPackage())) return null
+        val size = screenSize()
+        val landscape = size.x > size.y
+        return nodes(1500).filter { n ->
+            val id = n.viewIdResourceName?.lowercase() ?: return@filter false
+            if (!id.contains("player") || id.contains("mini") || id.contains("inline")) return@filter false
+            if (!n.isVisibleToUser) return@filter false
+            val r = bounds(n)
+            r.width() >= size.x * 0.8f && r.height() >= size.y * 0.12f && (landscape || r.height() <= size.y * 0.65f)
+        }.minByOrNull { bounds(it).width().toLong() * bounds(it).height() }
+    }
+
+    private fun isShorts(): Boolean = isYouTube(currentPackage()) && nodes(1500).any { n ->
+        n.isVisibleToUser && (n.viewIdResourceName?.lowercase()?.contains("reel") == true)
+    }
+
+    /** প্লেয়ারের Pause/Play বোতাম (দেখা যাচ্ছে এমন)। second = true হলে ভিডিও এখন চলছে */
+    private fun playbackButton(): Pair<AccessibilityNodeInfo, Boolean>? {
+        for (n in nodes(1500)) {
+            if (!n.isVisibleToUser) continue
+            for (s in listOfNotNull(n.text?.toString(), n.contentDescription?.toString())) {
+                val playing = BanglaBrain.playbackButtonState(s) ?: continue
+                if (hasClickableAncestor(n)) return n to playing
+            }
+        }
+        return null
+    }
+
+    /** প্লেয়ারের Pause/Play বোতাম এখন স্ক্রিনে ভাসছে কি */
+    fun playbackControlsVisible(): Boolean = playbackButton() != null
+
+    /** ভিডিও দেখার পাতা/প্লেয়ার এখন সামনে আছে কি */
+    fun isWatching(): Boolean = playerNode() != null || playbackButton() != null
+
+    private fun tapPlayer(shorts: Boolean, after: (Boolean) -> Unit) {
+        val size = screenSize()
+        if (shorts || size.x > size.y) return tapAt(size.x * 0.5f, size.y * 0.5f, after)
+        val player = playerNode()
+        if (player != null) return tapCenter(player, after)
+        // প্লেয়ার চেনা না গেলে: স্ট্যাটাস বারের নিচে ১৬:৯ ভিডিওর ঠিক মাঝখান
+        tapAt(size.x * 0.5f, statusBarHeight() + size.x * 9f / 16f / 2f, after)
+    }
+
+    private fun pressPlayback(
+        button: Pair<AccessibilityNodeInfo, Boolean>,
+        play: Boolean,
+        done: (Reply) -> Unit
+    ) {
+        val playing = button.second
+        if (playing == play) {
+            return done(Reply(if (play) "ভিডিও তো চলছেই বস।" else "ভিডিও আগেই থেমে আছে বস।"))
+        }
+        tap(button.first, 5) { ok ->
+            if (!ok) return@tap done(Reply("প্লেয়ারের বোতাম চাপতে পারলাম না।", Emotion.SAD))
+            main.postDelayed({
+                // বোতামের লেখা উল্টে গেলে (Pause <-> Play) তবেই কাজ হয়েছে ধরা হয়
+                val now = playbackButton()?.second
+                done(
+                    when (now) {
+                        play -> Reply(
+                            if (play) "ভিডিও আবার চালিয়ে দিয়েছি বস।" else "ভিডিও থামিয়ে দিয়েছি বস।",
+                            Emotion.HAPPY
+                        )
+                        null -> Reply("বোতামে চাপ দিলাম বস, কিন্তু কাজ হয়েছে কিনা নিশ্চিত হতে পারলাম না। একবার দেখে নাও।")
+                        else -> Reply("বোতামে চাপ দিলাম, কিন্তু ভিডিওর অবস্থা বদলালো না। একবার দেখে নাও।")
+                    }
+                )
+            }, 700)
+        }
+    }
+
+    private fun playback(play: Boolean, done: (Reply) -> Unit) {
+        playbackButton()?.let { return pressPlayback(it, play, done) }
+        if (!isWatching()) return done(Reply("এখন কোনো ভিডিও প্লেয়ার দেখছি না বস।", Emotion.SAD))
+        // বোতাম লুকানো: প্লেয়ারে একবার চাপলে বোতাম ভেসে ওঠে (শর্টসে সরাসরি চলা-থামা বদলায়)
+        val shorts = isShorts()
+        tapPlayer(shorts) { ok ->
+            if (!ok) return@tapPlayer done(Reply("প্লেয়ারে চাপতে পারলাম না।", Emotion.SAD))
+            if (shorts) {
+                done(Reply("শর্টসে চাপ দিলাম বস, চলা-থামা বদলে যাবে। কাজ হয়েছে কিনা একবার দেখে নাও।"))
+            } else {
+                main.postDelayed({
+                    val b = playbackButton()
+                    if (b != null) pressPlayback(b, play, done)
+                    else done(Reply("প্লেয়ারে চাপ দিলাম, কিন্তু পজ/প্লে বোতাম খুঁজে পেলাম না। একবার দেখে নাও।"))
+                }, 700)
+            }
+        }
+    }
+
+    private fun alreadyPressed(action: VideoAction): Boolean = nodes(1500).any { n ->
+        n.isVisibleToUser && listOfNotNull(n.text?.toString(), n.contentDescription?.toString())
+            .any { BanglaBrain.videoControlMatch(action, it) == ControlMatch.ALREADY }
+    }
+
+    private fun pressControl(action: VideoAction, done: (Reply) -> Unit) {
+        var already = false
+        val found = ArrayList<AccessibilityNodeInfo>()
+        for (n in nodes(1500)) {
+            if (!n.isVisibleToUser || n.isPassword) continue
+            for (s in listOfNotNull(n.text?.toString(), n.contentDescription?.toString())) {
+                when (BanglaBrain.videoControlMatch(action, s)) {
+                    ControlMatch.YES -> if (hasClickableAncestor(n)) found.add(n)
+                    ControlMatch.ALREADY -> already = true
+                    ControlMatch.NO -> {}
+                }
+            }
+        }
+        val pick = found.sortedWith(compareBy({ bounds(it).top }, { bounds(it).left })).firstOrNull()
+        if (pick == null) {
+            return done(
+                Reply(
+                    when (action) {
+                        VideoAction.LIKE ->
+                            if (already) "ভিডিওতে আগেই লাইক দেওয়া আছে বস।"
+                            else "লাইক বোতাম খুঁজে পেলাম না বস। ভিডিওর পাতায় আছো তো? ফুলস্ক্রিনে বোতাম লুকিয়ে থাকে।"
+                        VideoAction.DISLIKE ->
+                            if (already) "ভিডিওতে আগেই ডিসলাইক দেওয়া আছে বস।"
+                            else "ডিসলাইক বোতাম খুঁজে পেলাম না বস। ভিডিওর পাতায় আছো তো?"
+                        VideoAction.SUBSCRIBE ->
+                            if (already) "চ্যানেলটা আগেই সাবস্ক্রাইব করা আছে বস।"
+                            else "সাবস্ক্রাইব বোতাম খুঁজে পেলাম না বস। চ্যানেলের নাম যেখানে আছে সেই পাতায় থাকতে হবে।"
+                        else -> "শেয়ার বোতাম খুঁজে পেলাম না বস। ভিডিওর পাতায় আছো তো?"
+                    },
+                    Emotion.SAD
+                )
+            )
+        }
+        val target = clickContainer(pick, 5) ?: pick
+        val beforeLabel = label(target)
+        val beforeSelected = target.isSelected
+        val beforeChecked = target.isChecked
+        val beforePackage = currentPackage()
+        val beforeKeys = screenKeys()
+        tap(pick, 5) { ok ->
+            if (!ok) return@tap done(Reply("বোতামটা পেয়েছি, কিন্তু চাপতে পারলাম না।", Emotion.SAD))
+            main.postDelayed({
+                target.refresh()
+                val changed = if (action == VideoAction.SHARE) {
+                    screenChanged(beforePackage, beforeKeys)
+                } else {
+                    label(target) != beforeLabel || target.isSelected != beforeSelected ||
+                        target.isChecked != beforeChecked || alreadyPressed(action)
+                }
+                done(
+                    if (changed) {
+                        Reply(
+                            when (action) {
+                                VideoAction.LIKE -> "ভিডিওতে লাইক দিয়ে দিয়েছি বস!"
+                                VideoAction.DISLIKE -> "ভিডিওতে ডিসলাইক দিয়েছি বস।"
+                                VideoAction.SUBSCRIBE -> "চ্যানেলটা সাবস্ক্রাইব করে দিয়েছি বস!"
+                                else -> "শেয়ার মেনু খুলে দিয়েছি বস। কোথায় পাঠাবে সেটা তুমি বেছে নাও।"
+                            },
+                            Emotion.HAPPY
+                        )
+                    } else {
+                        Reply("বোতামে চাপ দিলাম বস, কিন্তু বদল বুঝতে পারলাম না। একবার দেখে নাও।")
+                    }
+                )
+            }, 800)
+        }
+    }
+
+    /** "লাইক দাও", "সাবস্ক্রাইব করো", "ভিডিও থামাও", "আবার চালাও" */
+    fun videoAction(action: VideoAction, done: (Reply) -> Unit) {
+        if (busy) return done(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।"))
+        if (currentPackage() == packageName) return done(ownScreenReply())
+        busy = true
+        val finish: (Reply) -> Unit = { reply ->
+            busy = false
+            done(reply)
+        }
+        when (action) {
+            VideoAction.PAUSE -> playback(false, finish)
+            VideoAction.PLAY -> playback(true, finish)
+            else -> pressControl(action, finish)
+        }
     }
 
     private fun riskyReply() = Reply(
