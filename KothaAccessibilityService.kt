@@ -1025,6 +1025,69 @@ class KothaAccessibilityService : AccessibilityService() {
     private fun ownScreenReply() =
         Reply("আমার নিজের স্ক্রিনের কিছু আমি চাপি না। যে অ্যাপে চাপবো সেটা খুলে বলো।")
 
+    // ---------------- ইউটিউব / ইউটিউব স্টুডিওর সংখ্যা আর কমেন্ট পড়া ----------------
+
+    private val ytStudioPackage = "com.google.android.apps.youtube.creator"
+
+    /**
+     * AI-কে পাঠানোর জন্য স্ক্রিনের লেখা। পাসওয়ার্ড আর টাইপের ঘর আগেই বাদ (screenLabels), কার্ড-নম্বরের মতো লম্বা
+     * সংখ্যা ঢাকা, সর্বোচ্চ ৬০০০ অক্ষর। কখন পাঠানো যাবে সেই সিদ্ধান্ত Commands নেয় (সুইচ, Key, গোপনীয় অ্যাপ)।
+     */
+    fun screenContextText(): String = BanglaBrain.redactForAi(screenLabels())
+
+    /** "কত ভিউ?", "সাবস্ক্রাইবার কত?", "কত লাইক?", "কমেন্ট দেখাও": ইউটিউব বা ইউটিউব স্টুডিওর স্ক্রিন থেকে পড়ে শোনায় */
+    fun readStats(kind: StatKind, done: (Reply) -> Unit) {
+        val pkg = currentPackage()
+            ?: return done(Reply("স্ক্রিনের তথ্য এখনো পাচ্ছি না বস, একটু পরে আবার বলো।", Emotion.SAD))
+        if (pkg == packageName) {
+            return done(Reply("এখন আমার নিজের স্ক্রিন সামনে। ইউটিউব বা ইউটিউব স্টুডিও খুলে আবার বলো।"))
+        }
+        val studio = pkg == ytStudioPackage
+        if (!studio && !isYouTube(pkg)) {
+            return done(Reply("ভিউ, সাবস্ক্রাইবার বা কমেন্ট পড়তে ইউটিউব বা ইউটিউব স্টুডিও খুলে বলো বস।"))
+        }
+        if (kind == StatKind.COMMENTS) return readComments(studio, true, done)
+        val raw = BanglaBrain.extractMetric(screenLabels(), kind)
+        if (raw != null) return done(Reply(BanglaBrain.statReply(kind, raw), Emotion.HAPPY))
+        done(
+            Reply(
+                "স্ক্রিনে ${BanglaBrain.statName(kind)}-এর সংখ্যা পেলাম না বস। " +
+                    if (studio) "স্টুডিওর ড্যাশবোর্ড বা অ্যানালিটিক্সের পাতা খুলে, দরকারে একটু নিচে স্ক্রল করে আবার বলো।"
+                    else "ভিডিওর পাতা খোলা থাকলে ভিডিওর বর্ণনা বা চ্যানেলের অংশ স্ক্রিনে এনে আবার বলো।",
+                Emotion.SAD
+            )
+        )
+    }
+
+    /** কমেন্ট পড়ে। স্ক্রিনে না থাকলে "Comments" অংশে একবার চেপে খুলে, দেড় সেকেন্ড পরে আবার পড়ে */
+    private fun readComments(studio: Boolean, canOpen: Boolean, done: (Reply) -> Unit) {
+        val labels = screenLabels()
+        if (BanglaBrain.commentsOff(labels)) return done(Reply("এই ভিডিওর কমেন্ট বন্ধ করা আছে বস।"))
+        val list = BanglaBrain.extractComments(labels)
+        if (list.isNotEmpty()) return done(Reply(BanglaBrain.commentsReply(list), Emotion.NORMAL))
+        if (canOpen) {
+            val opener = nodes(1500).firstOrNull { n ->
+                n.isVisibleToUser && !n.isPassword && hasClickableAncestor(n) &&
+                    listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).any {
+                        val k = BanglaBrain.norm(it)
+                        k.startsWith("comments") || k.startsWith(BanglaBrain.norm("কমেন্ট"))
+                    }
+            }
+            if (opener != null) {
+                tap(opener, 5) { main.postDelayed({ readComments(studio, false, done) }, 1500) }
+                return
+            }
+        }
+        done(
+            Reply(
+                "কমেন্ট পড়তে পারলাম না বস। " +
+                    if (studio) "স্টুডিওর কমেন্ট ট্যাব খুলে আবার বলো।"
+                    else "ভিডিওর নিচের কমেন্টের অংশটা স্ক্রিনে এনে আবার বলো; লোড হতে একটু সময়ও লাগে।",
+                Emotion.SAD
+            )
+        )
+    }
+
     /**
      * লেখা বা বোতামের নাম (আংশিক মিললেও চলে) স্ক্রিনে খুঁজে, লেখার উপরের ক্লিক-করা-যায় এমন কার্ড/বোতামে
      * চাপে; না পেলে সেই জায়গায় আঙুলের ট্যাপ। nth = একাধিক মিললে কত নম্বরটা (১ থেকে)।

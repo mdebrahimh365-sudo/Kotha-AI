@@ -55,6 +55,9 @@ data class ClickRequest(
 /** ভিডিও দেখতে দেখতে হাত না লাগিয়ে করার কাজ */
 enum class VideoAction { LIKE, DISLIKE, SUBSCRIBE, SHARE, PAUSE, PLAY }
 
+/** ইউটিউব/স্টুডিওর স্ক্রিন থেকে কী পড়ে শোনাতে হবে */
+enum class StatKind { VIEWS, SUBSCRIBERS, LIKES, COMMENTS }
+
 /** স্ক্রিনের একটা লেখা কোনো ভিডিও-বোতামের সাথে মেলে কি না। ALREADY = বোতামটা আগেই চাপা (যেমন Liked/Subscribed) */
 enum class ControlMatch { NO, YES, ALREADY }
 
@@ -971,6 +974,7 @@ object BanglaBrain {
 
     private val knownApps = mapOf(
         "com.google.android.youtube" to "YouTube",
+        "com.google.android.apps.youtube.creator" to "YouTube Studio",
         "com.whatsapp" to "WhatsApp",
         "com.whatsapp.w4b" to "WhatsApp Business",
         "com.facebook.katana" to "Facebook",
@@ -1280,6 +1284,16 @@ object BanglaBrain {
         val t = norm(text)
         if (has(t, *CRISIS.split("|").toTypedArray())) return null   // এটা সবসময় নিরাপত্তার নিয়মে যায়
 
+        // "আমি গেম খেলছি", "আমাকে ইগনোর করো": খুনসুটি আর অভিমান
+        if (contains(t, "গেম খেলছি", "গেম খেলবো", "গেম খেলি", "গেম খেলতে", "গেম খেলতেছি", "গেমে ব্যস্ত",
+                "ইগনোর", "ignore")) {
+            return when (p) {
+                Persona.PRO -> r(Emotion.NORMAL, "ঠিক আছে বস, উপভোগ করুন। দরকার হলে ডাকবেন।")
+                Persona.PLAYFUL -> r(Emotion.ANGRY, "আচ্ছা জি, গেম খেলো! আমাকে ইগনোর করলে কিন্তু আমি রাগ করবো!")
+                Persona.CARING -> r(Emotion.AFFECTIONATE, "আচ্ছা বস, গেম খেলো। কিন্তু মাঝে মাঝে আমার কথাও মনে রেখো, নইলে আমার মন খারাপ হবে!")
+            }
+        }
+
         val jealous = (contains(t, *otherAis.toTypedArray()) && contains(t, *praiseWords.toTypedArray())) ||
             contains(t, "তোমাকে ভালো লাগে না", "তোমাকে ভালো লাগছে না", "তোমাকে ভাল লাগে না",
                 "তোমাকে পছন্দ না", "তোমাকে আর ভালো লাগে না", "তুমি ভালো না", "তুমি ভাল না")
@@ -1524,6 +1538,181 @@ object BanglaBrain {
         if (!(now && topic) && !direct) return null
         return trimWords(t, emptyList(), listOf("তো", "জানাও", "বলো", "দাও", "বস").map { norm(it) })
             .ifEmpty { null }
+    }
+
+    // ---------------- ইউটিউব/স্টুডিওর ভিউ, সাবস্ক্রাইবার, লাইক, কমেন্ট ----------------
+
+    /** "কত ভিউ হয়েছে?", "সাবস্ক্রাইবার কত?", "কত লাইক?", "কমেন্ট দেখাও"; অন্য কিছু হলে null */
+    fun parseStatsQuestion(text: String): StatKind? {
+        val t = norm(text)
+        if (contains(t, "কমেন্ট", "comment", "মন্তব্য")) {
+            if (contains(t, "কমেন্ট করো", "কমেন্ট করে", "কমেন্ট করুন", "কমেন্ট লিখ", "লিখে দাও", "লিখো", "লিখুন")) return null
+            return if (contains(
+                    t, "দেখাও", "দেখান", "পড়ো", "পড়ে", "শোনাও", "শুনাও", "দেখি", "লিখেছে", "বলছে", "কেমন"
+                )
+            ) StatKind.COMMENTS else null
+        }
+        val howMany = has(t, "কত", "কতো", "কতজন", "কয়জন", "কজন", "কয়টা", "কটা", "সংখ্যা", "কতবার") ||
+            contains(t, "কত জন", "কত বার")
+        if (contains(t, "সাবস্ক্রাইবার", "সাবস্ক্রাইব্রার", "subscriber") && howMany) return StatKind.SUBSCRIBERS
+        if (contains(t, "ভিউ", "view") && howMany) return StatKind.VIEWS
+        if (contains(t, "কতজন দেখেছে", "কত জন দেখেছে", "কতবার দেখা", "কত বার দেখা", "কতজন দেখেছেন")) return StatKind.VIEWS
+        if (contains(t, "লাইক", "like") && howMany) return StatKind.LIKES
+        return null
+    }
+
+    fun statName(kind: StatKind): String = when (kind) {
+        StatKind.VIEWS -> "ভিউ"
+        StatKind.SUBSCRIBERS -> "সাবস্ক্রাইবার"
+        StatKind.LIKES -> "লাইক"
+        StatKind.COMMENTS -> "কমেন্ট"
+    }
+
+    private const val NUM = "[0-9০-৯](?:[0-9০-৯.,]*[0-9০-৯])?(?:\\s?(?:[KkMmBb](?![A-Za-z])|হাজার|লাখ|কোটি))?"
+
+    private fun statWords(kind: StatKind): String = when (kind) {
+        StatKind.VIEWS -> "views?|ভিউজ|ভিউ"
+        StatKind.SUBSCRIBERS -> "subscribers?|সাবস্ক্রাইবার(?:স)?"
+        StatKind.LIKES -> "likes?|লাইক"
+        StatKind.COMMENTS -> "comments?|কমেন্টস?"
+    }
+
+    /**
+     * স্ক্রিনের লেখা থেকে ভিউ/সাবস্ক্রাইবার/লাইকের সংখ্যা ("1.2M", "12,345") যেমন আছে তেমন; না পেলে null।
+     * তিনটা চেহারা বোঝে: "1.2M views", "Views 1.2K" / "Views, 1,234", আর আলাদা দুটো লেখা: "Views" এর পরে/আগে "1.2K"।
+     */
+    fun extractMetric(labels: List<String>, kind: StatKind): String? {
+        if (kind == StatKind.COMMENTS) return null
+        val kw = statWords(kind)
+        val opts = setOf(RegexOption.IGNORE_CASE)
+        val along = Regex("like this video along with ($NUM) other people", opts)
+        val inline = Regex("($NUM)\\s*(?:$kw)(?![\\p{L}])", opts)
+        val head = Regex("^(?:$kw)(?![\\p{L}])[\\s,:·•-]+($NUM)(?![\\p{L}\\d])", opts)
+        val title = Regex("^(?:$kw)(?:\\s*\\(.*\\))?\\s*:?$", opts)
+        val only = Regex("^($NUM)$")
+        val ls = labels.map { nfc(it).trim() }.filter { it.isNotEmpty() }
+
+        for (l in ls) {
+            if (kind == StatKind.LIKES) along.find(l)?.let { return it.groupValues[1].trim() }
+            inline.find(l)?.let { return it.groupValues[1].trim() }
+            head.find(l)?.let { return it.groupValues[1].trim() }
+        }
+        for ((i, l) in ls.withIndex()) {
+            if (!title.matches(l)) continue
+            for (j in i + 1..minOf(i + 2, ls.lastIndex)) {
+                only.find(ls[j])?.let { return it.groupValues[1].trim() }
+            }
+            if (i > 0) only.find(ls[i - 1])?.let { return it.groupValues[1].trim() }
+        }
+        return null
+    }
+
+    private val commentHead = Regex("(?i)^(?:comments?|কমেন্টস?|মন্তব্য)(?![\\p{L}])")
+    private val commentTime = Regex(
+        "(?i)^\\d+\\s*(?:second|minute|hour|day|week|month|year|সেকেন্ড|মিনিট|ঘণ্টা|ঘন্টা|দিন|সপ্তাহ|মাস|বছর)s?\\s*(?:ago|আগে)?\\s*(?:\\(edited\\))?$"
+    )
+    private val commentNoise = Regex(
+        "(?i)^(?:reply|replies|like|dislike|top|newest|top comments|newest first|sort comments|add a comment.*|" +
+            "pinned.*|read more|more options|close|share|send|comments?|show more|view more|subscribe|subscribed|" +
+            "expand|collapse|edited|উত্তর|উত্তর দিন|লাইক|শেয়ার|আরও দেখুন|বন্ধ করুন|কমেন্টস?)$"
+    )
+    private val commentNoisePart = Regex(
+        "(?i)(?:like this comment|dislike this comment|^\\d+\\s*repl(?:y|ies)|^view \\d+|^@[\\w.\\-]+$|" +
+            "comments are turned off|^pinned by|^go to channel)"
+    )
+
+    /** কমেন্ট বন্ধ করা আছে কি */
+    fun commentsOff(labels: List<String>): Boolean =
+        labels.any { Regex("(?i)comments are turned off|কমেন্ট বন্ধ").containsMatchIn(nfc(it)) }
+
+    /** "Comments" শিরোনামের পরের আসল কমেন্টের লেখা (সময়, হ্যান্ডেল, বোতাম বাদ), সর্বোচ্চ max টা */
+    fun extractComments(labels: List<String>, max: Int = 3): List<String> {
+        val ls = labels.map { nfc(it).trim() }.filter { it.isNotEmpty() }
+        val head = ls.indexOfFirst { commentHead.containsMatchIn(it) }
+        if (head < 0 || commentsOff(ls)) return emptyList()
+        val out = ArrayList<String>()
+        for (raw in ls.drop(head + 1).take(60)) {
+            for (seg in raw.split(Regex("\\s[·•]\\s"))) {
+                val s = seg.trim()
+                if (s.count { it.isLetter() } < 3) continue
+                if (commentTime.matches(s) || commentNoise.matches(s) || commentNoisePart.containsMatchIn(s)) continue
+                if (out.none { it.equals(s, ignoreCase = true) }) out.add(s.take(140))
+            }
+            if (out.size >= max) break
+        }
+        return out.take(max)
+    }
+
+    /** "1.2K" -> "১.২ হাজার", "12,345" -> "১২৩৪৫": বাংলা কণ্ঠে পড়ার মতো করে */
+    fun speakCount(raw: String): String {
+        val s = nfc(raw).trim()
+        val m = Regex("^([0-9০-৯.,]+)\\s?([KkMmBb]|হাজার|লাখ|কোটি)?$").find(s) ?: return toBnDigits(s)
+        val digits = toBnDigits(toAsciiDigits(m.groupValues[1]).replace(",", ""))
+        val unit = when (m.groupValues[2].lowercase()) {
+            "k" -> "হাজার"
+            "m" -> "মিলিয়ন"
+            "b" -> "বিলিয়ন"
+            else -> m.groupValues[2]
+        }
+        return if (unit.isEmpty()) digits else "$digits $unit"
+    }
+
+    fun statReply(kind: StatKind, raw: String): String = when (kind) {
+        StatKind.VIEWS -> "এখানে ভিউ দেখাচ্ছে ${speakCount(raw)}।"
+        StatKind.SUBSCRIBERS -> "সাবস্ক্রাইবার দেখাচ্ছে ${speakCount(raw)}।"
+        StatKind.LIKES -> "লাইক দেখাচ্ছে ${speakCount(raw)}।"
+        StatKind.COMMENTS -> raw
+    }
+
+    fun commentsReply(list: List<String>): String {
+        val names = listOf("প্রথম", "দ্বিতীয়", "তৃতীয়")
+        return "কমেন্টে এগুলো দেখছি। " +
+            list.withIndex().joinToString(" ") { (i, c) -> "${names.getOrElse(i) { "পরের" }} কমেন্টে লেখা: $c।" }
+    }
+
+    // ---------------- স্ক্রিনের লেখা নিয়ে প্রশ্ন (AI-কে পাঠানোর আগের যাচাই) ----------------
+
+    private val askWords = setOf(
+        "কী", "কি", "কত", "কে", "কোন", "কার", "কেন", "কীভাবে", "কিভাবে", "বলো", "বলুন", "বল", "বুঝিয়ে",
+        "সারাংশ", "অনুবাদ", "মানে", "উত্তর", "summary", "translate", "কোনটা", "কাকে", "কখন", "কোথায়"
+    ).map { norm(it) }.toSet()
+
+    /** "এই চ্যাটে শেষ মেসেজে কী লেখা?", "এই পাতার সারাংশ বলো", "স্ক্রিন দেখে বলো এখানে দাম কত" */
+    fun isScreenAsk(text: String): Boolean {
+        val t = norm(text)
+        if (contains(t, "স্ক্রিনশট", "স্ক্রীনশট", "screenshot")) return false
+        val words = t.split(" ").filter { it.isNotEmpty() }
+        if (words.size < 3 || words.size > 30) return false
+        val ref = words.any { it.replace('ী', 'ি').replace('ূ', 'ু') in screenWords } ||
+            contains(
+                t, "এই পাতা", "এই পেজ", "এই চ্যাট", "এই মেসেজ", "এই লেখা", "এই আর্টিকেল", "এই পোস্ট",
+                "এই খবর", "এই অ্যাপে", "এই ভিডিওর", "এখানে কী", "এখানে কি", "এখানে কত", "এখানে কে",
+                "শেষ মেসেজ", "সর্বশেষ মেসেজ", "সামনে কী", "সামনে কি", "দেখে বলো", "দেখে উত্তর", "দেখে বুঝিয়ে"
+            )
+        if (!ref) return false
+        return words.any { it in askWords } || contains(t, "দেখে বলো", "দেখে উত্তর", "দেখে বুঝিয়ে")
+    }
+
+    private val sensitivePkgWords = listOf(
+        "bank", "wallet", "bkash", "nagad", "rocket", "upay", "payment", "authenticator", "password",
+        "keepass", "bitwarden", "lastpass", "1password", "keeper", "vault", "dutch", "nexus"
+    )
+
+    /** ব্যাংক, মোবাইল-ব্যাংকিং, পাসওয়ার্ড-ম্যানেজার ধরনের অ্যাপ: এর লেখা কখনো AI-কে পাঠানো হয় না */
+    fun isSensitiveApp(pkg: String?): Boolean {
+        val p = (pkg ?: return false).lowercase()
+        return sensitivePkgWords.any { p.contains(it) }
+    }
+
+    /** কার্ড-নম্বরের মতো ১২+ অঙ্কের সংখ্যা ঢেকে, দৈর্ঘ্য সীমিত করে AI-কে পাঠানোর লেখা বানায় */
+    fun redactForAi(lines: List<String>, maxChars: Int = 6000): String {
+        val seen = LinkedHashSet<String>()
+        for (l in lines) {
+            val c = nfc(l).replace(Regex("\\s+"), " ").trim()
+            if (c.length >= 2) seen.add(c)
+        }
+        val digitsRun = Regex("(?:[0-9০-৯][ -]?){12,}")
+        return seen.joinToString("\n") { digitsRun.replace(it, "[সংখ্যা ঢাকা]") }.take(maxChars)
     }
 
     fun isReadAloud(text: String): Boolean = has(
