@@ -20,6 +20,19 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         /** ফোনে ভয়েস চেনার সার্ভিসই নেই */
         const val ERR_UNAVAILABLE = -1
 
+        /** ইন্টারনেট নেই (বা চলছে না) আর ফোনে বাংলা অফলাইন ভয়েস প্যাকও নেই */
+        const val ERR_OFFLINE_PACK = -2
+
+        /** SpeechRecognizer.ERROR_SERVER_DISCONNECTED (API 31+), ERROR_LANGUAGE_NOT_SUPPORTED / UNAVAILABLE */
+        private const val ERROR_SERVER_DISCONNECTED = 11
+        private const val ERROR_LANGUAGE_NOT_SUPPORTED = 12
+        private const val ERROR_LANGUAGE_UNAVAILABLE = 13
+
+        const val OFFLINE_PACK_GUIDE =
+            "এখন ইন্টারনেট নেই, আর ফোনে বাংলা অফলাইন ভয়েস প্যাকও পেলাম না। " +
+                "সেটিংস, গুগল, ভয়েস, অফলাইন স্পিচ রিকগনিশন থেকে বাংলা ডাউনলোড করো। " +
+                "ততক্ষণ অ্যাপের ঘরে টাইপ করেও কমান্ড দিতে পারো।"
+
         private val MALE_MARKERS = listOf("standard-b", "standard-d", "wavenet-b", "wavenet-d")
         private val FEMALE_MARKERS = listOf("standard-a", "standard-c", "wavenet-a", "wavenet-c")
     }
@@ -177,7 +190,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         // ব্যক্তিত্ব অনুযায়ী সূক্ষ্ম বদল, কিন্তু সবসময় নারী কণ্ঠের সীমার ভেতরে
         val persona = prefs.personality
-        tts.setPitch((reply.emotion.pitch + persona.pitchShift).coerceIn(1.24f, 1.36f))
+        tts.setPitch((reply.emotion.pitch + persona.pitchShift).coerceIn(1.26f, 1.34f))
         tts.setSpeechRate((reply.emotion.rate + persona.rateShift).coerceIn(0.94f, 1.06f))
         val r = tts.speak(reply.text.take(3500), TextToSpeech.QUEUE_FLUSH, Bundle(), id)
         if (r != TextToSpeech.SUCCESS) finished(id, true)
@@ -202,6 +215,12 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    /**
+     * বাংলা শোনা। অনলাইন আর অফলাইন দুটোই চলে:
+     *  - ইন্টারনেট না থাকলে, বা সেটিংসে "অফলাইন" চালু থাকলে শুরুতেই EXTRA_PREFER_OFFLINE দিয়ে চেষ্টা।
+     *  - অনলাইনে নেটওয়ার্ক/সার্ভার ত্রুটি হলে নিজে থেকে একবার অফলাইনে ফেরা (আর উল্টোটা, ভাষা-প্যাক না থাকলে)।
+     *  - দুই পথেই না হলে ERR_OFFLINE_PACK দিয়ে ভাষা-প্যাক ডাউনলোডের পথ বলে দেওয়া।
+     */
     fun listen(
         onStart: () -> Unit,
         onResult: (List<String>) -> Unit,
@@ -212,6 +231,18 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             onFail("এই ফোনে ভয়েস চেনার সার্ভিস নেই। Google অ্যাপ আপডেট করো।", ERR_UNAVAILABLE)
             return
         }
+        val offlineFirst = prefs.preferOffline || !PhoneTools.isOnline(app)
+        startRecognizer(onStart, onResult, onFail, showState, offlineFirst, swapped = false)
+    }
+
+    private fun startRecognizer(
+        onStart: () -> Unit,
+        onResult: (List<String>) -> Unit,
+        onFail: (message: String, code: Int) -> Unit,
+        showState: Boolean,
+        offline: Boolean,
+        swapped: Boolean
+    ) {
         cancelListening()
         val r = SpeechRecognizer.createSpeechRecognizer(app)
         recognizer = r
@@ -233,12 +264,28 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             override fun onError(error: Int) {
                 if (recognizer !== r) return
                 cancelListening()
+                val networkError = error == SpeechRecognizer.ERROR_NETWORK ||
+                    error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_SERVER ||
+                    error == ERROR_SERVER_DISCONNECTED
+                val languageError = error == ERROR_LANGUAGE_NOT_SUPPORTED || error == ERROR_LANGUAGE_UNAVAILABLE
+                // অনলাইনে নেটওয়ার্ক ত্রুটি, বা অফলাইনে ভাষা-প্যাক নেই: অন্য পথে একবার চেষ্টা
+                if (!swapped && ((networkError && !offline) || (languageError && offline && PhoneTools.isOnline(app)))) {
+                    main.post { startRecognizer(onStart, onResult, onFail, showState, !offline, swapped = true) }
+                    return
+                }
+                if (languageError || (networkError && !PhoneTools.isOnline(app))) {
+                    onFail(OFFLINE_PACK_GUIDE, ERR_OFFLINE_PACK)
+                    return
+                }
                 onFail(
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "শুনতে পেলাম না, আবার বলবে?"
                         SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "ভয়েস চিনতে ইন্টারনেট লাগছে।"
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                        SpeechRecognizer.ERROR_SERVER,
+                        ERROR_SERVER_DISCONNECTED -> "ভয়েস চিনতে ইন্টারনেট লাগছে।"
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "মাইক্রোফোনের অনুমতি দাও।"
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "মাইক্রোফোন এখন অন্য কাজে ব্যস্ত।"
                         else -> "শুনতে সমস্যা হলো (কোড $error)।"
@@ -260,17 +307,14 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
                 }
             }
         })
-        r.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
-        )
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
+        if (offline) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        r.startListening(intent)
     }
 
     fun shutdown() {

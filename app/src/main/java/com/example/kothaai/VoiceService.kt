@@ -288,7 +288,8 @@ class VoiceService : Service() {
     private fun onListenFail(message: String, code: Int, g: Int) {
         val fatal = code == VoiceEngine.ERR_UNAVAILABLE ||
             code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
-        val network = code == SpeechRecognizer.ERROR_NETWORK ||
+        val offlinePack = code == VoiceEngine.ERR_OFFLINE_PACK
+        val network = offlinePack || code == SpeechRecognizer.ERROR_NETWORK ||
             code == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
         val busy = code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
         when {
@@ -299,7 +300,7 @@ class VoiceService : Service() {
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
             mode == Mode.STANDBY ->
-                main.postDelayed({ listenOnce(g) }, if (busy) 1500L else if (network) 4000L else 350L)
+                main.postDelayed({ listenOnce(g) }, if (busy) 1500L else if (offlinePack) 15000L else if (network) 4000L else 350L)
             network || busy -> {
                 deliver(Reply(message, Emotion.SAD, Next.STANDBY), g)
             }

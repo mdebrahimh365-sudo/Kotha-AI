@@ -266,6 +266,8 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     val locks = remember(refresh) { prefs.locks() }
     val city = remember(refresh) { prefs.city }
     val readNotifications = remember(refresh) { prefs.readNotifications }
+    val screenToAi = remember(refresh) { prefs.screenToAi }
+    val preferOffline = remember(refresh) { prefs.preferOffline }
 
     fun ask(text: String) = commands.handle(text) { r ->
         voice.speak(r)
@@ -370,7 +372,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                             pal = pal, prefs = prefs, voice = voice,
                             micOk = micOk, overlayOk = overlayOk, accessOk = accessOk,
                             contactsOk = contactsOk, callOk = callOk, listenerOk = listenerOk,
-                            readNotifications = readNotifications, city = city,
+                            readNotifications = readNotifications, screenToAi = screenToAi, preferOffline = preferOffline, city = city,
                             requestPermissions = { permissions.launch(it) },
                             onChanged = onChanged
                         )
@@ -645,6 +647,8 @@ private fun SettingsTab(
     callOk: Boolean,
     listenerOk: Boolean,
     readNotifications: Boolean,
+    screenToAi: Boolean,
+    preferOffline: Boolean,
     city: String,
     requestPermissions: (Array<String>) -> Unit,
     onChanged: () -> Unit
@@ -767,6 +771,46 @@ private fun SettingsTab(
                 context.stopService(Intent(context, VoiceService::class.java))
             }) { Text("বন্ধ") }
         }
+    }
+
+    Section(pal, "🎙 ভয়েস চেনা: অনলাইন ও অফলাইন") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("ইন্টারনেট ছাড়া ভয়েস চেনা (অফলাইন)", Modifier.weight(1f))
+            Switch(checked = preferOffline, onCheckedChange = {
+                prefs.preferOffline = it
+                onChanged()
+            })
+        }
+        OutlinedButton(onClick = {
+            try {
+                context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            } catch (e: ActivityNotFoundException) {
+                toast(context, "ভয়েস সেটিংসের স্ক্রিন এই ফোনে পেলাম না। গুগল অ্যাপের সেটিংসে অফলাইন স্পিচ দেখো।")
+            }
+        }) { Text("বাংলা অফলাইন ভয়েস প্যাক ডাউনলোড") }
+        Text(
+            "ইন্টারনেট না থাকলে কথা নিজে থেকেই অফলাইনে চেনার চেষ্টা হয়। এর জন্য ফোনে বাংলা অফলাইন ভাষা-প্যাক লাগে: " +
+                "বোতাম চেপে গুগল ভয়েসের সেটিংসে গিয়ে অফলাইন স্পিচ রিকগনিশন থেকে বাংলা ডাউনলোড করো। " +
+                "বাকি সব ফোন-নিয়ন্ত্রণ আর আলাপ ইন্টারনেট ছাড়াই চলে।",
+            fontSize = 12.sp, color = pal.sub
+        )
+    }
+
+    Section(pal, "👁 AI-কে প্রসঙ্গ দেখানো") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("স্ক্রিনের লেখা ও শেখানো মেমোরি AI-কে দেখাও", Modifier.weight(1f))
+            Switch(checked = screenToAi, onCheckedChange = {
+                prefs.screenToAi = it
+                onChanged()
+            })
+        }
+        Text(
+            "চালু করলে Gemini-কে সাহায্য করতে দুটো জিনিস যায়: (১) \"এই চ্যাটে শেষ মেসেজে কী লেখা?\" ধরনের প্রশ্নে বা \"এটা/ওটা/এখানে\" " +
+                "বললে স্ক্রিনের লেখা আর অ্যাপের নাম, (২) তোমার শেখানো মেমোরি। পাসওয়ার্ডের ঘর, কার্ড-নম্বর আর ব্যাংক/পাসওয়ার্ড অ্যাপ বাদ। " +
+                "স্ক্রিনে অন্যের মেসেজ থাকতে পারে, তাই দরকার না হলে বন্ধ রাখো। বন্ধ থাকলেও আগের ৬টা আলাপ আর এখনকার অ্যাপের নাম যায়; " +
+                "\"স্ক্রিনে কী আছে\" বললে কিছু বাইরে যায় না।",
+            fontSize = 12.sp, color = pal.sub
+        )
     }
 
     Section(pal, "🔔 স্মার্ট নোটিফিকেশন পাঠক") {

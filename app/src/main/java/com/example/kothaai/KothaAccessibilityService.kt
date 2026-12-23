@@ -946,7 +946,7 @@ class KothaAccessibilityService : AccessibilityService() {
     /** বড় কার্ড/ভিডিওর মতো (ছোট বোতাম বা সুইচ নয়): এতে দ্বিতীয় পদ্ধতিতে আবার চেষ্টা নিরাপদ */
     private fun cardLike(r: Rect): Boolean {
         val size = screenSize()
-        return r.width() >= size.x * 0.45f && r.height() >= size.y * 0.06f
+        return r.width() >= size.x * 0.38f && r.height() >= size.y * 0.06f
     }
 
     /**
@@ -1025,6 +1025,113 @@ class KothaAccessibilityService : AccessibilityService() {
     private fun ownScreenReply() =
         Reply("আমার নিজের স্ক্রিনের কিছু আমি চাপি না। যে অ্যাপে চাপবো সেটা খুলে বলো।")
 
+    // ---------------- ইউটিউব / ইউটিউব স্টুডিওর সংখ্যা আর কমেন্ট পড়া ----------------
+
+    private val ytStudioPackage = "com.google.android.apps.youtube.creator"
+
+    private val nextButtonWords = listOf("next", "next video", "next short", "পরবর্তী", "পরের ভিডিও").map { BanglaBrain.norm(it) }
+
+    /**
+     * "পরের ভিডিও": ইউটিউব শর্টস বা রিল-জাতীয় ফিডে উপরে সোয়াইপ। সাধারণ ভিডিওর পাতায় প্লেয়ারের Next বোতাম
+     * (প্লেলিস্ট থাকলে থাকে)। বোতাম না পেলে বানিয়ে বলে না, সৎভাবে জানায়।
+     */
+    fun nextVideo(done: (Reply) -> Unit) {
+        val pkg = currentPackage()
+            ?: return done(Reply("স্ক্রিনের তথ্য এখনো পাচ্ছি না বস, একটু পরে আবার বলো।", Emotion.SAD))
+        if (pkg == packageName) return done(Reply("এখন আমার নিজের স্ক্রিন সামনে। ভিডিওর অ্যাপ খুলে আবার বলো।"))
+        if (isYouTube(pkg) && !isShorts()) {
+            val button = nodes(1500).firstOrNull { n ->
+                n.isVisibleToUser && hasClickableAncestor(n) &&
+                    listOfNotNull(n.text?.toString(), n.contentDescription?.toString())
+                        .any { l -> BanglaBrain.norm(l).let { k -> nextButtonWords.any { k == it || k.startsWith("$it ") } } }
+            }
+            if (button == null) {
+                return done(
+                    Reply(
+                        "এই ভিডিওতে পরের ভিডিওর বোতাম পেলাম না বস। প্লেয়ারে একবার ট্যাপ করে বোতাম আনো, " +
+                            "নয়তো নিচের তালিকা থেকে বলো: প্রথম ভিডিওটা ওপেন করো।",
+                        Emotion.SAD
+                    )
+                )
+            }
+            val before = screenKeys()
+            tap(button, 5) {
+                main.postDelayed({
+                    done(
+                        if (screenChanged(pkg, before)) Reply("পরের ভিডিওতে গেলাম।", Emotion.HAPPY)
+                        else Reply("বোতাম চাপলাম, কিন্তু ভিডিও বদলালো কি না নিশ্চিত না।", Emotion.NORMAL)
+                    )
+                }, 1500)
+            }
+            return
+        }
+        scroll(true) { ok ->
+            done(
+                if (ok) Reply("পরের ভিডিওর দিকে সোয়াইপ করলাম।", Emotion.HAPPY)
+                else Reply("সোয়াইপ করতে পারলাম না বস।", Emotion.SAD)
+            )
+        }
+    }
+
+    /**
+     * AI-কে পাঠানোর জন্য স্ক্রিনের লেখা। পাসওয়ার্ড আর টাইপের ঘর আগেই বাদ (screenLabels), কার্ড-নম্বরের মতো লম্বা
+     * সংখ্যা ঢাকা, সর্বোচ্চ ৬০০০ অক্ষর। কখন পাঠানো যাবে সেই সিদ্ধান্ত Commands নেয় (সুইচ, Key, গোপনীয় অ্যাপ)।
+     */
+    fun screenContextText(): String = BanglaBrain.redactForAi(screenLabels())
+
+    /** "কত ভিউ?", "সাবস্ক্রাইবার কত?", "কত লাইক?", "কমেন্ট দেখাও": ইউটিউব বা ইউটিউব স্টুডিওর স্ক্রিন থেকে পড়ে শোনায় */
+    fun readStats(kind: StatKind, done: (Reply) -> Unit) {
+        val pkg = currentPackage()
+            ?: return done(Reply("স্ক্রিনের তথ্য এখনো পাচ্ছি না বস, একটু পরে আবার বলো।", Emotion.SAD))
+        if (pkg == packageName) {
+            return done(Reply("এখন আমার নিজের স্ক্রিন সামনে। ইউটিউব বা ইউটিউব স্টুডিও খুলে আবার বলো।"))
+        }
+        val studio = pkg == ytStudioPackage
+        if (!studio && !isYouTube(pkg)) {
+            return done(Reply("ভিউ, সাবস্ক্রাইবার বা কমেন্ট পড়তে ইউটিউব বা ইউটিউব স্টুডিও খুলে বলো বস।"))
+        }
+        if (kind == StatKind.COMMENTS) return readComments(studio, true, done)
+        val raw = BanglaBrain.extractMetric(screenLabels(), kind)
+        if (raw != null) return done(Reply(BanglaBrain.statReply(kind, raw), Emotion.HAPPY))
+        done(
+            Reply(
+                "স্ক্রিনে ${BanglaBrain.statName(kind)}-এর সংখ্যা পেলাম না বস। " +
+                    if (studio) "স্টুডিওর ড্যাশবোর্ড বা অ্যানালিটিক্সের পাতা খুলে, দরকারে একটু নিচে স্ক্রল করে আবার বলো।"
+                    else "ভিডিওর পাতা খোলা থাকলে ভিডিওর বর্ণনা বা চ্যানেলের অংশ স্ক্রিনে এনে আবার বলো।",
+                Emotion.SAD
+            )
+        )
+    }
+
+    /** কমেন্ট পড়ে। স্ক্রিনে না থাকলে "Comments" অংশে একবার চেপে খুলে, দেড় সেকেন্ড পরে আবার পড়ে */
+    private fun readComments(studio: Boolean, canOpen: Boolean, done: (Reply) -> Unit) {
+        val labels = screenLabels()
+        if (BanglaBrain.commentsOff(labels)) return done(Reply("এই ভিডিওর কমেন্ট বন্ধ করা আছে বস।"))
+        val list = BanglaBrain.extractComments(labels)
+        if (list.isNotEmpty()) return done(Reply(BanglaBrain.commentsReply(list), Emotion.NORMAL))
+        if (canOpen) {
+            val opener = nodes(1500).firstOrNull { n ->
+                n.isVisibleToUser && !n.isPassword && hasClickableAncestor(n) &&
+                    listOfNotNull(n.text?.toString(), n.contentDescription?.toString()).any {
+                        val k = BanglaBrain.norm(it)
+                        k.startsWith("comments") || k.startsWith(BanglaBrain.norm("কমেন্ট"))
+                    }
+            }
+            if (opener != null) {
+                tap(opener, 5) { main.postDelayed({ readComments(studio, false, done) }, 1500) }
+                return
+            }
+        }
+        done(
+            Reply(
+                "কমেন্ট পড়তে পারলাম না বস। " +
+                    if (studio) "স্টুডিওর কমেন্ট ট্যাব খুলে আবার বলো।"
+                    else "ভিডিওর নিচের কমেন্টের অংশটা স্ক্রিনে এনে আবার বলো; লোড হতে একটু সময়ও লাগে।",
+                Emotion.SAD
+            )
+        )
+    }
+
     /**
      * লেখা বা বোতামের নাম (আংশিক মিললেও চলে) স্ক্রিনে খুঁজে, লেখার উপরের ক্লিক-করা-যায় এমন কার্ড/বোতামে
      * চাপে; না পেলে সেই জায়গায় আঙুলের ট্যাপ। nth = একাধিক মিললে কত নম্বরটা (১ থেকে)।
@@ -1032,7 +1139,7 @@ class KothaAccessibilityService : AccessibilityService() {
      */
     fun clickByText(query: String, done: (Reply) -> Unit) = findAndClick(query, 1) { done(it.reply) }
 
-    /** স্ক্রিনের n-তম কার্ড/ভিডিওতে চাপে (ছোট টপ-বার আইকন বাদ) */
+    /** স্ক্রিনের n-তম কার্ড/ভিডিও/শর্টসে চাপে: ১ = উপরের-বামের, ২ = ডানের বা নিচের পরের কার্ড (ছোট টপ-বার আইকন বাদ) */
     fun clickOrdinalItem(index: Int, done: (Reply) -> Unit) = clickNth(index) { done(it.reply) }
 
     fun findAndClick(target: String, nth: Int = 1, done: (ClickResult) -> Unit) {
@@ -1064,20 +1171,22 @@ class KothaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * স্ক্রিনের মূল ফিডের কার্ড/ভিডিও থাম্বনেইল (উপর থেকে নিচে)।
-     * সাধারণ অ্যাপ: স্ক্রিনের ৪৫%-এর বেশি চওড়া, ১০০dp-র বেশি উঁচু, top ≥ ১৮০px, নিচের নেভিগেশন বারের উপরে।
-     * ইউটিউব: চওড়া ৪৫%+, উঁচু ১৪০dp+, top ≥ ২২০px, bottom ≤ স্ক্রিনের উচ্চতা − ১৪০px (আধা-দেখা কার্ড বাদ)।
-     * কার্ডের ভেতরে কোথাও Sponsored/Ad ·/Install/Shop now থাকলে বিজ্ঞাপন, তাই বাদ। শর্টসও বাদ।
+     * স্ক্রিনের মূল ফিডের কার্ড/ভিডিও থাম্বনেইল, ক্রম: উপর থেকে নিচে, একই সারিতে বাম থেকে ডানে।
+     * পুরো-চওড়া ভিডিও কার্ড আর শর্টসের ২x২ গ্রিডের কার্ড, দুটোই ধরে:
+     *  - ইউটিউব: চওড়া ≥ স্ক্রিনের ৩৮%, উঁচু ≥ ১৬০dp, top ≥ ১৮০px, bottom ≤ স্ক্রিনের উচ্চতা − ১২০px।
+     *  - সাধারণ অ্যাপ: চওড়া ≥ ৪৫%, উঁচু ≥ ১০০dp, top ≥ ১৮০px (ছোট স্ক্রিনে ১০%), মাঝ-বিন্দু নেভিগেশন বারের উপরে।
+     * কার্ডের ভেতরে কোথাও Sponsored/Ad ·/Install/Shop now থাকলে বিজ্ঞাপন, তাই বাদ।
+     * যে বড় ভিউয়ের ভেতরে দুটো আলাদা কার্ড আছে (শর্টস শেলফ, পুরো ফিড) সেটা কার্ড নয়, গ্রুপ: বাদ।
      * ক্লিক-করা-যায় এমন, বা ইউটিউবের ভিডিও-কার্ডের বর্ণনা আছে এমন ভিউ।
      */
     private fun cards(): List<AccessibilityNodeInfo> {
         val size = screenSize()
         val density = resources.displayMetrics.density
         val yt = isYouTube(currentPackage())
-        val minW = size.x * 0.45f
-        val minH = (if (yt) 140f else 100f) * density
+        val minW = size.x * (if (yt) 0.38f else 0.45f)
+        val minH = (if (yt) 160f else 100f) * density
         val maxH = size.y * 0.65f
-        val minTop = if (yt) minOf(220, (size.y * 0.12f).toInt()) else minOf(180, (size.y * 0.1f).toInt())
+        val minTop = if (yt) 180 else minOf(180, (size.y * 0.1f).toInt())
         val navTop = size.y - 80f * density
         val candidates = nodes(1500).filter { n ->
             if (!n.isVisibleToUser || n.isScrollable || n.isPassword) return@filter false
@@ -1085,35 +1194,52 @@ class KothaAccessibilityService : AccessibilityService() {
             if (r.width() < minW || r.height() < minH || r.height() > maxH) return@filter false
             if (r.top < minTop) return@filter false
             if (yt) {
-                if (r.bottom > size.y - 140) return@filter false
+                if (r.bottom > size.y - 120) return@filter false
             } else if (r.centerY() >= navTop) return@filter false
             val labels = deepLabels(n, 40)
             if (labels.isEmpty() || labels.any { BanglaBrain.isAdLabel(it) }) return@filter false
-            if (labels.any { l ->
-                    val k = BanglaBrain.norm(l)
-                    k == "shorts" || k.contains("play short")
-                }
-            ) return@filter false
             val looksLikeVideo = BanglaBrain.youTubeVideoTitle(n.contentDescription?.toString() ?: "") != null
             n.isClickable || looksLikeVideo
         }
-        val sorted = candidates.sortedWith(
-            compareBy<AccessibilityNodeInfo>(
-                { bounds(it).top },
-                { -(bounds(it).width().toLong() * bounds(it).height()) }
-            )
-        )
-        val kept = ArrayList<AccessibilityNodeInfo>()
-        val keptRects = ArrayList<Rect>()
-        for (n in sorted) {
-            val r = bounds(n)
-            // বড় কার্ডের ভেতরের কার্ড আলাদা করে গোনা হয় না
-            if (keptRects.none { it.contains(r) }) {
-                kept.add(n)
-                keptRects.add(r)
+        val rects = candidates.map { bounds(it) }
+
+        // গ্রুপ বাদ: ভেতরে দুটো পাশাপাশি/উপর-নিচের আলাদা (অমিল) কার্ড থাকলে এটা শেলফ বা ফিড-ভিউ
+        val single = ArrayList<AccessibilityNodeInfo>()
+        val singleRects = ArrayList<Rect>()
+        for ((i, n) in candidates.withIndex()) {
+            val r = rects[i]
+            val inner = rects.filterIndexed { j, o -> j != i && r.contains(o) && o != r }
+            val isGroup = inner.indices.any { a -> (a + 1 until inner.size).any { b -> !Rect.intersects(inner[a], inner[b]) } }
+            if (!isGroup) {
+                single.add(n)
+                singleRects.add(r)
             }
         }
-        return kept
+
+        // বড় কার্ডের ভেতরের কার্ড আলাদা করে গোনা হয় না: বড় থেকে ছোট ক্রমে দেখে ভেতরেরগুলো ফেলি
+        val byArea = single.indices.sortedByDescending { singleRects[it].width().toLong() * singleRects[it].height() }
+        val kept = ArrayList<Int>()
+        for (i in byArea) {
+            if (kept.none { singleRects[it].contains(singleRects[i]) }) kept.add(i)
+        }
+
+        // সারি ধরে সাজাই: উপর থেকে নিচে; একই সারিতে (top প্রায় সমান) বাম থেকে ডানে
+        val rowGap = (24f * density).toInt().coerceAtLeast(40)   // ≈৬০px: একই সারির top-এর সহ্য-সীমা
+        val byTop = kept.sortedWith(compareBy({ singleRects[it].top }, { singleRects[it].left }))
+        val ordered = ArrayList<AccessibilityNodeInfo>()
+        var row = ArrayList<Int>()
+        var rowTop = Int.MIN_VALUE
+        fun flush() {
+            row.sortedBy { singleRects[it].left }.forEach { ordered.add(single[it]) }
+            row = ArrayList()
+        }
+        for (i in byTop) {
+            if (row.isNotEmpty() && singleRects[i].top - rowTop > rowGap) flush()
+            if (row.isEmpty()) rowTop = singleRects[i].top
+            row.add(i)
+        }
+        flush()
+        return ordered
     }
 
     /** "প্রথম ভিডিওটা ওপেন করো": স্ক্রিনের n-তম কার্ডে আগে মাঝখানে ট্যাপ, না খুললে ACTION_CLICK */

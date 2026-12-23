@@ -150,6 +150,22 @@ class Prefs(context: Context) {
             UiState.bilingual = value
         }
 
+    /**
+     * true হলে, স্ক্রিন নিয়ে নির্দিষ্ট প্রশ্ন করলে ("এই চ্যাটে শেষ মেসেজে কী লেখা?") স্ক্রিনের লেখা AI-কে (Gemini) পাঠানো হয়।
+     * ডিফল্ট বন্ধ: স্ক্রিনে অন্যের মেসেজ বা ব্যক্তিগত তথ্য থাকতে পারে, তাই নিজে চালু না করলে কিছু বাইরে যায় না।
+     */
+    var screenToAi: Boolean
+        get() = sp.getBoolean("screen_to_ai", false)
+        set(value) = sp.edit().putBoolean("screen_to_ai", value).apply()
+
+    /**
+     * true হলে ভয়েস চেনা শুরুতেই অফলাইনে (EXTRA_PREFER_OFFLINE) চেষ্টা করে। ফোনে বাংলা অফলাইন ভাষা-প্যাক লাগে।
+     * বন্ধ থাকলেও ইন্টারনেট না থাকলে বা নেটওয়ার্ক-ত্রুটি হলে নিজে থেকেই অফলাইনে ফিরে যায়।
+     */
+    var preferOffline: Boolean
+        get() = sp.getBoolean("prefer_offline", false)
+        set(value) = sp.edit().putBoolean("prefer_offline", value).apply()
+
     var readNotifications: Boolean
         get() = sp.getBoolean("read_notifications", false)
         set(value) = sp.edit().putBoolean("read_notifications", value).apply()

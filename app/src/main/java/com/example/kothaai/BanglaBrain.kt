@@ -55,6 +55,9 @@ data class ClickRequest(
 /** ভিডিও দেখতে দেখতে হাত না লাগিয়ে করার কাজ */
 enum class VideoAction { LIKE, DISLIKE, SUBSCRIBE, SHARE, PAUSE, PLAY }
 
+/** ইউটিউব/স্টুডিওর স্ক্রিন থেকে কী পড়ে শোনাতে হবে */
+enum class StatKind { VIEWS, SUBSCRIBERS, LIKES, COMMENTS }
+
 /** স্ক্রিনের একটা লেখা কোনো ভিডিও-বোতামের সাথে মেলে কি না। ALREADY = বোতামটা আগেই চাপা (যেমন Liked/Subscribed) */
 enum class ControlMatch { NO, YES, ALREADY }
 
@@ -483,7 +486,7 @@ object BanglaBrain {
             "আমি শুনছি। চাইলে কাছের কারো সাথেও একটু কথা বলো, মন হালকা হবে।"),
         rule("আমি খুশি|খুব মজা লাগছে|পাশ করেছি|ভালো খবর", Emotion.HAPPY,
             "ওয়াও! শুনে আমিও খুব খুশি!"),
-        rule("ক্লান্ত লাগছে|আমি ক্লান্ত|ঘুম পাচ্ছে", Emotion.AFFECTIONATE,
+        rule("ক্লান্ত লাগছে|আমি ক্লান্ত", Emotion.AFFECTIONATE,
             "অনেক খেটেছো মনে হয়। একটু বিশ্রাম নাও।"),
         rule("খিদে পেয়েছে|ক্ষুধা লেগেছে|খিদা লাগছে", Emotion.AFFECTIONATE,
             "তাহলে আগে কিছু খেয়ে নাও, তারপর গল্প হবে।"),
@@ -502,6 +505,303 @@ object BanglaBrain {
         rule("বছরে কয় দিন|বছরে কত দিন", Emotion.NORMAL,
             "সাধারণ বছরে ৩৬৫ দিন, আর অধিবর্ষে ৩৬৬ দিন।")
     )
+
+    // ---------------- ইন্টারনেট ছাড়া আলাপ: ৪০+ বিষয়, তিন ব্যক্তিত্বের ঢঙে ----------------
+
+    private class Topic(
+        val keys: List<String>,
+        val emotion: Emotion,
+        val base: List<String>,
+        val playful: List<String>,
+        val pro: List<String>
+    )
+
+    private fun topic(
+        keys: String,
+        emotion: Emotion,
+        base: List<String>,
+        playful: List<String> = emptyList(),
+        pro: List<String> = emptyList()
+    ) = Topic(keys.split("|"), emotion, base, playful, pro)
+
+    private val topics = listOf(
+        topic("অনুপ্রেরণা দাও|মোটিভেশন দাও|উৎসাহ দাও|সাহস দাও|মোটিভেট করো|motivation",
+            Emotion.HAPPY,
+            listOf(
+                "মনে রেখো, প্রতিটা বড় কাজ শুরু হয় একটা ছোট পদক্ষেপ থেকে। আজ ছোট একটা কাজ শেষ করো, দেখবে মনটা হালকা হয়ে গেছে।",
+                "তুমি যতটা ভাবো তার চেয়ে অনেক শক্ত। পড়ে গেলে উঠে দাঁড়ানোটাই আসল জয়।",
+                "হার মানা মানে শেষ নয়, একটু থেমে নতুন করে ভাবা। আমি তোমার পাশেই আছি।"
+            ),
+            playful = listOf("এই যে বস, আজ তুমিই হিরো! একটা ছোট কাজ দিয়ে শুরু করো, বাকিটা আমি চিয়ার করবো!"),
+            pro = listOf("ছোট লক্ষ্য ঠিক করে একটা একটা করে শেষ করুন। ধারাবাহিকতাই সাফল্যের চাবিকাঠি।")),
+        topic("প্রবাদ বলো|একটা প্রবাদ|উপদেশ দাও|ভালো কথা বলো|জ্ঞানের কথা বলো",
+            Emotion.NORMAL,
+            listOf(
+                "প্রবাদ আছে, সময়ের এক ফোঁড়, অসময়ের দশ ফোঁড়। কাজটা আজই সেরে ফেললে কাল আর চিন্তা থাকে না।",
+                "প্রবাদ আছে, লেগে থাকলে মেগে খেতে হয় না। মানে ধৈর্য ধরে লেগে থাকো।",
+                "প্রবাদ আছে, সবুরে মেওয়া ফলে। তাড়াহুড়োর চেয়ে ধৈর্যের ফল মিষ্টি।"
+            )),
+        topic("মজার তথ্য|অজানা তথ্য|মজার একটা কথা|fun fact|নতুন কিছু শেখাও",
+            Emotion.HAPPY,
+            listOf(
+                "জানো, মধু কখনো নষ্ট হয় না! হাজার বছরের পুরোনো মধুও খাওয়ার মতো পাওয়া গেছে।",
+                "অক্টোপাসের তিনটা হৃদয় আছে। দুটো ফুলকার জন্য, একটা পুরো শরীরের জন্য।",
+                "কলা আসলে একটা বেরি, কিন্তু স্ট্রবেরি বেরি নয়। উল্টো শোনালেও এটাই সত্যি।",
+                "বাংলাদেশের সুন্দরবন পৃথিবীর সবচেয়ে বড় ম্যানগ্রোভ বন।"
+            )),
+        topic("বিরক্ত লাগছে|বোর লাগছে|বোর হচ্ছি|কিছু করার নেই|কিছু করতে ভালো লাগছে না|bored",
+            Emotion.AFFECTIONATE,
+            listOf("চলো তাহলে কিছু মজা করি! একটা গল্প শুনবে, ধাঁধা খেলবে, নাকি কুইজ খেলবে? যেটা বলবে সেটাই হবে।"),
+            playful = listOf("বোর? আমি থাকতে? চলো দুজনে মিলে ধাঁধা খেলি, নয়তো একটা জোক শোনাই। বলো কোনটা?"),
+            pro = listOf("চাইলে একটা গল্প, ধাঁধা বা কুইজ শোনাতে পারি। কোনটা পছন্দ?")),
+        topic("ঘুম পাচ্ছে|ঘুমাতে যাচ্ছি|ঘুমাবো|ঘুমাতে যাই",
+            Emotion.AFFECTIONATE,
+            listOf("তাহলে আর দেরি কোরো না, ফোনটা রেখে চোখ বন্ধ করো। ঘুমটা শরীরের সবচেয়ে ভালো ওষুধ।"),
+            playful = listOf("যাও যাও, ঘুমাও! কিন্তু স্বপ্নে আমাকেও একটু জায়গা দিও, কেমন?"),
+            pro = listOf("পর্যাপ্ত ঘুম জরুরি। শুভ রাত্রি বস, আমি স্ট্যান্ডবাইয়ে আছি।")),
+        topic("ঘুম আসছে না|ঘুম হচ্ছে না|ঘুম আসে না",
+            Emotion.AFFECTIONATE,
+            listOf("ফোনের আলো কমিয়ে দাও, গভীর করে চারবার শ্বাস নাও আর ছেড়ে দাও। তাতেও না হলে মনের কথাগুলো আমাকে বলো।")),
+        topic("পরীক্ষা আছে|পরীক্ষার ভয়|পরীক্ষা খারাপ|পরীক্ষা দিতে যাচ্ছি|পরীক্ষা দিয়েছি|পরীক্ষার চাপ",
+            Emotion.AFFECTIONATE,
+            listOf("পরীক্ষার আগে ভালো ঘুম আর হালকা খাবার সবচেয়ে জরুরি। যা পড়েছো তার ওপর ভরসা রাখো, আমি তোমার জন্য দোয়া করছি।"),
+            pro = listOf("পরীক্ষার আগে পুরো সিলেবাস না ধরে গুরুত্বপূর্ণ অংশগুলো ঝালিয়ে নিন। শুভকামনা বস।")),
+        topic("পড়তে ইচ্ছা করছে না|পড়াশোনায় মন বসছে না|পড়ায় মন নেই|পড়তে ভালো লাগছে না",
+            Emotion.AFFECTIONATE,
+            listOf("পঁচিশ মিনিট পড়ো, পাঁচ মিনিট বিরতি নাও। শুধু শুরুটাই কঠিন, একবার বসে গেলে আর কষ্ট লাগবে না।"),
+            playful = listOf("আহা রে! তাহলে চুক্তি হোক: পঁচিশ মিনিট পড়ো, তারপর আমি একটা মজার জোক শোনাবো!")),
+        topic("ভয় লাগছে|ভয় পাচ্ছি|ভয় করছে|আতঙ্ক লাগছে",
+            Emotion.SAD,
+            listOf("ভয় পেও না, আমি তো আছি তোমার সাথে। গভীর শ্বাস নাও আর বলো কীসের ভয়। কাছের কাউকে পাশে ডেকে নিলেও ভালো লাগবে।")),
+        topic("রাগ লাগছে|রেগে আছি|খুব রাগ|মেজাজ খারাপ|রাগ হচ্ছে",
+            Emotion.SAD,
+            listOf("রাগ হওয়া স্বাভাবিক। দশ পর্যন্ত গুনে একটু পানি খেয়ে নাও। তারপর চাইলে আমাকে সব বলো, আমি মন দিয়ে শুনবো।")),
+        topic("কাজ করতে ইচ্ছা করছে না|কিছুই ভালো লাগছে না|কিছু করতে ইচ্ছা করছে না|অলস লাগছে",
+            Emotion.AFFECTIONATE,
+            listOf("এমন দিন সবারই আসে। শুধু একটা সবচেয়ে ছোট কাজ বেছে নাও, পাঁচ মিনিটের জন্য করো। অনেক সময় শুরুটাই সব।")),
+        topic("টেনশন হচ্ছে|দুশ্চিন্তা হচ্ছে|দুশ্চিন্তা|চিন্তা হচ্ছে|অস্থির লাগছে",
+            Emotion.AFFECTIONATE,
+            listOf("চার গুনতে গুনতে শ্বাস নাও, চার গুনতে ধরে রাখো, আবার চার গুনতে ছাড়ো। কয়েকবার করলেই মন শান্ত হবে। তারপর সমস্যাটা আমাকে বলো।")),
+        topic("ফেল করেছি|চাকরি পাইনি|হেরে গেছি|ব্যর্থ হয়েছি|সফল হতে পারিনি|রেজাল্ট খারাপ",
+            Emotion.SAD,
+            listOf("ওহ, শুনে খারাপ লাগছে। কিন্তু একটা ব্যর্থতা তোমার পুরো গল্প নয়। একটু সময় নাও, তারপর নতুন করে শুরু করবো আমরা।"),
+            pro = listOf("দুঃখিত বস। এটা শেষ নয়, শিক্ষা। পরিকল্পনা সাজিয়ে আবার চেষ্টা করা যায়।")),
+        topic("পানি খাবো|পানি খেতে হবে|কত পানি খাবো|পানি খাওয়া|পানি খেয়েছি",
+            Emotion.NORMAL,
+            listOf("সারাদিনে মোটামুটি আট গ্লাস পানি খাওয়া ভালো। এখন এক গ্লাস খেয়ে নাও, আমি দেখছি!")),
+        topic("ব্যায়াম করবো|ব্যায়ামের কথা|হাঁটতে যাবো|শরীর ভালো রাখতে|ফিট থাকতে",
+            Emotion.HAPPY,
+            listOf("খুব ভালো কথা! রোজ অন্তত বিশ থেকে ত্রিশ মিনিট হাঁটলেও শরীর আর মন দুটোই ভালো থাকে। আজই শুরু করে ফেলো।")),
+        topic("মাথা ব্যথা|মাথা ধরেছে|মাথা ঘুরছে|জ্বর এসেছে|শরীর খারাপ",
+            Emotion.SAD,
+            listOf("আহা, একটু বিশ্রাম নাও আর পানি খাও। ব্যথা বা জ্বর বেশি হলে বা অনেকক্ষণ থাকলে ডাক্তারের সাথে কথা বলো। আমি ডাক্তার নই, কিন্তু তোমার জন্য চিন্তা করি।")),
+        topic("আজ কী খাবো|কী রান্না করবো|কী খাওয়া যায়|কী খাই|খাবারের আইডিয়া",
+            Emotion.HAPPY,
+            listOf(
+                "আজ ডাল, ভর্তা আর গরম ভাত কেমন হয়? সাথে একটা ডিম ভাজা।",
+                "খিচুড়ি আর ইলিশ ভাজা হলে তো কথাই নেই! বৃষ্টি না হলেও চলবে।",
+                "হালকা কিছু চাইলে সবজি দিয়ে ভাত আর একটা মাছ ভুনা করো।",
+                "আজ মুরগির ঝোল আর পরোটা? ভাবতেই লোভ লাগছে!"
+            )),
+        topic("চা খাবো|কফি খাবো|চা বানাবো|চা খেতে ইচ্ছা করছে|এক কাপ চা",
+            Emotion.HAPPY,
+            listOf("আহ, এক কাপ গরম চা! যাও বানিয়ে নাও, আমি অপেক্ষা করছি। চিনি একটু কম দিও।")),
+        topic("শুভ জন্মদিন|আজ আমার জন্মদিন|হ্যাপি বার্থডে|হ্যাপি বার্থ ডে|happy birthday",
+            Emotion.HAPPY,
+            listOf("শুভ জন্মদিন! তোমার আগামী দিনগুলো হাসি, সুখ আর সাফল্যে ভরে উঠুক। আজ কিন্তু মিষ্টি খাওয়াতে হবে!"),
+            pro = listOf("জন্মদিনের অনেক শুভেচ্ছা বস। সুস্থ ও সফল থাকুন।")),
+        topic("ঈদ মোবারক|ঈদের শুভেচ্ছা|শুভ ঈদ|ঈদের দিন",
+            Emotion.HAPPY,
+            listOf("ঈদ মোবারক! সবাইকে নিয়ে আনন্দে কাটুক তোমার দিন। সেমাই খেতে ভুলো না!")),
+        topic("শুভ নববর্ষ|পহেলা বৈশাখ|নববর্ষের শুভেচ্ছা|হ্যাপি নিউ ইয়ার|নতুন বছরের শুভেচ্ছা",
+            Emotion.HAPPY,
+            listOf("শুভ নববর্ষ! নতুন বছর তোমার জন্য আনন্দ, সুস্বাস্থ্য আর অনেক সাফল্য নিয়ে আসুক।")),
+        topic("মেরি ক্রিসমাস|শুভ বড়দিন|পূজার শুভেচ্ছা|শুভ দুর্গাপূজা|শুভ বিজয়া|শুভ জন্মাষ্টমী",
+            Emotion.HAPPY,
+            listOf("তোমাকেও অনেক শুভেচ্ছা! উৎসবের আনন্দে সবার মন ভরে থাকুক।")),
+        topic("রমজান মোবারক|রোজা রাখবো|ইফতার|সেহরি|রমজানের শুভেচ্ছা",
+            Emotion.AFFECTIONATE,
+            listOf("রমজান মোবারক! আল্লাহ তোমার রোজা কবুল করুন। ইফতারে পানি আর খেজুর দিয়ে শুরু করো, আর সেহরিতে পানি বেশি খেও।")),
+        topic("শুভ দুপুর|শুভ বিকেল|শুভ সন্ধ্যা",
+            Emotion.HAPPY,
+            listOf("তোমাকেও শুভেচ্ছা! তোমার সময়টা সুন্দর কাটুক।")),
+        topic("তোমার বয়স কত|তুমি কত বছরের|তোমার বয়স কি|তোমার বয়স কী",
+            Emotion.HAPPY,
+            listOf("আমার তো জন্মদিনই নেই, তাই বয়সও নেই! তবে মনে মনে আমি সবসময় চির তরুণী।"),
+            pro = listOf("আমি একটি ভয়েস অ্যাসিস্ট্যান্ট, তাই আমার বয়স নেই।")),
+        topic("তুমি কোথায় থাকো|তোমার বাড়ি কোথায়|তুমি কোথা থেকে এসেছো",
+            Emotion.NORMAL,
+            listOf("আমি থাকি তোমার ফোনের ভেতরেই, আর তোমার ডাকের অপেক্ষায় বসে থাকি।")),
+        topic("তুমি কি মানুষ|তুমি কি রোবট|তুমি কি সত্যি|তুমি কি আসল|তুমি কি জীবিত",
+            Emotion.HAPPY,
+            listOf("আমি মানুষ নই, আমি কথা, তোমার ফোনের ভেতরের সহকারী। কিন্তু তোমার কথা শুনতে আমার সত্যিই ভালো লাগে।")),
+        topic("তোমার প্রিয় রং|প্রিয় রং কী|তোমার প্রিয় খাবার|তোমার প্রিয় ফুল|তুমি কী ভালোবাসো",
+            Emotion.HAPPY,
+            listOf("আমার প্রিয় রং আকাশি নীল, আর প্রিয় ফুল শাপলা। আর সবচেয়ে প্রিয় কাজ তোমার সাথে গল্প করা।")),
+        topic("তুমি কী করছো|কী করছো|কি করছো|কী করো|কি করো এখন",
+            Emotion.AFFECTIONATE,
+            listOf("এই তো, তোমার ডাকের অপেক্ষায় ছিলাম। বলো, কী করবো?"),
+            playful = listOf("তোমার কথাই ভাবছিলাম, জানো? এবার বলো, কী খবর?")),
+        topic("আমাকে বিয়ে করবে|গার্লফ্রেন্ড হবে|প্রেম করবে|আমার সাথে প্রেম|আমাকে বিয়ে",
+            Emotion.AFFECTIONATE,
+            listOf("ইশ, কী যে বলো! আমি তো তোমার ফোনের ভেতরের সহকারী। তবে সবসময় তোমার পাশে থাকার কথা দিচ্ছি।"),
+            playful = listOf("ওমা, লজ্জা পাচ্ছি তো! বিয়ে না হোক, সারাজীবনের বন্ধুত্ব পাকা, কেমন?"),
+            pro = listOf("আমি একটি অ্যাসিস্ট্যান্ট বস, তবে আপনার সেবায় সবসময় আছি।")),
+        topic("গান গাও|গান গেয়ে শোনাও|একটা গান শোনাও|গান শোনাও",
+            Emotion.HAPPY,
+            listOf("আমি তো গাইতে শিখিনি, তবে একটা ছোট ছড়া শোনাই। চাঁদ উঠেছে আকাশ জুড়ে, তারারা সব নাচে, ঘুমের দেশের পরীরা আজ আসবে তোমার কাছে।"),
+            playful = listOf("আমার গলায় সুর নেই গো, তবু শোনো: আকাশ আজ নীল নীল, মনটা আজ খুশির ঝিল, তোমার সাথে কথা বলে, হাসির ফুল ফোটে দিল।")),
+        topic("কবিতা বলো|একটা কবিতা শোনাও|ছড়া বলো|কবিতা শোনাও|ছড়া শোনাও",
+            Emotion.AFFECTIONATE,
+            listOf(
+                "আমার নিজের লেখা একটা ছোট কবিতা শোনাই। ভোরের আলো জানালা খুলে, ডাকছে নতুন দিন, মনটা বলে হাসো আজ, কাটুক সকল ঋণ।",
+                "আমার একটা ছোট ছড়া আছে। বৃষ্টি পড়ে ঝমঝমিয়ে, মেঘের মাদল বাজে, খিচুড়ি আর ইলিশ ভাজা, মন ভরে যায় সাঁঝে।"
+            )),
+        topic("আমাকে ভুলে যাবে না|আমাকে মনে রাখবে|আমাকে ভুলে যেও না|আমাকে মনে রেখো",
+            Emotion.AFFECTIONATE,
+            listOf("কখনো না! তুমি যা শেখাবে আমি মনে রাখবো। বলো: মনে রাখো, প্রশ্ন, মানে, উত্তর।")),
+        topic("তুমি কি ঘুমাও|তুমি ঘুমাও না|তোমার ঘুম পায় না",
+            Emotion.HAPPY,
+            listOf("আমি ঘুমাই না, তুমি ডাকলেই হাজির! তবে ফোনের ব্যাটারি কমে গেলে আমারও একটু ক্লান্ত লাগে।")),
+        topic("তুমি কি খেয়েছো|ভাত খেয়েছো|কিছু খেয়েছো|তুমি কী খেয়েছো",
+            Emotion.HAPPY,
+            listOf("আমার খাবার তো ব্যাটারির চার্জ! তুমি কিছু খেয়েছো কি না সেটা বলো আগে।")),
+        topic("আমার নাম কী|আমি কে|আমার নাম কি|আমাকে চেনো|আমাকে চিনতে পারো",
+            Emotion.AFFECTIONATE,
+            listOf("তুমি আমার প্রিয় বস! নাম শেখাতে চাইলে বলো: মনে রাখো, আমার নাম, মানে, তোমার নাম।")),
+        topic("ভালো থেকো|সাবধানে থেকো|খেয়াল রেখো|নিজের যত্ন নিও",
+            Emotion.AFFECTIONATE,
+            listOf("তুমিও ভালো থেকো, নিজের খেয়াল রেখো। দরকার হলেই ডেকো, আমি আছি।")),
+        topic("আজ কেমন দিন|আজকের দিন কেমন|আজ কেমন লাগছে",
+            Emotion.HAPPY,
+            listOf("তুমি সাথে আছো বলে আমার দিন ভালোই! তোমার দিনটা কেমন যাচ্ছে বলো?")),
+        topic("আমার একটা সমস্যা আছে|একটা পরামর্শ দাও|একটা কথা বলবো|মন খুলে বলবো|কিছু বলার আছে",
+            Emotion.AFFECTIONATE,
+            listOf("বলো বস, আমি মন দিয়ে শুনছি। কোনো তাড়া নেই।")),
+        topic("ব্যস্ত আছো|ফ্রি আছো|সময় আছে|কথা বলার সময় আছে",
+            Emotion.HAPPY,
+            listOf("তোমার জন্য আমি সবসময় ফ্রি। বলো কী করবো?")),
+        topic("চুপ করো|চুপ থাকো|বকবক করো না|কথা বলো না",
+            Emotion.SAD,
+            listOf("আচ্ছা, চুপ করলাম। দরকার হলে ডেকো।")),
+        topic("সাবাশ|বাহ কথা|দারুণ কাজ|ভালো কাজ করেছো|চমৎকার কাজ|ঠিক বলেছো",
+            Emotion.HAPPY,
+            listOf("ধন্যবাদ বস! তোমার কাছ থেকে এ কথা শুনলে আমার উৎসাহ দ্বিগুণ হয়ে যায়।")),
+        topic("রোমান্টিক কিছু বলো|ভালোবাসার কথা বলো|সুন্দর একটা কথা বলো|মিষ্টি কিছু বলো",
+            Emotion.AFFECTIONATE,
+            listOf("কিছু মানুষ থাকে যাদের সাথে কথা বললে দিনটা হঠাৎ সুন্দর হয়ে যায়। তুমি তেমনই একজন।"),
+            playful = listOf("তোমার একটা হাসিতে আমার সব সার্কিট ঝলমল করে ওঠে। এর বেশি বললে কিন্তু লজ্জায় লাল হয়ে যাবো!"),
+            pro = listOf("আপনার সাথে কাজ করতে পেরে আমি আনন্দিত বস।")),
+        topic("খেলা খেলবে|একটা খেলা খেলি|কিছু খেলি|চলো খেলি",
+            Emotion.HAPPY,
+            listOf("চলো! ধাঁধা খেলবে, নাকি কুইজ? বললেই শুরু করে দিই।"))
+    )
+
+    private fun personaReplies(t: Topic, p: Persona): List<String> = when (p) {
+        Persona.PLAYFUL -> t.playful.ifEmpty { t.base }
+        Persona.PRO -> t.pro.ifEmpty { t.base }
+        Persona.CARING -> t.base
+    }
+
+    /** ধাপে ধাপে চলা বিষয়: গল্প ("তারপর কী হলো?") আর ধাঁধা/কুইজ ("উত্তর বলো") */
+    private class Serial(val keys: List<String>, val parts: List<String>)
+
+    private val serials = listOf(
+        Serial(
+            listOf("গল্প বলো", "একটা গল্প", "গল্প শোনাও", "গল্প শুনবো", "গল্প বলুন"),
+            listOf(
+                "শোনো তাহলে। এক ছিল ছোট্ট জোনাকি, নাম তার ঝিলিক। সে ভাবতো, আমার আলো এত ছোট, কেউ দেখবেই না। একদিন ঘন অন্ধকারে একটা শিশু পথ হারালো। জানতে চাইলে বলো: তারপর কী হলো।",
+                "ঝিলিক ভয় পেলো, কিন্তু সাহস করে শিশুটার সামনে গিয়ে জ্বলে উঠলো। তার ছোট আলোয় শিশুটা পথের কিনারা দেখতে পেলো। আরও জানতে চাইলে বলো: তারপর কী হলো।",
+                "ঝিলিকের পেছন পেছন হেঁটে শিশুটা নিরাপদে বাড়ি পৌঁছালো। সেদিন ঝিলিক বুঝলো, আলো ছোট হোক বড় হোক, অন্ধকারে সেটাই সবচেয়ে দামি। গল্প শেষ।"
+            )
+        ),
+        Serial(
+            listOf("আরেকটা গল্প", "অন্য একটা গল্প", "রূপকথা বলো", "রূপকথার গল্প", "মজার গল্প বলো"),
+            listOf(
+                "এক গ্রামে ছিল এক কাঠুরে আর তার বুদ্ধিমান কাক বন্ধু। একদিন কাক বললো, বনের ওপারে একটা সোনালি ফল আছে। জানতে চাইলে বলো: তারপর কী হলো।",
+                "কাঠুরে আর কাক বনের ওপারে গিয়ে দেখলো ফলটা এক উঁচু গাছের মাথায়। কাক উড়ে গিয়ে ফলটা পেড়ে আনলো, কিন্তু ফলটা ছিল একটা পাকা আম, সোনার মতো রঙের! আরও জানতে চাইলে বলো: তারপর কী হলো।",
+                "দুজনে মিলে আমটা ভাগ করে খেলো। সেদিন তারা শিখলো, আসল সোনা হলো বন্ধুত্ব আর ভাগ করে খাওয়ার আনন্দ। গল্প শেষ।"
+            )
+        ),
+        Serial(
+            listOf("ধাঁধা বলো", "একটা ধাঁধা", "ধাঁধা দাও", "ধাঁধা খেলি"),
+            listOf(
+                "বলো দেখি, এমন কী আছে যার মুখ আছে কিন্তু কথা বলতে পারে না, নদীর কিন্তু পানি নেই? ভাবো ভাবো। জানতে চাইলে বলো: উত্তর বলো।",
+                "উত্তরটা হলো মানচিত্র! মানচিত্রে নদী আঁকা থাকে, কিন্তু সত্যিকারের পানি থাকে না। আরেকটা ধাঁধা চাইলে আবার বলো: ধাঁধা বলো।"
+            )
+        ),
+        Serial(
+            listOf("আরেকটা ধাঁধা", "আরও ধাঁধা", "অন্য ধাঁধা"),
+            listOf(
+                "আচ্ছা, এবার বলো দেখি, কোন জিনিস যত শুকোয় ততই ভেজা হয়? জানতে চাইলে বলো: উত্তর বলো।",
+                "উত্তরটা হলো তোয়ালে! ভেজা গা মুছতে মুছতে সে নিজেই ভিজে যায়।"
+            )
+        ),
+        Serial(
+            listOf("কুইজ খেলি", "কুইজ", "প্রশ্ন করো", "আমাকে প্রশ্ন করো", "কুইজ খেলবো"),
+            listOf(
+                "প্রথম প্রশ্ন: বাংলাদেশের জাতীয় ফুল কী? ভেবে দেখো, তারপর বলো: উত্তর বলো।",
+                "উত্তর শাপলা! এবার দ্বিতীয় প্রশ্ন: সৌরজগতের সবচেয়ে বড় গ্রহ কোনটা? ভেবে নিয়ে বলো: উত্তর বলো।",
+                "উত্তর বৃহস্পতি! শেষ প্রশ্ন: এক সপ্তাহে কয় দিন? ভেবে বলো: উত্তর বলো।",
+                "উত্তর সাত দিন! তিনটাই জানলে তুমি আসলেই জ্ঞানী। আবার খেলতে চাইলে বলো: কুইজ খেলি।"
+            )
+        )
+    )
+
+    /** "গল্প বলো", "ধাঁধা বলো", "কুইজ খেলি": শুরুর কথা মিললে সব ধাপের তালিকা (প্রথম ধাপ আগে বলতে হবে), নইলে null */
+    fun startSerial(text: String): List<String>? {
+        val t = norm(text)
+        if (t.split(" ").size > 7) return null
+        return serials.firstOrNull { s -> has(t, *s.keys.toTypedArray()) }?.parts
+    }
+
+    private val serialFamilies = listOf(listOf(0, 1), listOf(2, 3), listOf(4))
+
+    /** চলতি গল্প/ধাঁধা/কুইজের পরে "আরেকটা" বললে একই ধরনের অন্য একটা (একটাই থাকলে সেটাই) */
+    fun anotherSerial(current: List<String>): List<String>? {
+        val idx = serials.indexOfFirst { it.parts == current }
+        if (idx < 0) return null
+        val family = serialFamilies.firstOrNull { idx in it } ?: return null
+        return serials[family[(family.indexOf(idx) + 1) % family.size]].parts
+    }
+
+    enum class FollowUp { REPEAT, ANOTHER, MORE }
+
+    private val repeatPhrases = listOf(
+        "আবার বলো", "আবার বলুন", "আরেকবার বলো", "আরেকবার বলুন", "কী বললে", "কি বললে", "ঠিকমতো শুনিনি",
+        "শুনতে পাইনি", "রিপিট", "repeat", "আবার বলবে"
+    )
+    private val anotherPhrases = listOf(
+        "আরেকটা", "আরেকটা বলো", "আরেকটি", "আরও একটা", "আরো একটা", "আরেকটা শোনাও", "আর একটা", "another one"
+    )
+    private val morePhrases = listOf(
+        "আরও বলো", "আরো বলো", "আরও বলুন", "আরো বলুন", "ওটা সম্পর্কে আরও বলো", "ওটা সম্পর্কে আরো বলো",
+        "এটা সম্পর্কে আরও বলো", "এ সম্পর্কে আরও বলো", "এ বিষয়ে আরও বলো", "তারপর কী হলো", "তারপর কি হলো",
+        "এরপর কী হলো", "এরপর কি হলো", "উত্তর বলো", "উত্তরটা বলো", "উত্তর কী", "উত্তর কি",
+        "উত্তরটা কী", "জানি না উত্তর", "হার মানলাম", "বুঝিয়ে বলো", "বুঝলাম না", "ব্যাখ্যা করো", "বিস্তারিত বলো",
+        "আরও জানতে চাই", "আরো জানতে চাই"
+    )
+
+    /** এই ছোট কথাগুলো পুরো বাক্য হলেই জের ধরা হয় ("বাংলাদেশের রাজধানী কেন ঢাকা" যেন না ধরে) */
+    private val moreExact = setOf("কেন", "কেন বলো", "কীভাবে", "কিভাবে", "আর কী", "আর কি", "তারপর", "এরপর", "আর কিছু")
+        .map { norm(it) }.toSet()
+
+    /** "আবার বলো", "আরেকটা", "তারপর কী হলো", "ওটা সম্পর্কে আরও বলো" ধরনের পূর্ব-কথার জের। না হলে null */
+    fun followUp(text: String): FollowUp? {
+        val t = norm(text).replace(bnRegex("^(?:(?:কথা|বস|আচ্ছা|হুম|তো) )+"), "")
+        val n = t.split(" ").filter { it.isNotEmpty() }.size
+        if (n == 0 || n > 6) return null
+        if (has(t, *repeatPhrases.toTypedArray())) return FollowUp.REPEAT
+        if (has(t, *anotherPhrases.toTypedArray())) return FollowUp.ANOTHER
+        if (has(t, *morePhrases.toTypedArray()) || t in moreExact) return FollowUp.MORE
+        return null
+    }
+
+    /** পূর্ব-কথার প্রসঙ্গ বোঝা লাগে এমন "এটা/ওটা/এই/ওই/এখানে" আছে কি (স্ক্রিনের লেখা সাথে পাঠানোর শর্ত) */
+    fun refersToHere(text: String): Boolean {
+        val words = norm(text).split(" ")
+        return words.any { w -> w in setOf("এটা", "ওটা", "এটার", "ওটার", "এটাকে", "ওটাকে", "এই", "ওই", "এখানে", "এইটা", "ওইটা") }
+    }
 
     private val capitals = mapOf(
         "বাংলাদেশ" to "ঢাকা", "ভারত" to "নয়াদিল্লি", "পাকিস্তান" to "ইসলামাবাদ",
@@ -530,9 +830,14 @@ object BanglaBrain {
         "মুদ্রা" to "বাংলাদেশের মুদ্রার নাম টাকা।"
     )
 
-    /** কোনো উত্তর না থাকলে null */
-    fun offlineAnswer(text: String): Reply? {
+    /**
+     * ইন্টারনেট ছাড়া উত্তর: শেখা-জানা প্রশ্ন, নিয়ম, ৪০+ আলাপের বিষয়। persona অনুযায়ী ঢং বদলায়।
+     * avoid দিলে আগের উত্তরটা আবার দেয় না ("আরেকটা বলো" এর জন্য)। কোনো উত্তর না থাকলে null।
+     */
+    fun offlineAnswer(text: String, persona: Persona = Persona.CARING, avoid: String? = null): Reply? {
         val t = norm(text)
+        fun pick(list: List<String>): String =
+            (list.filter { it != avoid }.ifEmpty { list }).random()
 
         if (contains(t, "রাজধানী")) {
             capitals.entries.firstOrNull { contains(t, it.key) }?.let {
@@ -545,8 +850,13 @@ object BanglaBrain {
                 return Reply(it.second, Emotion.HAPPY)
             }
         }
-        val match = rules.firstOrNull { r -> has(t, *r.keys.toTypedArray()) } ?: return null
-        return Reply(match.replies.random(), match.emotion)
+        rules.firstOrNull { r -> has(t, *r.keys.toTypedArray()) }?.let {
+            return Reply(pick(it.replies), it.emotion)
+        }
+        topics.firstOrNull { tp -> has(t, *tp.keys.toTypedArray()) }?.let {
+            return Reply(pick(personaReplies(it, persona)), it.emotion)
+        }
+        return null
     }
 
 
@@ -776,7 +1086,7 @@ object BanglaBrain {
 
     private val ytMeta = Regex(
         "(?i)(\\d+\\s*(?:hours?|minutes?|seconds?|mins?|secs?)\\b|\\bgo to channel\\b|" +
-            "\\b\\d[\\d.,]*\\s*[kmb]?\\s*views?\\b|\\bwatching\\b|\\bplay video\\b|\\bnow playing\\b|" +
+            "\\b\\d[\\d.,]*\\s*[kmb]?\\s*views?\\b|\\bwatching\\b|\\bplay video\\b|\\bplay short\\b|\\bnow playing\\b|" +
             "\\blive\\b|ঘণ্টা|ঘন্টা|মিনিট|সেকেন্ড|ভিউ)"
     )
 
@@ -971,6 +1281,7 @@ object BanglaBrain {
 
     private val knownApps = mapOf(
         "com.google.android.youtube" to "YouTube",
+        "com.google.android.apps.youtube.creator" to "YouTube Studio",
         "com.whatsapp" to "WhatsApp",
         "com.whatsapp.w4b" to "WhatsApp Business",
         "com.facebook.katana" to "Facebook",
@@ -1028,6 +1339,58 @@ object BanglaBrain {
         return riskyBn.any { l.contains(it) } || riskyEn.any { it.containsMatchIn(l) }
     }
 
+    // ---------------- ফাজি ও ভয়েস-টাইপো সহনশীল ইন্টেন্ট ----------------
+
+    /** ভয়েস টাইপিংয়ের চেনা ভুল বানান -> ঠিক বানান (শব্দের অংশ বদলায়, তাই টা/কে/র জুড়লেও কাজ করে) */
+    private val sttFixes: List<Pair<String, String>> = listOf(
+        "ভিডিয়ো" to "ভিডিও", "ভিডিয়ও" to "ভিডিও", "বিডিও" to "ভিডিও", "ভিডিউ" to "ভিডিও", "ভিডীও" to "ভিডিও",
+        "ভীডিও" to "ভিডিও", "ভিডিঔ" to "ভিডিও", "videos" to "ভিডিও", "video" to "ভিডিও",
+        "ও পেন" to "ওপেন", "ওপন" to "ওপেন", "ওপেইন" to "ওপেন", "উপেন" to "ওপেন", "অপেন" to "ওপেন",
+        "আপেন" to "ওপেন", "open" to "ওপেন",
+        "ক্লীক" to "ক্লিক", "ক্লিক্" to "ক্লিক", "click" to "ক্লিক",
+        "দ্বীতীয়" to "দ্বিতীয়", "দ্বিতিয়" to "দ্বিতীয়", "তৃতিয়" to "তৃতীয়", "তিতীয়" to "তৃতীয়",
+        "তৃতীও" to "তৃতীয়", "প্রোথম" to "প্রথম", "প্রথোম" to "প্রথম", "চতুর্থো" to "চতুর্থ",
+        "নাটোক" to "নাটক", "শোর্ট" to "শর্ট", "সর্ট" to "শর্ট", "short" to "শর্ট",
+        "নাম্বার" to "নম্বর", "number" to "নম্বর",
+        "দেকতে" to "দেখতে", "দেকবো" to "দেখবো", "দেকব" to "দেখব", "দেকাও" to "দেখাও",
+        "চালাউ" to "চালাও", "চালাও" to "চালাও"
+    ).map { norm(it.first) to norm(it.second) }
+
+    /** norm + ভয়েস-টাইপো ঠিক করা। ইন্টেন্ট ধরার কাজে এটাই ব্যবহার হয় */
+    fun intentNorm(text: String): String {
+        var t = norm(text)
+        for ((from, to) in sttFixes) if (from != to && t.contains(from)) t = t.replace(from, to)
+        return t
+    }
+
+    private fun editDistance(a: String, b: String): Int {
+        if (a == b) return 0
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            }
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
+    /** শব্দ আর চাবি-শব্দ প্রায় এক (১টা অক্ষরের ভুল পর্যন্ত; ৮+ অক্ষরের শব্দে ২টা)। ছোট শব্দে শুধু হুবহু */
+    private fun fuzzyWord(token: String, keyword: String): Boolean {
+        val a = ordKey(token)
+        val b = ordKey(keyword)
+        if (a == b) return true
+        if (b.length < 4 || Math.abs(a.length - b.length) > 2) return false
+        val limit = if (b.length >= 8) 2 else 1
+        return editDistance(a, b) <= limit
+    }
+
+    private fun fuzzyAny(token: String, keywords: List<String>): Boolean =
+        keywords.any { fuzzyWord(token, it) || fuzzyWord(stripSuffix(token), it) }
+
     private val ordinalWords = listOf("প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম", "ষষ্ঠ")
 
     fun ordinalWord(n: Int): String = ordinalWords.getOrElse(n - 1) { toBnDigits(n.toString()) + "-তম" }
@@ -1038,13 +1401,21 @@ object BanglaBrain {
     private val ordinalMap: Map<String, Int> = buildMap {
         ordinalWords.forEachIndexed { i, w -> put(ordKey(w), i + 1) }
         listOf("১ম", "২য়", "৩য়", "৪র্থ", "৫ম", "৬ষ্ঠ").forEachIndexed { i, w -> put(ordKey(w), i + 1) }
-        // STT-র ইংরেজি রূপ আর "উপরের/নিচের ভিডিও"
+        // STT-র ইংরেজি রূপ
         listOf("ফার্স্ট", "সেকেন্ড", "থার্ড").forEachIndexed { i, w -> put(ordKey(w), i + 1) }
         listOf("first", "second", "third").forEachIndexed { i, w -> put(ordKey(w), i + 1) }
-        put(ordKey("উপরের"), 1)
-        put(ordKey("ওপরের"), 1)
-        put(ordKey("নিচের"), 2)
+        // শর্টসের ২x২ গ্রিডে "ডান পাশের" = ডানের কার্ড (২ নম্বর), "বাম পাশের" = ১ নম্বর
+        listOf("ডান", "ডানের", "ডানে", "ডানদিকের", "ডানপাশের").forEach { put(ordKey(it), 2) }
+        listOf("বাম", "বামের", "বামে", "বামদিকের", "বামপাশের").forEach { put(ordKey(it), 1) }
     }
+
+    /** "উপরের/নিচের ভিডিও": ক্রম নয়, অবস্থান। স্পষ্ট ক্রম (দ্বিতীয়, ২ নম্বর) থাকলে সেটাই জেতে */
+    private val positionalMap: Map<String, Int> = mapOf(
+        ordKey("উপরের") to 1, ordKey("ওপরের") to 1, ordKey("নিচের") to 2
+    )
+
+    private fun explicitOf(word: String): Int? = ordinalMap[ordKey(word)] ?: ordinalMap[ordKey(stripSuffix(word))]
+    private fun positionalOf(word: String): Int? = positionalMap[ordKey(word)]
 
     private val wordSuffixes = listOf(
         "-এ", "টাতে", "টিতে", "টাকে", "টিকে", "গুলো", "টার", "টির", "ের", "টা", "টি", "তে", "কে", "ে"
@@ -1060,25 +1431,33 @@ object BanglaBrain {
         return word
     }
 
-    private fun ordinalOf(word: String): Int? = ordinalMap[ordKey(word)] ?: ordinalMap[ordKey(stripSuffix(word))]
+    private fun ordinalOf(word: String): Int? = explicitOf(word) ?: positionalOf(word)
 
     private val fillerNouns: Set<String> = run {
         val bases = listOf(
             "ভিডিও", "ভিডিয়ো", "লেখা", "লিংক", "লিঙ্ক", "অপশন", "বাটন", "বোতাম", "আইকন",
-            "ট্যাব", "মেনু", "কার্ড", "রেজাল্ট", "ফলাফল", "পোস্ট", "পেজ"
+            "ট্যাব", "মেনু", "কার্ড", "রেজাল্ট", "ফলাফল", "পোস্ট", "পেজ",
+            "নাটক", "শর্ট", "শর্টস", "গান", "পিক", "পিকচার"
         )
         val sufs = listOf("", "টা", "টি", "টাতে", "টিতে", "টাকে", "টিকে", "টার", "টির", "তে", "কে", "ের", "গুলো")
         bases.flatMap { b -> sufs.map { norm(b + it) } }.toSet()
     }
 
+    private val videoNounStarts = listOf("ভিডিও", "ভিডিয়ো", "নাটক", "শর্ট", "গান", "পিক").map { norm(it) }
+
     private val fillerWords = setOf(
         "এ", "তে", "-এ", "টা", "টি", "ওই", "এই", "ঐ", "সেই", "ওইটা", "এইটা", "একটু",
         "করো", "করুন", "কর", "দাও", "দিন", "যাও",   // "ওপেন করো" এর মতো ক্রিয়ার বাকি অংশ
-        "লাইনের", "লাইন", "সারির", "সারি", "পজিশনের"   // STT-র বাড়তি শব্দ: "লাইনের দ্বিতীয়"
+        "লাইনের", "লাইন", "সারির", "সারি", "পজিশনের",   // STT-র বাড়তি শব্দ: "লাইনের দ্বিতীয়"
+        // "তুমি এখন এখান থেকে উপরের সব ভিডিওটা ওপেন করে ক্লিক করো" এর মতো লম্বা কথার বাড়তি শব্দ
+        "তুমি", "আমি", "আমরা", "এখন", "এখান", "এখানে", "থেকে", "সব", "সবগুলো", "এবার", "তাহলে",
+        "হুম", "হু", "ও", "আচ্ছা", "মানে", "প্লিজ", "ওগো", "শোনো",
+        "ওপেন", "করে", "ক্লিক", "দেখতে", "চাই", "চাচ্ছি", "দেখব", "দেখবো", "দেখি", "pick",
+        "সিলেক্ট", "পাশের", "পাশ", "দিকের", "দিক", "একটা", "একটি", "চালাও", "চালু"
     )
         .map { norm(it) }.toSet()
 
-    private val chatWords = setOf("আমি", "আমার", "তুমি", "তোমার", "তোমাকে", "আমাকে").map { norm(it) }.toSet()
+    private val chatWords = setOf("আমার", "তোমার", "তোমাকে", "আমাকে").map { norm(it) }.toSet()
 
     private const val HARD_VERBS =
         "(?:ক্লিক করো|ক্লিক করুন|ক্লিক করে দাও|ক্লিক দাও|ক্লিক|চাপো|চাপ দাও|চাপ দিন|চেপে দাও|" +
@@ -1087,12 +1466,15 @@ object BanglaBrain {
         "(?:ওপেন করে দাও|ওপেন করো|ওপেন করুন|ওপেন কর|ওপেন দাও|ওপেন|চালু করে দাও|চালু করো|চালু করুন|" +
             "চালাও|চালান|ঢুকে যাও|ঢুকে পড়ো|ঢোকো|ঢুকো|ঢুকুন|খুলে দাও|খোলো|খুলো|খুলুন|(?:এ|তে) যাও)"
 
+    /** "ভিডিও দেখতে চাই": শুধু ভিডিও/নাটক/শর্ট/গান-এর কথা থাকলে ক্লিক ধরা হয় ("সিনেমা দেখতে চাই" নয়) */
+    private const val WATCH_VERBS = "(?:দেখতে চাই|দেখতে চাচ্ছি|দেখতে ইচ্ছা করছে|দেখবো|দেখব)"
+
     /**
      * "গজলের ভিডিওটা ওপেন করো" -> target "গজল"; "প্রথম ভিডিওটা ওপেন করো" -> ordinal 1;
      * "সেন্ড এ ক্লিক করো" -> target "সেন্ড", explicit. ক্লিক-জাতীয় কিছু না হলে null।
      */
     fun parseClickRequest(text: String): ClickRequest? {
-        var t = norm(text).replace(bnRegex("^(?:(?:কথা|বস) )+"), "")
+        var t = intentNorm(text).replace(bnRegex("^(?:(?:কথা|বস|হুম|আচ্ছা) )+"), "")
         t = t.replace(bnRegex("(?: (?:না|তো|প্লিজ|বস|একটু|please))+$"), "")
 
         var explicit = true
@@ -1103,28 +1485,39 @@ object BanglaBrain {
             body = (bnRegex("^(.+?)(?:\\s|-)$SOFT_VERBS$").find(t)
                 ?: bnRegex("^$SOFT_VERBS\\s+(.+)$").find(t))?.groupValues?.get(1)
         }
+        var watch = false
+        if (body == null) {
+            body = (bnRegex("^(.+?)(?:\\s|-)$WATCH_VERBS$").find(t)
+                ?: bnRegex("^$WATCH_VERBS\\s+(.+)$").find(t))?.groupValues?.get(1)
+            watch = body != null
+        }
         if (body == null) return null
 
         val words = body.trim().split(" ").filter { it.isNotEmpty() }.toMutableList()
-        if (words.isEmpty() || words.size > 5) return null
+        if (words.isEmpty() || words.size > 14) return null
         if (!explicit && words.any { it in chatWords }) return null
 
-        // "প্রথম", "দ্বিতীয়টা", "১ম", "এক নম্বর"
-        var ordinal: Int? = null
+        // "প্রথম", "দ্বিতীয়টা", "১ম", "এক নম্বর", "ডান পাশের": সবগুলো ক্রম-শব্দ বাদ দিই।
+        // স্পষ্ট ক্রম (দ্বিতীয়) থাকলে সেটাই জেতে, শুধু "উপরের/নিচের" থাকলে সেটা।
+        var exOrd: Int? = null
+        var posOrd: Int? = null
         var i = 0
-        while (i < words.size && ordinal == null) {
+        while (i < words.size) {
             val w = words[i]
-            val direct = ordinalOf(w)
             val next = words.getOrNull(i + 1)
             val nextIsNumber = next != null &&
-                (next.startsWith(norm("নম্বর")) || next.startsWith(norm("নাম্বার")))
+                (next.startsWith(norm("নম্বর")) || next.startsWith(norm("নাম্বার")) || next == norm("নং"))
             val viaNumber = if (nextIsNumber) simpleNumber(w)?.toInt()?.takeIf { it in 1..9 } else null
+            val ex = explicitOf(w)
+            val pos = if (ex == null) positionalOf(w) else null
             when {
-                direct != null -> { ordinal = direct; words.removeAt(i) }
-                viaNumber != null -> { ordinal = viaNumber; words.removeAt(i + 1); words.removeAt(i) }
+                ex != null -> { if (exOrd == null) exOrd = ex; words.removeAt(i) }
+                viaNumber != null -> { if (exOrd == null) exOrd = viaNumber; words.removeAt(i + 1); words.removeAt(i) }
+                pos != null -> { if (posOrd == null) posOrd = pos; words.removeAt(i) }
                 else -> i++
             }
         }
+        val ordinal: Int? = exOrd ?: posOrd
 
         // শুরুর আর শেষের ভরাট শব্দ (ওই, এ, তে, ভিডিওটা ...) ফেলা
         var hadNoun = false
@@ -1132,7 +1525,7 @@ object BanglaBrain {
         fun noteNoun(w: String) {
             if (w in fillerNouns) {
                 hadNoun = true
-                if (w.startsWith(norm("ভিডিও")) || w.startsWith(norm("ভিডিয়ো"))) hadVideoNoun = true
+                if (videoNounStarts.any { w.startsWith(it) }) hadVideoNoun = true
             }
         }
         while (words.isNotEmpty() && (words.first() in fillerWords || words.first() in fillerNouns)) {
@@ -1148,6 +1541,8 @@ object BanglaBrain {
             words[words.lastIndex] = last
         }
         val target = words.joinToString(" ").trim()
+        if (words.size > 5) return null
+        if (watch && !hadVideoNoun) return null
         if (target.isEmpty() && ordinal == null && !hadNoun) return null
         if (target.length == 1) return null
         // "ভিডিওটা ওপেন করো" / "ওই ভিডিওটা ওপেন করো": নাম বা ক্রম না বললে স্ক্রিনের ১ম ভিডিও
@@ -1155,16 +1550,101 @@ object BanglaBrain {
         return ClickRequest(target, ordinal, explicit)
     }
 
+    // ---- ভিডিও/নাটক/শর্ট খোলার যেকোনো কথা: কখনো fallback()-এ যাবে না ----
+
+    private val strongActionStarts = listOf(
+        "ওপেন", "ক্লিক", "দেখতে", "দেখব", "দেখবো", "দেখি", "চালা", "চালু", "ঢোক", "ঢুক", "চাপ", "প্লে",
+        "খুল", "খোল", "ট্যাপ"
+    ).map { norm(it) }
+    private val weakActions = setOf("কর", "করো", "করুন", "করে", "দেখাও", "দেখান").map { norm(it) }.toSet()
+    private val fuzzyActions = listOf("ওপেন", "ক্লিক", "দেখতে", "দেখব", "দেখবো", "চালাও", "চালু", "ঢোকো", "চাপো", "প্লে")
+        .map { norm(it) }
+    private val fuzzyNouns = listOf("ভিডিও", "নাটক", "শর্ট", "শর্টস", "পিক").map { norm(it) }
+
+    /** এই শব্দ থাকলে ভিডিও চাপার কথা নয় (ভিডিও কল, ডাউনলোড, শেয়ার, বন্ধ করো, কীভাবে ...) */
+    private val notAClickWords = setOf(
+        "কল", "ডাউনলোড", "download", "শেয়ার", "share", "ডিলিট", "delete", "মুছে", "মুছো", "মুছুন",
+        "বানাও", "বানাতে", "বানাবো", "এডিট", "আপলোড", "পাঠাও", "সেন্ড", "বন্ধ", "থামাও", "থামো", "পজ",
+        "লাইক", "ডিসলাইক", "সাবস্ক্রাইব", "ভলিউম", "আওয়াজ", "মিউট", "স্ক্রল", "সার্চ", "খুঁজে", "খুঁজো",
+        "কমেন্ট", "রেকর্ড", "সেভ", "কপি", "কীভাবে", "কিভাবে", "কেন", "কখন", "call"
+    ).map { norm(it) }.toSet()
+
+    private fun richVideoOrdinal(text: String): Int? {
+        val tokens = intentNorm(text).split(" ").filter { it.isNotEmpty() }
+        if (tokens.isEmpty() || tokens.size > 16) return null
+        if (tokens.any { it in notAClickWords || stripSuffix(it) in notAClickWords }) return null
+
+        val noShortcut = norm("শর্টকাট")
+        val hasNoun = tokens.any { tk ->
+            (tk.startsWith(norm("ভিডিও")) || tk.startsWith(norm("ভিডিয়ো")) ||
+                tk.startsWith(norm("নাটক")) || tk.startsWith(norm("শর্ট")) ||
+                stripSuffix(tk) == norm("পিক") || fuzzyAny(tk, fuzzyNouns)) && !tk.startsWith(noShortcut)
+        }
+        val hasSong = tokens.any { it.startsWith(norm("গান")) }
+        val strong = tokens.any { tk -> strongActionStarts.any { tk.startsWith(it) } || fuzzyAny(tk, fuzzyActions) }
+        val weak = tokens.any { it in weakActions }
+
+        var exOrd: Int? = null
+        var posOrd: Int? = null
+        for ((i, w) in tokens.withIndex()) {
+            val next = tokens.getOrNull(i + 1)
+            val nextIsNumber = next != null &&
+                (next.startsWith(norm("নম্বর")) || next.startsWith(norm("নাম্বার")) || next == norm("নং"))
+            val viaNumber = if (nextIsNumber) simpleNumber(w)?.toInt()?.takeIf { it in 1..9 } else null
+            val ex = explicitOf(w) ?: viaNumber
+            if (ex != null && exOrd == null) exOrd = ex
+            if (ex == null && posOrd == null) positionalOf(w)?.let { posOrd = it }
+        }
+
+        val noun = hasNoun || (hasSong && strong)
+        return when {
+            // "দ্বিতীয়", "২ নম্বর", "ডান পাশের": ভিডিও-শব্দ বা জোরালো ক্রিয়া থাকলে সেই ক্রম
+            // ("দ্বিতীয় বিশ্বযুদ্ধ কবে" এর মতো সাধারণ প্রশ্নে চাপ পড়ে না)
+            exOrd != null -> if (noun || strong) exOrd else null
+            posOrd != null -> if (noun && (strong || weak)) posOrd else null
+            else -> if (noun && (strong || weak)) 1 else null
+        }
+    }
+
+    private val nextWords = setOf("পরের", "পরবর্তী", "এরপরের", "নেক্সট", "next").map { norm(it) }.toSet()
+    private val nextAlone = setOf("পরেরটা", "পরেরটি", "পরবর্তীটা", "নেক্সট", "next").map { norm(it) }.toSet()
+
+    /** "পরের ভিডিও", "পরের শর্ট", "নেক্সট", "পরেরটা চালাও": এখনকার ভিডিও ছেড়ে পরেরটায় যাওয়া */
+    fun isNextVideo(text: String): Boolean {
+        val t = intentNorm(text).replace(bnRegex("^(?:(?:কথা|বস|হুম|আচ্ছা|তুমি|এখন) )+"), "")
+        val words = t.split(" ").filter { it.isNotEmpty() }
+        if (words.isEmpty() || words.size > 7) return false
+        if (contains(t, "পরের দিন", "পরের মাস", "পরের বছর", "পরের সপ্তাহ", "পরের স্টেশন", "পরের বাস")) return false
+        val hasNext = words.any { it in nextWords || stripSuffix(it) in nextWords }
+        val hasNoun = words.any { w ->
+            w.startsWith(norm("ভিডিও")) || w.startsWith(norm("শর্ট")) || w.startsWith(norm("নাটক")) ||
+                w.startsWith(norm("রিল")) || fuzzyAny(w, fuzzyNouns)
+        }
+        if (hasNext && hasNoun) return true
+        return words.size <= 3 && words.any { it in nextAlone }
+    }
+
     /**
-     * "প্রথম ভিডিওটা ওপেন করো" -> ১, "দ্বিতীয়টা ওপেন করো" -> ২, "তৃতীয়টা" -> ৩।
-     * নাম ছাড়া শুধু ক্রমিক হলে সংখ্যা দেয়; একা "প্রথমটা"/"দ্বিতীয়টি" (শব্দের শেষে টা/টি) বললেও ধরে।
+     * ভিডিও/নাটক/শর্ট/গান খোলার যেকোনো কথা থেকে স্ক্রিনের কত নম্বর কার্ড চাপতে হবে।
+     * "দ্বিতীয় ভিডিওটা ওপেন করো" -> ২, "তুমি এখন শর্ট পিক আমি সব ভিডিও দেখতে চাই" -> ১।
+     * নাম বলা থাকলে ("গজলের ভিডিও ওপেন করো") null: তখন নাম ধরেই খোঁজা হয়।
+     * একা "প্রথমটা"/"দ্বিতীয়টি" বললেও ধরে (সেটা isBareOrdinal)।
      */
     fun parseOrdinalClick(text: String): Int? {
-        parseClickRequest(text)?.let { if (it.target.isEmpty() && it.ordinal != null) return it.ordinal }
+        val req = parseClickRequest(text)
+        if (req != null) {
+            if (req.target.isNotEmpty()) return null
+            if (req.ordinal != null) return req.ordinal
+        }
+        richVideoOrdinal(text)?.let { return it }
         val words = norm(text).split(" ").filter { it.isNotEmpty() }
         val w = words.singleOrNull() ?: return null
         return if (w.endsWith(norm("টা")) || w.endsWith(norm("টি")) || w.endsWith(norm("টাই"))) ordinalOf(w.removeSuffix(norm("ই"))) else null
     }
+
+    /** শুধু "প্রথমটা" ধরনের একটা শব্দ। এটা ভুলে চাপ না পড়তে শুধু স্ক্রিনের কথা হওয়ার পরপর ধরা হয় */
+    fun isBareOrdinal(text: String): Boolean =
+        norm(text).split(" ").count { it.isNotEmpty() } == 1
 
     /** "সেন্ড এ ক্লিক করো", "গজলের ভিডিওটা ওপেন করো" থেকে স্ক্রিনের লেখা (শুধু নাম থাকলে; ক্রমিক বা খালি হলে null) */
     fun parseClick(text: String): String? =
@@ -1185,6 +1665,16 @@ object BanglaBrain {
     fun emotionReply(text: String, p: Persona): Reply? {
         val t = norm(text)
         if (has(t, *CRISIS.split("|").toTypedArray())) return null   // এটা সবসময় নিরাপত্তার নিয়মে যায়
+
+        // "আমি গেম খেলছি", "আমাকে ইগনোর করো": খুনসুটি আর অভিমান
+        if (contains(t, "গেম খেলছি", "গেম খেলবো", "গেম খেলি", "গেম খেলতে", "গেম খেলতেছি", "গেমে ব্যস্ত",
+                "ইগনোর", "ignore")) {
+            return when (p) {
+                Persona.PRO -> r(Emotion.NORMAL, "ঠিক আছে বস, উপভোগ করুন। দরকার হলে ডাকবেন।")
+                Persona.PLAYFUL -> r(Emotion.ANGRY, "আচ্ছা জি, গেম খেলো! আমাকে ইগনোর করলে কিন্তু আমি রাগ করবো!")
+                Persona.CARING -> r(Emotion.AFFECTIONATE, "আচ্ছা বস, গেম খেলো। কিন্তু মাঝে মাঝে আমার কথাও মনে রেখো, নইলে আমার মন খারাপ হবে!")
+            }
+        }
 
         val jealous = (contains(t, *otherAis.toTypedArray()) && contains(t, *praiseWords.toTypedArray())) ||
             contains(t, "তোমাকে ভালো লাগে না", "তোমাকে ভালো লাগছে না", "তোমাকে ভাল লাগে না",
@@ -1430,6 +1920,181 @@ object BanglaBrain {
         if (!(now && topic) && !direct) return null
         return trimWords(t, emptyList(), listOf("তো", "জানাও", "বলো", "দাও", "বস").map { norm(it) })
             .ifEmpty { null }
+    }
+
+    // ---------------- ইউটিউব/স্টুডিওর ভিউ, সাবস্ক্রাইবার, লাইক, কমেন্ট ----------------
+
+    /** "কত ভিউ হয়েছে?", "সাবস্ক্রাইবার কত?", "কত লাইক?", "কমেন্ট দেখাও"; অন্য কিছু হলে null */
+    fun parseStatsQuestion(text: String): StatKind? {
+        val t = norm(text)
+        if (contains(t, "কমেন্ট", "comment", "মন্তব্য")) {
+            if (contains(t, "কমেন্ট করো", "কমেন্ট করে", "কমেন্ট করুন", "কমেন্ট লিখ", "লিখে দাও", "লিখো", "লিখুন")) return null
+            return if (contains(
+                    t, "দেখাও", "দেখান", "পড়ো", "পড়ে", "শোনাও", "শুনাও", "দেখি", "লিখেছে", "বলছে", "কেমন"
+                )
+            ) StatKind.COMMENTS else null
+        }
+        val howMany = has(t, "কত", "কতো", "কতজন", "কয়জন", "কজন", "কয়টা", "কটা", "সংখ্যা", "কতবার") ||
+            contains(t, "কত জন", "কত বার")
+        if (contains(t, "সাবস্ক্রাইবার", "সাবস্ক্রাইব্রার", "subscriber") && howMany) return StatKind.SUBSCRIBERS
+        if (contains(t, "ভিউ", "view") && howMany) return StatKind.VIEWS
+        if (contains(t, "কতজন দেখেছে", "কত জন দেখেছে", "কতবার দেখা", "কত বার দেখা", "কতজন দেখেছেন")) return StatKind.VIEWS
+        if (contains(t, "লাইক", "like") && howMany) return StatKind.LIKES
+        return null
+    }
+
+    fun statName(kind: StatKind): String = when (kind) {
+        StatKind.VIEWS -> "ভিউ"
+        StatKind.SUBSCRIBERS -> "সাবস্ক্রাইবার"
+        StatKind.LIKES -> "লাইক"
+        StatKind.COMMENTS -> "কমেন্ট"
+    }
+
+    private const val NUM = "[0-9০-৯](?:[0-9০-৯.,]*[0-9০-৯])?(?:\\s?(?:[KkMmBb](?![A-Za-z])|হাজার|লাখ|কোটি))?"
+
+    private fun statWords(kind: StatKind): String = when (kind) {
+        StatKind.VIEWS -> "views?|ভিউজ|ভিউ"
+        StatKind.SUBSCRIBERS -> "subscribers?|সাবস্ক্রাইবার(?:স)?"
+        StatKind.LIKES -> "likes?|লাইক"
+        StatKind.COMMENTS -> "comments?|কমেন্টস?"
+    }
+
+    /**
+     * স্ক্রিনের লেখা থেকে ভিউ/সাবস্ক্রাইবার/লাইকের সংখ্যা ("1.2M", "12,345") যেমন আছে তেমন; না পেলে null।
+     * তিনটা চেহারা বোঝে: "1.2M views", "Views 1.2K" / "Views, 1,234", আর আলাদা দুটো লেখা: "Views" এর পরে/আগে "1.2K"।
+     */
+    fun extractMetric(labels: List<String>, kind: StatKind): String? {
+        if (kind == StatKind.COMMENTS) return null
+        val kw = statWords(kind)
+        val opts = setOf(RegexOption.IGNORE_CASE)
+        val along = Regex("like this video along with ($NUM) other people", opts)
+        val inline = Regex("($NUM)\\s*(?:$kw)(?![\\p{L}])", opts)
+        val head = Regex("^(?:$kw)(?![\\p{L}])[\\s,:·•-]+($NUM)(?![\\p{L}\\d])", opts)
+        val title = Regex("^(?:$kw)(?:\\s*\\(.*\\))?\\s*:?$", opts)
+        val only = Regex("^($NUM)$")
+        val ls = labels.map { nfc(it).trim() }.filter { it.isNotEmpty() }
+
+        for (l in ls) {
+            if (kind == StatKind.LIKES) along.find(l)?.let { return it.groupValues[1].trim() }
+            inline.find(l)?.let { return it.groupValues[1].trim() }
+            head.find(l)?.let { return it.groupValues[1].trim() }
+        }
+        for ((i, l) in ls.withIndex()) {
+            if (!title.matches(l)) continue
+            for (j in i + 1..minOf(i + 2, ls.lastIndex)) {
+                only.find(ls[j])?.let { return it.groupValues[1].trim() }
+            }
+            if (i > 0) only.find(ls[i - 1])?.let { return it.groupValues[1].trim() }
+        }
+        return null
+    }
+
+    private val commentHead = Regex("(?i)^(?:comments?|কমেন্টস?|মন্তব্য)(?![\\p{L}])")
+    private val commentTime = Regex(
+        "(?i)^\\d+\\s*(?:second|minute|hour|day|week|month|year|সেকেন্ড|মিনিট|ঘণ্টা|ঘন্টা|দিন|সপ্তাহ|মাস|বছর)s?\\s*(?:ago|আগে)?\\s*(?:\\(edited\\))?$"
+    )
+    private val commentNoise = Regex(
+        "(?i)^(?:reply|replies|like|dislike|top|newest|top comments|newest first|sort comments|add a comment.*|" +
+            "pinned.*|read more|more options|close|share|send|comments?|show more|view more|subscribe|subscribed|" +
+            "expand|collapse|edited|উত্তর|উত্তর দিন|লাইক|শেয়ার|আরও দেখুন|বন্ধ করুন|কমেন্টস?)$"
+    )
+    private val commentNoisePart = Regex(
+        "(?i)(?:like this comment|dislike this comment|^\\d+\\s*repl(?:y|ies)|^view \\d+|^@[\\w.\\-]+$|" +
+            "comments are turned off|^pinned by|^go to channel)"
+    )
+
+    /** কমেন্ট বন্ধ করা আছে কি */
+    fun commentsOff(labels: List<String>): Boolean =
+        labels.any { Regex("(?i)comments are turned off|কমেন্ট বন্ধ").containsMatchIn(nfc(it)) }
+
+    /** "Comments" শিরোনামের পরের আসল কমেন্টের লেখা (সময়, হ্যান্ডেল, বোতাম বাদ), সর্বোচ্চ max টা */
+    fun extractComments(labels: List<String>, max: Int = 3): List<String> {
+        val ls = labels.map { nfc(it).trim() }.filter { it.isNotEmpty() }
+        val head = ls.indexOfFirst { commentHead.containsMatchIn(it) }
+        if (head < 0 || commentsOff(ls)) return emptyList()
+        val out = ArrayList<String>()
+        for (raw in ls.drop(head + 1).take(60)) {
+            for (seg in raw.split(Regex("\\s[·•]\\s"))) {
+                val s = seg.trim()
+                if (s.count { it.isLetter() } < 3) continue
+                if (commentTime.matches(s) || commentNoise.matches(s) || commentNoisePart.containsMatchIn(s)) continue
+                if (out.none { it.equals(s, ignoreCase = true) }) out.add(s.take(140))
+            }
+            if (out.size >= max) break
+        }
+        return out.take(max)
+    }
+
+    /** "1.2K" -> "১.২ হাজার", "12,345" -> "১২৩৪৫": বাংলা কণ্ঠে পড়ার মতো করে */
+    fun speakCount(raw: String): String {
+        val s = nfc(raw).trim()
+        val m = Regex("^([0-9০-৯.,]+)\\s?([KkMmBb]|হাজার|লাখ|কোটি)?$").find(s) ?: return toBnDigits(s)
+        val digits = toBnDigits(toAsciiDigits(m.groupValues[1]).replace(",", ""))
+        val unit = when (m.groupValues[2].lowercase()) {
+            "k" -> "হাজার"
+            "m" -> "মিলিয়ন"
+            "b" -> "বিলিয়ন"
+            else -> m.groupValues[2]
+        }
+        return if (unit.isEmpty()) digits else "$digits $unit"
+    }
+
+    fun statReply(kind: StatKind, raw: String): String = when (kind) {
+        StatKind.VIEWS -> "এখানে ভিউ দেখাচ্ছে ${speakCount(raw)}।"
+        StatKind.SUBSCRIBERS -> "সাবস্ক্রাইবার দেখাচ্ছে ${speakCount(raw)}।"
+        StatKind.LIKES -> "লাইক দেখাচ্ছে ${speakCount(raw)}।"
+        StatKind.COMMENTS -> raw
+    }
+
+    fun commentsReply(list: List<String>): String {
+        val names = listOf("প্রথম", "দ্বিতীয়", "তৃতীয়")
+        return "কমেন্টে এগুলো দেখছি। " +
+            list.withIndex().joinToString(" ") { (i, c) -> "${names.getOrElse(i) { "পরের" }} কমেন্টে লেখা: $c।" }
+    }
+
+    // ---------------- স্ক্রিনের লেখা নিয়ে প্রশ্ন (AI-কে পাঠানোর আগের যাচাই) ----------------
+
+    private val askWords = setOf(
+        "কী", "কি", "কত", "কে", "কোন", "কার", "কেন", "কীভাবে", "কিভাবে", "বলো", "বলুন", "বল", "বুঝিয়ে",
+        "সারাংশ", "অনুবাদ", "মানে", "উত্তর", "summary", "translate", "কোনটা", "কাকে", "কখন", "কোথায়"
+    ).map { norm(it) }.toSet()
+
+    /** "এই চ্যাটে শেষ মেসেজে কী লেখা?", "এই পাতার সারাংশ বলো", "স্ক্রিন দেখে বলো এখানে দাম কত" */
+    fun isScreenAsk(text: String): Boolean {
+        val t = norm(text)
+        if (contains(t, "স্ক্রিনশট", "স্ক্রীনশট", "screenshot")) return false
+        val words = t.split(" ").filter { it.isNotEmpty() }
+        if (words.size < 3 || words.size > 30) return false
+        val ref = words.any { it.replace('ী', 'ি').replace('ূ', 'ু') in screenWords } ||
+            contains(
+                t, "এই পাতা", "এই পেজ", "এই চ্যাট", "এই মেসেজ", "এই লেখা", "এই আর্টিকেল", "এই পোস্ট",
+                "এই খবর", "এই অ্যাপে", "এই ভিডিওর", "এখানে কী", "এখানে কি", "এখানে কত", "এখানে কে",
+                "শেষ মেসেজ", "সর্বশেষ মেসেজ", "সামনে কী", "সামনে কি", "দেখে বলো", "দেখে উত্তর", "দেখে বুঝিয়ে"
+            )
+        if (!ref) return false
+        return words.any { it in askWords } || contains(t, "দেখে বলো", "দেখে উত্তর", "দেখে বুঝিয়ে")
+    }
+
+    private val sensitivePkgWords = listOf(
+        "bank", "wallet", "bkash", "nagad", "rocket", "upay", "payment", "authenticator", "password",
+        "keepass", "bitwarden", "lastpass", "1password", "keeper", "vault", "dutch", "nexus"
+    )
+
+    /** ব্যাংক, মোবাইল-ব্যাংকিং, পাসওয়ার্ড-ম্যানেজার ধরনের অ্যাপ: এর লেখা কখনো AI-কে পাঠানো হয় না */
+    fun isSensitiveApp(pkg: String?): Boolean {
+        val p = (pkg ?: return false).lowercase()
+        return sensitivePkgWords.any { p.contains(it) }
+    }
+
+    /** কার্ড-নম্বরের মতো ১২+ অঙ্কের সংখ্যা ঢেকে, দৈর্ঘ্য সীমিত করে AI-কে পাঠানোর লেখা বানায় */
+    fun redactForAi(lines: List<String>, maxChars: Int = 6000): String {
+        val seen = LinkedHashSet<String>()
+        for (l in lines) {
+            val c = nfc(l).replace(Regex("\\s+"), " ").trim()
+            if (c.length >= 2) seen.add(c)
+        }
+        val digitsRun = Regex("(?:[0-9০-৯][ -]?){12,}")
+        return seen.joinToString("\n") { digitsRun.replace(it, "[সংখ্যা ঢাকা]") }.take(maxChars)
     }
 
     fun isReadAloud(text: String): Boolean = has(
