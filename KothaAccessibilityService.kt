@@ -1029,6 +1029,50 @@ class KothaAccessibilityService : AccessibilityService() {
 
     private val ytStudioPackage = "com.google.android.apps.youtube.creator"
 
+    private val nextButtonWords = listOf("next", "next video", "next short", "পরবর্তী", "পরের ভিডিও").map { BanglaBrain.norm(it) }
+
+    /**
+     * "পরের ভিডিও": ইউটিউব শর্টস বা রিল-জাতীয় ফিডে উপরে সোয়াইপ। সাধারণ ভিডিওর পাতায় প্লেয়ারের Next বোতাম
+     * (প্লেলিস্ট থাকলে থাকে)। বোতাম না পেলে বানিয়ে বলে না, সৎভাবে জানায়।
+     */
+    fun nextVideo(done: (Reply) -> Unit) {
+        val pkg = currentPackage()
+            ?: return done(Reply("স্ক্রিনের তথ্য এখনো পাচ্ছি না বস, একটু পরে আবার বলো।", Emotion.SAD))
+        if (pkg == packageName) return done(Reply("এখন আমার নিজের স্ক্রিন সামনে। ভিডিওর অ্যাপ খুলে আবার বলো।"))
+        if (isYouTube(pkg) && !isShorts()) {
+            val button = nodes(1500).firstOrNull { n ->
+                n.isVisibleToUser && hasClickableAncestor(n) &&
+                    listOfNotNull(n.text?.toString(), n.contentDescription?.toString())
+                        .any { l -> BanglaBrain.norm(l).let { k -> nextButtonWords.any { k == it || k.startsWith("$it ") } } }
+            }
+            if (button == null) {
+                return done(
+                    Reply(
+                        "এই ভিডিওতে পরের ভিডিওর বোতাম পেলাম না বস। প্লেয়ারে একবার ট্যাপ করে বোতাম আনো, " +
+                            "নয়তো নিচের তালিকা থেকে বলো: প্রথম ভিডিওটা ওপেন করো।",
+                        Emotion.SAD
+                    )
+                )
+            }
+            val before = screenKeys()
+            tap(button, 5) {
+                main.postDelayed({
+                    done(
+                        if (screenChanged(pkg, before)) Reply("পরের ভিডিওতে গেলাম।", Emotion.HAPPY)
+                        else Reply("বোতাম চাপলাম, কিন্তু ভিডিও বদলালো কি না নিশ্চিত না।", Emotion.NORMAL)
+                    )
+                }, 1500)
+            }
+            return
+        }
+        scroll(true) { ok ->
+            done(
+                if (ok) Reply("পরের ভিডিওর দিকে সোয়াইপ করলাম।", Emotion.HAPPY)
+                else Reply("সোয়াইপ করতে পারলাম না বস।", Emotion.SAD)
+            )
+        }
+    }
+
     /**
      * AI-কে পাঠানোর জন্য স্ক্রিনের লেখা। পাসওয়ার্ড আর টাইপের ঘর আগেই বাদ (screenLabels), কার্ড-নম্বরের মতো লম্বা
      * সংখ্যা ঢাকা, সর্বোচ্চ ৬০০০ অক্ষর। কখন পাঠানো যাবে সেই সিদ্ধান্ত Commands নেয় (সুইচ, Key, গোপনীয় অ্যাপ)।

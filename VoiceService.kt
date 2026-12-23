@@ -1,0 +1,343 @@
+package com.example.kothaai
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.speech.SpeechRecognizer
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.abs
+
+/**
+ * ভাসমান বাবল + হ্যান্ডস-ফ্রি লুপ।
+ * STANDBY: ছোট ছোট চক্রে শুধু "হেই কথা" শোনে। ACTIVE: প্রতিটা উত্তর বলা শেষ হলে নিজেই আবার শোনে।
+ * বাবলে ট্যাপ করলে যেকোনো সময় সরাসরি শোনা শুরু হয়।
+ */
+class VoiceService : Service() {
+
+    companion object {
+        var instance: VoiceService? = null
+            private set
+        private const val ACTION_STOP = "com.example.kothaai.STOP"
+        private const val CHANNEL = "kotha_voice"
+        private const val MAX_SILENT_TURNS = 3
+    }
+
+    private enum class Mode { STANDBY, ACTIVE }
+
+    private lateinit var voice: VoiceEngine
+    private lateinit var commands: Commands
+    private var bubble: TextView? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    private var mode = Mode.STANDBY
+    private var gen = 0                 // মোড বদলালে বাড়ে; পুরোনো কলব্যাক তখন বাতিল
+    private var silentTurns = 0
+    private var pausedUntil = 0L
+    private var alive = false
+
+    private val windowManager get() = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        try {
+            startInForeground()
+        } catch (e: Exception) {
+            Toast.makeText(this, "আগে মাইক্রোফোনের অনুমতি দাও", Toast.LENGTH_LONG).show()
+            stopSelf()
+            return
+        }
+        instance = this
+        alive = true
+        voice = VoiceEngine(this)
+        commands = Commands(this)
+        if (Settings.canDrawOverlays(this)) addBubble()
+        startStandby()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) stopSelf()
+        return START_NOT_STICKY
+    }
+
+    private fun startInForeground() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "কথা AI", NotificationManager.IMPORTANCE_LOW)
+        )
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, VoiceService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("কথা AI শুনছে")
+            .setContentText("\"হেই কথা\" বলে ডাকো, অথবা বাবলে ট্যাপ করো")
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "বন্ধ করো", stop).build())
+            .build()
+        if (Build.VERSION.SDK_INT >= 30) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(1, notification)
+        }
+    }
+
+    // ---------------- বাবল ----------------
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun addBubble() {
+        val density = resources.displayMetrics.density
+        val size = (64 * density).toInt()
+        val view = TextView(this).apply {
+            text = Emotion.NORMAL.emoji
+            textSize = 30f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(255, 224, 240))
+                setStroke((3 * density).toInt(), Color.rgb(233, 30, 140))
+            }
+            contentDescription = "কথা AI বাবল"
+        }
+        val params = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = (200 * density).toInt()
+        }
+
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var startX = 0
+        var startY = 0
+        var downX = 0f
+        var downY = 0f
+        var moved = false
+        var longPressed = false
+        val longPress = Runnable {
+            longPressed = true
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+        view.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = params.x
+                    startY = params.y
+                    downX = e.rawX
+                    downY = e.rawY
+                    moved = false
+                    longPressed = false
+                    main.postDelayed(longPress, 600)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop) {
+                        moved = true
+                        main.removeCallbacks(longPress)
+                    }
+                    if (moved) {
+                        params.x = startX + (e.rawX - downX).toInt()
+                        params.y = startY + (e.rawY - downY).toInt()
+                        windowManager.updateViewLayout(view, params)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    main.removeCallbacks(longPress)
+                    if (!moved && !longPressed) onBubbleTap()
+                }
+                MotionEvent.ACTION_CANCEL -> main.removeCallbacks(longPress)
+            }
+            true
+        }
+        windowManager.addView(view, params)
+        bubble = view
+    }
+
+    fun setBubbleVisible(visible: Boolean) {
+        bubble?.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    private fun face(text: String) {
+        bubble?.text = text
+    }
+
+    // ---------------- মোড ----------------
+
+    /** অ্যাপের ভেতর থেকে মাইক ব্যবহার করার সময় লুপ কিছুক্ষণ থেমে থাকে */
+    fun pauseFor(ms: Long) {
+        pausedUntil = SystemClock.uptimeMillis() + ms
+        voice.cancelListening()
+    }
+
+    /** অরবের বোতামে: শুনতে থাকলে থামায়, নইলে সরাসরি শোনা শুরু করে */
+    fun toggleListening() {
+        if (UiState.orb == OrbState.LISTENING) {
+            gen++
+            voice.cancelListening()
+            startStandby()
+        } else {
+            onBubbleTap()
+        }
+    }
+
+    /** নোটিফিকেশন পাঠক: কথোপকথনের মাঝখানে নয়, শুধু স্ট্যান্ডবাইয়ে বলে */
+    fun announce(text: String) {
+        if (!alive || mode == Mode.ACTIVE) return
+        if (UiState.orb == OrbState.SPEAKING || UiState.orb == OrbState.THINKING) return
+        gen++
+        voice.cancelListening()
+        deliver(Reply(text, Emotion.NORMAL, Next.STANDBY), gen, false)
+    }
+
+    private fun startStandby() {
+        if (!alive) return
+        gen++
+        mode = Mode.STANDBY
+        silentTurns = 0
+        if (UiState.orb != OrbState.SPEAKING) UiState.orb = OrbState.READY
+        face("💤")
+        val g = gen
+        main.postDelayed({ listenOnce(g) }, 500)
+    }
+
+    private fun onBubbleTap() {
+        gen++
+        voice.stop()
+        voice.cancelListening()
+        mode = Mode.ACTIVE
+        silentTurns = 0
+        pausedUntil = 0L
+        listenOnce(gen)
+    }
+
+    private fun listenOnce(g: Int) {
+        if (!alive || g != gen) return
+        if (SystemClock.uptimeMillis() < pausedUntil) {
+            main.postDelayed({ listenOnce(g) }, 1000)
+            return
+        }
+        voice.listen(
+            onStart = { if (g == gen) face(if (mode == Mode.ACTIVE) "👂" else "💤") },
+            onResult = { heard -> if (g == gen) onHeard(heard, g) },
+            onFail = { message, code -> if (g == gen) onListenFail(message, code, g) },
+            showState = mode == Mode.ACTIVE
+        )
+    }
+
+    private fun onHeard(heard: List<String>, g: Int) {
+        if (mode == Mode.STANDBY) {
+            for (h in heard) {
+                val rest = BanglaBrain.wakeRemainder(h) ?: continue
+                wake(rest)
+                return
+            }
+            main.postDelayed({ listenOnce(g) }, 300)
+        } else {
+            silentTurns = 0
+            process(heard.first())
+        }
+    }
+
+    private fun wake(rest: String) {
+        gen++
+        mode = Mode.ACTIVE
+        silentTurns = 0
+        if (rest.isEmpty()) {
+            deliver(Reply(BanglaBrain.greeting(Prefs(this).personality), Emotion.AFFECTIONATE, Next.LISTEN), gen)
+        } else {
+            process(rest)
+        }
+    }
+
+    private fun process(text: String) {
+        face("🤔")
+        val g = gen
+        commands.handle(text) { deliver(it, g) }
+    }
+
+    private fun onListenFail(message: String, code: Int, g: Int) {
+        val fatal = code == VoiceEngine.ERR_UNAVAILABLE ||
+            code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+        val offlinePack = code == VoiceEngine.ERR_OFFLINE_PACK
+        val network = offlinePack || code == SpeechRecognizer.ERROR_NETWORK ||
+            code == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+        val busy = code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+        when {
+            fatal -> {
+                // অনুমতি বা সার্ভিস নেই: লুপ বন্ধ, ট্যাপ করলে আবার চেষ্টা হবে
+                gen++
+                face("⛔")
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+            mode == Mode.STANDBY ->
+                main.postDelayed({ listenOnce(g) }, if (busy) 1500L else if (offlinePack) 15000L else if (network) 4000L else 350L)
+            network || busy -> {
+                deliver(Reply(message, Emotion.SAD, Next.STANDBY), g)
+            }
+            ++silentTurns >= MAX_SILENT_TURNS -> {
+                deliver(
+                    Reply("ঠিক আছে, তুমি ব্যস্ত মনে হচ্ছে। ডাকলেই আসবো।", Emotion.FAREWELL, Next.STANDBY),
+                    g
+                )
+            }
+            else -> main.postDelayed({ listenOnce(g) }, 300)
+        }
+    }
+
+    /** উত্তর দেখায় ও বলে; বলা শেষ হলে reply.next অনুযায়ী এগোয় */
+    private fun deliver(reply: Reply, g: Int, toast: Boolean = true) {
+        if (!alive) return
+        face(reply.emotion.emoji)
+        if (toast) Toast.makeText(this, reply.text, Toast.LENGTH_LONG).show()
+        voice.speak(reply) {
+            if (g != gen || !alive) return@speak
+            when (reply.next) {
+                Next.LISTEN -> if (mode == Mode.ACTIVE) listenOnce(g) else startStandby()
+                Next.STANDBY -> startStandby()
+                Next.WAIT -> {}
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        alive = false
+        gen++
+        if (instance === this) {
+            bubble?.let { windowManager.removeView(it) }
+            bubble = null
+            if (::voice.isInitialized) voice.shutdown()
+            instance = null
+        }
+        super.onDestroy()
+    }
+}
