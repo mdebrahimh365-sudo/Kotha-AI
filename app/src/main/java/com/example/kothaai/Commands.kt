@@ -40,6 +40,65 @@ class Commands(context: Context) {
     /** শেষ ৬টা কথোপকথন (শুধু মেমোরিতে, ফোনের বাইরে কোথাও রাখা হয় না)। chat = আলাপ/প্রশ্ন, ফোনের কাজ নয় */
     private class Turn(val user: String, val reply: String, val chat: Boolean)
 
+    private val deviceContext = context.applicationContext
+
+    /** টর্চ, ভলিউম, টাইমার: ইন্টারনেট ছাড়াই */
+    private fun deviceControl(t: String): String? = try {
+        val off = "বন্ধ" in t || "নেভা" in t
+        if ("টর্চ" in t || "ফ্ল্যাশলাইট" in t) {
+            val cm = deviceContext.getSystemService(android.hardware.camera2.CameraManager::class.java)
+            val id = cm.cameraIdList.first {
+                cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            cm.setTorchMode(id, !off)
+            if (off) "টর্চ বন্ধ করলাম।" else "টর্চ জ্বালিয়ে দিলাম।"
+        } else if (("ভলিউম" in t || "আওয়াজ" in t) && ("বাড়া" in t || "কমা" in t)) {
+            val up = "বাড়া" in t
+            val am = deviceContext.getSystemService(android.media.AudioManager::class.java)
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                if (up) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER,
+                android.media.AudioManager.FLAG_SHOW_UI)
+            if (up) "আওয়াজ বাড়ালাম।" else "আওয়াজ কমালাম।"
+        } else clock(t)
+    } catch (e: Exception) {
+        "এই কাজটা ফোনে করা গেল না।"
+    }
+
+    private fun clock(t: String): String? {
+        val timer = "টাইমার" in t
+        if (!timer && "অ্যালার্ম" !in t && "এলার্ম" !in t) return null
+        if ("বন্ধ" in t || "বাতিল" in t) return "ঘড়ি অ্যাপ থেকে বন্ধ করতে হবে।"
+        val d = t.map { if (it in '০'..'৯') '0' + (it - '০') else it }.joinToString("")
+        val n = Regex("\\d+").findAll(d).map { it.value.toIntOrNull() ?: 0 }.toList()
+        val intent: android.content.Intent
+        val said: String
+        if (timer) {
+            val unit = when { "ঘণ্টা" in t || "ঘন্টা" in t -> 3600; "সেকেন্ড" in t -> 1; "মিনিট" in t -> 60; else -> 0 }
+            if (n.size != 1 || unit == 0 || n[0] !in 1..(86400 / unit)) return "এভাবে বলো: ৫ মিনিটের টাইমার দাও।"
+            intent = android.content.Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+                .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, n[0] * unit)
+            said = "টাইমার চালু করছি।"
+        } else {
+            val am = "সকাল" in t || "ভোর" in t
+            val pm = "বিকাল" in t || "বিকেল" in t || "সন্ধ্যা" in t || "দুপুর" in t
+            val night = "রাত" in t
+            var h = n.getOrNull(0) ?: return "কয়টায়? যেমন: সকাল 7টায় অ্যালার্ম দাও।"
+            val m = n.getOrNull(1) ?: if ("সাড়ে" in t) 30 else 0
+            if (h !in 1..12 || m !in 0..59 || !(am || pm || night) || "পৌনে" in t || "সোয়া" in t)
+                return "সময়টা এভাবে বলো: রাত 9টা 15 মিনিটে অ্যালার্ম দাও।"
+            if (pm && h < 12) h += 12
+            if (night) h = if (h == 12) 0 else if (h >= 6) h + 12 else h
+            if (am && h == 12) h = 0
+            intent = android.content.Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+                .putExtra(android.provider.AlarmClock.EXTRA_HOUR, h)
+                .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, m)
+            said = "%d:%02d-এ অ্যালার্ম দিচ্ছি।".format(h, m)
+        }
+        intent.putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+        deviceContext.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        return said
+    }
+
     private val history = ArrayList<Turn>()
     private var lastOfflineQuestion: String? = null
     private var lastOfflineReply: String? = null
@@ -75,10 +134,21 @@ class Commands(context: Context) {
     fun handle(input: String, onDone: (Reply) -> Unit) {
         val t = BanglaBrain.norm(input)
         if (t.isEmpty()) return onDone(Reply("কিছু বলো, আমি শুনছি।"))
+        if ("ফেসবুক" in t && "স্টোরি" in t) {
+            val i = deviceContext.packageManager.getLaunchIntentForPackage("com.facebook.katana")
+                ?: return onDone(Reply("ফেসবুক অ্যাপ পাওয়া গেল না।"))
+            deviceContext.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            onDone(Reply("ফেসবুক খুলছি। ছবি বেছে শেয়ার বাটনটা তুমি নিজে চাপবে।"))
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                KothaAccessibilityService.instance?.clickByText("Create story") {}
+            }, 4000)
+            return
+        }
         // আলাপের ধাপে (ফোনের কাজ নয়) পৌঁছালে true হয়; তখন এই কথা Gemini-র ইতিহাসেও যায়
         var chatTurn = false
         val done: (Reply) -> Unit = { r ->
             if (r.text.isNotBlank()) remember(input, r.text, chatTurn)
+            if (r.text.isNotBlank()) UiState.chat = (UiState.chat + (input to r.text)).takeLast(6)
             onDone(r)
         }
         UiState.orb = OrbState.THINKING
@@ -136,6 +206,7 @@ class Commands(context: Context) {
         BanglaBrain.followUp(t)?.let { kind ->
             if (handleFollowUp(kind, input, t, persona, done)) return
         }
+        deviceControl(t)?.let { return done(Reply(it)) }
         BanglaBrain.math(t)?.let { return done(it) }
         BanglaBrain.dateTime(t)?.let { return done(it) }
         BanglaBrain.emotionReply(t, persona)?.let { return done(it) }

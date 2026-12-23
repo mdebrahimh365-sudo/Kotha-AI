@@ -135,6 +135,13 @@ class Prefs(context: Context) {
             UiState.dark = value
         }
 
+    var maleVoice: Boolean
+        get() = sp.getBoolean("male_voice", false)
+        set(value) {
+            sp.edit().putBoolean("male_voice", value).apply()
+            UiState.male = value
+        }
+
     var personality: Persona
         get() = Persona.from(sp.getString("persona", null))
         set(value) {

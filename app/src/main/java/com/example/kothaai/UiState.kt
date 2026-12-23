@@ -18,9 +18,12 @@ object UiState {
     var emotion by mutableStateOf(Emotion.NORMAL)
     var reply by mutableStateOf("হ্যালো বস! বলো, কী করতে পারি?")
     var persona by mutableStateOf(Persona.CARING)
+    var chat by mutableStateOf(listOf<Pair<String, String>>())
+    var male by mutableStateOf(false)
     var bilingual by mutableStateOf(false)
 
     fun load(prefs: Prefs) {
+        male = prefs.maleVoice
         dark = prefs.isDarkMode
         persona = prefs.personality
         bilingual = prefs.bilingual

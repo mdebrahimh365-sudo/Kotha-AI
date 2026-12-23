@@ -340,6 +340,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                 ) {
                     when (tab) {
                         0 -> HomeTab(
+                            onStop = { voice.stop(); voice.cancelListening() },
                             pal = pal,
                             micOk = micOk,
                             city = city,
@@ -396,7 +397,8 @@ private fun HomeTab(
     onTheme: () -> Unit,
     onScreen: () -> Unit,
     onLanguage: () -> Unit,
-    onAskMic: () -> Unit
+    onAskMic: () -> Unit,
+    onStop: () -> Unit
 ) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(Calendar.getInstance()) }
@@ -447,7 +449,9 @@ private fun HomeTab(
     }
 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Orb(UiState.orb, color, onOrbTap)
+        Dashboard(onStop, onOrbTap, onScreen)
+        QuickRail(goTo) { Orb(UiState.orb, color, onOrbTap) }
+        HomeCards()
         Text(
             UiState.orb.label,
             color = color, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 1.sp

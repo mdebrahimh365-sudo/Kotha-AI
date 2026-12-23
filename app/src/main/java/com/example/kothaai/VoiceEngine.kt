@@ -119,9 +119,9 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         return voices
             .filter { it.locale.language == "bn" || it.locale.language == "ben" }
             .filter { it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true }
-            .filterNot { isMale(it.name) }
+            .filterNot { if (prefs.maleVoice) isFemale(it.name) else isMale(it.name) }
             .sortedWith(
-                compareByDescending<Voice> { isFemale(it.name) }
+                compareByDescending<Voice> { if (prefs.maleVoice) isMale(it.name) else isFemale(it.name) }
                     .thenBy { it.isNetworkConnectionRequired }
                     .thenByDescending { it.locale.country.equals("BD", ignoreCase = true) }
                     .thenBy { it.name }
@@ -190,7 +190,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         // ব্যক্তিত্ব অনুযায়ী সূক্ষ্ম বদল, কিন্তু সবসময় নারী কণ্ঠের সীমার ভেতরে
         val persona = prefs.personality
-        tts.setPitch((reply.emotion.pitch + persona.pitchShift).coerceIn(1.26f, 1.34f))
+        applyVoice()
+        tts.setPitch(if (prefs.maleVoice) 0.88f else (reply.emotion.pitch + persona.pitchShift).coerceIn(1.26f, 1.34f))
         tts.setSpeechRate((reply.emotion.rate + persona.rateShift).coerceIn(0.94f, 1.06f))
         val r = tts.speak(reply.text.take(3500), TextToSpeech.QUEUE_FLUSH, Bundle(), id)
         if (r != TextToSpeech.SUCCESS) finished(id, true)

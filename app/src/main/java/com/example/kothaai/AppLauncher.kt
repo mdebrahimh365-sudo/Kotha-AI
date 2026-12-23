@@ -9,6 +9,7 @@ data class AppInfo(val label: String, val packageName: String)
 object AppLauncher {
 
     private val aliases: List<Pair<List<String>, List<String>>> = listOf(
+        "ইউটিউব স্টুডিও|youtube studio|yt studio" to "com.google.android.apps.youtube.creator",
         "ইউটিউব|youtube" to "com.google.android.youtube",
         "ফেসবুক|facebook" to "com.facebook.katana|com.facebook.lite",
         "হোয়াটসঅ্যাপ|হোয়াটসএপ|whatsapp" to "com.whatsapp|com.whatsapp.w4b",
