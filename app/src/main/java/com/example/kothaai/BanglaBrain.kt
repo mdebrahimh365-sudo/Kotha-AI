@@ -63,6 +63,14 @@ enum class ControlMatch { NO, YES, ALREADY }
 
 data class Teaching(val question: String, val answer: String)
 
+data class SmartHomeRequest(val device: String, val label: String, val on: Boolean)
+
+sealed class NoteCommand {
+    class Add(val text: String) : NoteCommand()
+    object SaveLast : NoteCommand()
+    object ListAll : NoteCommand()
+}
+
 /** কণ্ঠের ধরন: মেয়ে (ডিফল্ট) নাকি ছেলে */
 enum class Gender { FEMALE, MALE;
     companion object { fun from(name: String?): Gender = values().firstOrNull { it.name == name } ?: FEMALE }
@@ -2584,4 +2592,126 @@ object BanglaBrain {
         ).random(),
         Emotion.SAD
     )
+
+    // ---------------- কম্প্যানিয়ন কমান্ড: স্মার্ট হোম, লক, পাইলট, কল, নোট, রিসার্চ, শপিং ----------------
+
+    /** মেসেজ/পোস্ট/টাইপের কথার ভেতরের শব্দ যেন অন্য কমান্ড না চালায় */
+    fun isMessaging(t: String): Boolean =
+        contains(t, "হোয়াটসঅ্যাপ", "whatsapp", "ফেসবুক", "facebook", "পাঠাও", "লিখে", "টাইপ")
+
+    fun parseSmartHome(t: String): SmartHomeRequest? {
+        if (contains(t, "টর্চ", "ফ্ল্যাশ", "ফ্লাশ", "মোড", "থিম", "ইউটিউব")) return null
+        val light = has(t, "লাইট", "লাইটটা", "লাইটগুলো", "লাইটগুলা", "বাতি", "বাতিটা", "light", "lights")
+        val fan = has(t, "ফ্যান", "ফ্যানটা", "fan")
+        if (!light && !fan) return null
+        val off = has(t, "অফ", "বন্ধ", "নিভাও", "নিভিয়ে", "off")
+        val on = has(t, "অন", "জ্বালাও", "জ্বালিয়ে", "চালু", "চালাও", "ছাড়ো", "on")
+        if (on == off) return null
+        return when {
+            fan -> SmartHomeRequest("fan", "ফ্যান", on)
+            has(t, "সব") -> SmartHomeRequest("all_lights", "সব লাইট", on)
+            contains(t, "রুম", "ঘরের") -> SmartHomeRequest("room_light", "রুম লাইট", on)
+            else -> SmartHomeRequest("light", "লাইট", on)
+        }
+    }
+
+    fun isLockPhone(t: String): Boolean =
+        !contains(t, "আনলক", "unlock", "রেকর্ড", "খোল", "খুল") && has(
+            t, "ফোন লক করো", "ফোন লক কর", "ফোন লক করে দাও", "ফোনটা লক করো", "ফোনটা লক করে দাও",
+            "স্ক্রিন লক করো", "স্ক্রিন লক করে দাও", "স্ক্রিন অফ করো", "টার্মিনেট", "টার্মিনেট করো",
+            "স্ট্যান্ডবাই", "স্ট্যান্ডবাই মোড", "lock phone", "lock the phone", "terminate"
+        )
+
+    private fun onOff(t: String): Boolean? = when {
+        contains(t, "বন্ধ") || has(t, "অফ", "off") -> false
+        contains(t, "চালু") || has(t, "অন", "on") -> true
+        else -> null
+    }
+
+    fun parsePilot(t: String): Boolean? =
+        if (contains(t, "অটো পাইলট", "অটোপাইলট", "auto pilot", "autopilot", "পাইলট মোড")) onOff(t) else null
+
+    fun parsePresence(t: String): Boolean? = when {
+        contains(t, "খোঁজ নিও না", "খোঁজ নিতে হবে না") -> false
+        contains(t, "আমার খোঁজ নিও", "আমার খোঁজ নেবে") -> true
+        contains(t, "প্রেজেন্স মোড", "মিসিং মোড") -> onOff(t)
+        else -> null
+    }
+
+    /** true = কল ধরো, false = কেটে দাও */
+    fun parseCallControl(t: String): Boolean? = when {
+        has(t, "কল ধরো", "কলটা ধরো", "ফোন ধরো", "ফোনটা ধরো", "কল রিসিভ করো") -> true
+        has(t, "কল কেটে দাও", "কলটা কেটে দাও", "কল কাটো", "ফোন কেটে দাও", "কল রিজেক্ট করো") -> false
+        else -> null
+    }
+
+    private val noteFiller = listOf(
+        "নোট", "নোটে", "নোটটা", "নোটস", "রাখো", "রাখ", "রেখে", "দাও", "সেভ", "করো", "করে", "কর",
+        "লিখে", "লেখো", "লিখো", "note", "save", "এটা", "ওটা", "সেটা", "এগুলো", "ডিটেইলস", "ডিটেইলসগুলো",
+        "তথ্য", "তথ্যগুলো", "রেজাল্ট", "রেজাল্টগুলো", "সব", "বস", "প্লিজ", "একটু", "আমার"
+    ).map { norm(it) }.toSet()
+
+    fun parseNote(input: String): NoteCommand? {
+        val t = norm(input)
+        if (!has(t, "নোট", "নোটে", "নোটটা", "নোটগুলো", "নোটস", "note", "notes")) return null
+        if (contains(t, "হোয়াটসঅ্যাপ", "whatsapp", "ফেসবুক", "পাঠাও", "টাইপ")) return null
+        if (contains(t, "দেখাও", "পড়ো", "শোনাও", "কী কী", "কি কি", "দেখি") && t.split(" ").size <= 5) {
+            return NoteCommand.ListAll
+        }
+        if (!contains(t, "রাখ", "রেখে", "সেভ", "লিখ", "লেখ", "নোট করো", "নোট কর", "save")) return null
+        var words = input.trim().split(Regex("\\s+"))
+        val lead = words.takeWhile { norm(it) in noteFiller }
+        words = words.drop(lead.size)
+        // "নোট রাখো ..." হলে শেষের শব্দগুলো নোটেরই অংশ; "... নোট করে রাখো" হলে শেষ থেকে বাদ
+        if (lead.none { norm(it).startsWith(norm("নোট")) || norm(it) == "note" }) {
+            words = words.dropLastWhile { norm(it) in noteFiller }
+        }
+        val text = words.joinToString(" ").trim(' ', ':', ',', '-', '।')
+        return if (text.isEmpty()) NoteCommand.SaveLast else NoteCommand.Add(text)
+    }
+
+    fun noteTag(text: String): String {
+        val t = norm(text)
+        return when {
+            contains(t, "আইডিয়া", "idea") -> "আইডিয়া"
+            contains(t, "মনে করি", "রিমাইন্ডার", "টায়", "বাজে") -> "রিমাইন্ডার"
+            contains(t, "কিনতে", "কিনবো", "বাজার") -> "কেনাকাটা"
+            else -> "নোট"
+        }
+    }
+
+    private val researchFiller = listOf(
+        "আজকের", "আজকে", "আজ", "টপ", "সেরা", "নতুন", "সর্বশেষ", "লেটেস্ট", "নিউজ", "নিউজগুলো", "খবর",
+        "খবরগুলো", "সংবাদ", "শিরোনাম", "দাও", "বলো", "দেখাও", "শোনাও", "জানাও", "খুঁজে", "খুঁজো", "করো",
+        "আমাকে", "একটু", "কিছু", "সম্পর্কে", "নিয়ে", "বিষয়ে", "উপর", "ওপর", "দেশের", "বস", "প্লিজ", "top",
+        "latest", "news", "today", "research", "রিসার্চ", "ডিপ", "deep", "পড়ে", "শুনাও"
+    ).map { norm(it) }.toSet()
+
+    /** "আজকের টপ AI নিউজ দাও" -> "ai"; সাধারণ শিরোনাম চাইলে null */
+    fun parseResearch(t: String): String? {
+        if (contains(t, "কী খবর", "কি খবর", "ইউটিউব", "youtube", "আবহাওয়া", "weather") || has(t, "আমার", "তোমার")) return null
+        val research = contains(t, "রিসার্চ", "research")
+        val news = contains(t, "নিউজ", "খবর", "সংবাদ") || has(t, "news")
+        if (!research && !news) return null
+        if (!research && !contains(t, "দাও", "বলো", "দেখাও", "শোনাও", "জানাও", "খুঁজ", "করো")) return null
+        return t.split(" ").filter { it !in researchFiller }.joinToString(" ").ifBlank { null }
+    }
+
+    private val shopFiller = listOf(
+        "খুঁজে", "খুঁজো", "দাও", "দেখাও", "বলো", "সাজেস্ট", "করো", "আমাকে", "আমার", "একটা", "একটু", "কিছু",
+        "বস", "প্লিজ", "প্রোডাক্ট"
+    ).map { norm(it) }.toSet()
+
+    fun parseShopping(t: String): String? {
+        if (contains(t, "ইউটিউব", "youtube")) return null
+        val buy = contains(
+            t, "বাজেট ফ্রেন্ডলি", "বাজেটের মধ্যে", "সস্তা", "টাকার মধ্যে", "হাজারের মধ্যে",
+            "দামের মধ্যে", "প্রোডাক্ট", "কিনতে চাই", "দাম তুলনা"
+        ) || has(t, "বাজেটে")
+        if (!buy || !contains(t, "খুঁজ", "দেখাও", "সাজেস্ট", "বলো", "দাও")) return null
+        return t.split(" ").filter { it !in shopFiller }.joinToString(" ").ifBlank { null }
+    }
+
+    fun isBored(t: String): Boolean =
+        t.split(" ").size <= 6 && contains(t, "বোরিং", "বোর লাগছে", "বোর হচ্ছি", "bored", "boring")
 }

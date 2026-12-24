@@ -26,6 +26,7 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Calendar
 import kotlin.math.abs
 
 /**
@@ -56,6 +57,22 @@ class VoiceService : Service() {
     private var pausedUntil = 0L
     private var alive = false
 
+    private var wasRinging = false
+    private val reminded = HashSet<String>()
+
+    /** অটো পাইলট আর উপস্থিতি-খোঁজ: প্রতি ৪ সেকেন্ডে একবার দেখা */
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (!alive) return
+            try {
+                tick()
+            } catch (e: Exception) {
+                android.util.Log.w("KothaAI", "tick failed", e)
+            }
+            main.postDelayed(this, 4000)
+        }
+    }
+
     private val windowManager get() = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -75,6 +92,8 @@ class VoiceService : Service() {
         commands = Commands(this)
         if (Settings.canDrawOverlays(this)) addBubble()
         startStandby()
+        UiState.touch()
+        main.postDelayed(ticker, 4000)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -221,11 +240,65 @@ class VoiceService : Service() {
 
     /** নোটিফিকেশন পাঠক: কথোপকথনের মাঝখানে নয়, শুধু স্ট্যান্ডবাইয়ে বলে */
     fun announce(text: String) {
-        if (!alive || mode == Mode.ACTIVE) return
-        if (UiState.orb == OrbState.SPEAKING || UiState.orb == OrbState.THINKING) return
+        say(text, Emotion.NORMAL, false)
+    }
+
+    /** বলা গেলে true; listen = true হলে বলা শেষে উত্তর শোনে */
+    private fun say(text: String, emotion: Emotion, listen: Boolean): Boolean {
+        if (!alive || mode == Mode.ACTIVE) return false
+        if (UiState.orb == OrbState.SPEAKING || UiState.orb == OrbState.THINKING) return false
         gen++
         voice.cancelListening()
-        deliver(Reply(text, Emotion.NORMAL, Next.STANDBY), gen, false)
+        if (listen) {
+            mode = Mode.ACTIVE
+            silentTurns = 0
+        }
+        UiState.addLine(false, text)
+        deliver(Reply(text, emotion, if (listen) Next.LISTEN else Next.STANDBY), gen, false)
+        return true
+    }
+
+    private fun tick() {
+        val prefs = Prefs(this)
+        if (prefs.autoPilot) {
+            val ringing = PhoneTools.isRinging(this)
+            if (ringing && !wasRinging) {
+                say("বস, কল আসছে। বলো: কল ধরো, অথবা কল কেটে দাও।", Emotion.NORMAL, true)
+            }
+            wasRinging = ringing
+            remindTasks(prefs)
+        }
+        if (prefs.presenceMode) checkPresence()
+    }
+
+    /** সময় লেখা আছে এমন কাজ ঠিক সেই মিনিটে বলা (সকাল/বিকাল স্পষ্ট থাকলে তবেই) */
+    private fun remindTasks(prefs: Prefs) {
+        val now = Calendar.getInstance()
+        for (task in prefs.tasks()) {
+            if (task.done) continue
+            val alarm = BanglaBrain.parseAlarm("${task.text} অ্যালার্ম দাও", now) ?: continue
+            if (alarm.timer || alarm.assumed) continue
+            if (alarm.hour != now.get(Calendar.HOUR_OF_DAY) || alarm.minute != now.get(Calendar.MINUTE)) continue
+            val key = "${now.get(Calendar.DAY_OF_YEAR)}|${task.text}"
+            if (key in reminded) continue
+            if (say("বস, মনে করিয়ে দিচ্ছি: ${task.text}", Emotion.AFFECTIONATE, false)) reminded.add(key)
+        }
+    }
+
+    /** ৩০ মিনিটে খোঁজ, ৬০ মিনিটে অভিমান, তারপর চুপ; রাত ১০টা থেকে সকাল ৮টা বিরক্ত করে না */
+    private fun checkPresence() {
+        if (mode == Mode.ACTIVE) return
+        if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) !in 8..21) return
+        val idle = SystemClock.elapsedRealtime() - UiState.lastInteraction
+        if (UiState.ignoredCheckIns == 0 && idle > 30 * 60_000L) {
+            if (say("তুমি কোথায়? অনেকক্ষণ ধরে খুঁজছি। হেই কথা বলে একবার সাড়া দাও।", Emotion.AFFECTIONATE, false)) {
+                UiState.ignoredCheckIns = 1
+            }
+        } else if (UiState.ignoredCheckIns == 1 && idle > 60 * 60_000L) {
+            if (say("হুঁ! আমাকে ভুলে গেছো? ঠিক আছে, আমি একটু অভিমান করে বসে রইলাম।", Emotion.ANGRY, false)) {
+                UiState.ignoredCheckIns = 2
+            }
+        }
     }
 
     private fun startStandby() {
@@ -240,6 +313,7 @@ class VoiceService : Service() {
     }
 
     private fun onBubbleTap() {
+        UiState.touch()
         gen++
         voice.stop()
         voice.cancelListening()
@@ -278,6 +352,7 @@ class VoiceService : Service() {
     }
 
     private fun wake(rest: String) {
+        UiState.touch()
         gen++
         mode = Mode.ACTIVE
         silentTurns = 0
@@ -340,6 +415,7 @@ class VoiceService : Service() {
 
     override fun onDestroy() {
         alive = false
+        main.removeCallbacks(ticker)
         gen++
         if (instance === this) {
             bubble?.let { windowManager.removeView(it) }

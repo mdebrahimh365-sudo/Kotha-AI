@@ -1,5 +1,6 @@
 package com.example.kothaai
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -10,6 +11,8 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.os.Build
+import android.telecom.TelecomManager
 import android.provider.ContactsContract
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -212,5 +215,102 @@ object PhoneTools {
         } finally {
             c?.disconnect()
         }
+    }
+
+    // ---------------- ডিভাইস তাপমাত্রা ----------------
+
+    /** ব্যাটারির তাপমাত্রা (°C); ঘরের বা বাইরের তাপমাত্রা নয় */
+    fun deviceTemp(context: Context): Float? {
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val t = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+        return if (t <= 0) null else t / 10f
+    }
+
+    // ---------------- ফোন কল ----------------
+
+    fun isRinging(context: Context): Boolean =
+        (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).mode == AudioManager.MODE_RINGTONE
+
+    /** অনুরোধ পাঠানো গেলে true (ANSWER_PHONE_CALLS অনুমতি লাগে) */
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun answerCall(context: Context): Boolean = try {
+        if (!has(context, android.Manifest.permission.ANSWER_PHONE_CALLS)) false
+        else {
+            (context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).acceptRingingCall()
+            true
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun endCall(context: Context): Boolean = try {
+        Build.VERSION.SDK_INT >= 28 &&
+            has(context, android.Manifest.permission.ANSWER_PHONE_CALLS) &&
+            (context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).endCall()
+    } catch (e: Exception) {
+        false
+    }
+
+    // ---------------- স্মার্ট হোম ----------------
+
+    /** ওয়েবহুকে GET অনুরোধ; HTTP কোড ফেরত, পৌঁছানো না গেলে null। ব্যাকগ্রাউন্ড থ্রেডে ডাকো। */
+    fun smartHome(template: String, device: String, on: Boolean): Int? {
+        if (!template.startsWith("https://")) return null
+        var c: HttpURLConnection? = null
+        return try {
+            val url = template.replace("{device}", device).replace("{state}", if (on) "on" else "off")
+            c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 8000
+            c.readTimeout = 8000
+            c.responseCode
+        } catch (e: Exception) {
+            null
+        } finally {
+            c?.disconnect()
+        }
+    }
+
+    // ---------------- রিসার্চ ও শপিং ----------------
+
+    private fun xmlText(s: String): String = s
+        .replace("<![CDATA[", "").replace("]]>", "")
+        .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+        .replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+        .trim()
+
+    /** কোনো বিষয়ে গুগল নিউজ আরএসএস (গত ৭ দিন)। শুধু বিষয়টা বাইরে যায়। ব্যাকগ্রাউন্ড থ্রেডে ডাকো। */
+    fun searchNews(topic: String, max: Int = 6): List<ResearchItem> {
+        var c: HttpURLConnection? = null
+        return try {
+            val q = URLEncoder.encode("$topic when:7d", "UTF-8")
+            c = URL("https://news.google.com/rss/search?q=$q&hl=bn&gl=BD&ceid=BD:bn")
+                .openConnection() as HttpURLConnection
+            c.connectTimeout = 8000
+            c.readTimeout = 8000
+            if (c.responseCode !in 200..299) return emptyList()
+            val xml = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { m ->
+                val body = m.groupValues[1]
+                val title = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)
+                val link = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)
+                if (title == null || link == null) null else ResearchItem(xmlText(title), xmlText(link))
+            }.take(max).toList()
+        } catch (e: Exception) {
+            emptyList()
+        } finally {
+            c?.disconnect()
+        }
+    }
+
+    fun shopLinks(query: String): List<ResearchItem> {
+        val q = URLEncoder.encode(query, "UTF-8")
+        return listOf(
+            ResearchItem("Daraz-এ দাম দেখো", "https://www.daraz.com.bd/catalog/?q=$q"),
+            ResearchItem("Star Tech-এ দেখো", "https://www.startech.com.bd/product/search?search=$q"),
+            ResearchItem("Google Shopping-এ তুলনা করো", "https://www.google.com/search?tbm=shop&gl=bd&q=$q")
+        )
     }
 }

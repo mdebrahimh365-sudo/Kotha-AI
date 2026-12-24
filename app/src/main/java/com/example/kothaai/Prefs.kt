@@ -173,6 +173,44 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("read_notifications", false)
         set(value) = sp.edit().putBoolean("read_notifications", value).apply()
 
+    var orbMode: Boolean
+        get() = sp.getBoolean("orb_mode", false)
+        set(value) {
+            sp.edit().putBoolean("orb_mode", value).apply()
+            UiState.orbMode = value
+        }
+
+    /** চালু করলে নোটিফিকেশন পড়াও চালু হয়; বন্ধ করলে আগের অবস্থায় ফেরে */
+    var autoPilot: Boolean
+        get() = sp.getBoolean("auto_pilot", false)
+        set(value) {
+            if (value != autoPilot) {
+                if (value) {
+                    sp.edit().putBoolean("pilot_prev_read", readNotifications).apply()
+                    readNotifications = true
+                } else {
+                    readNotifications = sp.getBoolean("pilot_prev_read", false)
+                }
+                sp.edit().putBoolean("auto_pilot", value).apply()
+            }
+            UiState.autoPilot = value
+        }
+
+    /** অনেকক্ষণ কথা না হলে নিজে থেকে খোঁজ নেওয়া (ডিফল্ট বন্ধ) */
+    var presenceMode: Boolean
+        get() = sp.getBoolean("presence_mode", false)
+        set(value) = sp.edit().putBoolean("presence_mode", value).apply()
+
+    /** LIVE CAMERA চালু হলে একবার ছবি দেখে মন্তব্য (AI Key থাকলে ছবিটা Gemini-তে যায়) */
+    var cameraComment: Boolean
+        get() = sp.getBoolean("camera_comment", true)
+        set(value) = sp.edit().putBoolean("camera_comment", value).apply()
+
+    /** স্মার্ট হোম ওয়েবহুক, যেমন https://maker.ifttt.com/trigger/{device}_{state}/with/key/XXXX */
+    var smartHomeUrl: String
+        get() = sp.getString("smart_home_url", "") ?: ""
+        set(value) = sp.edit().putString("smart_home_url", value.trim()).apply()
+
     var city: String
         get() = sp.getString("city", "") ?: ""
         set(value) = sp.edit().putString("city", value.trim()).apply()
@@ -220,6 +258,17 @@ class Prefs(context: Context) {
         val key = BanglaBrain.norm(clean)
         if (now.any { BanglaBrain.norm(it.text) == key }) return false
         writeTasks((now + TaskItem(clean, false)).takeLast(50))
+        return true
+    }
+
+    /** ট্যাগসহ লম্বা নোট; TODAY TASKS-এই থাকে */
+    fun addNote(tag: String, text: String): Boolean {
+        val clean = text.trim().take(800)
+        if (clean.isEmpty()) return false
+        val line = "#$tag $clean"
+        val now = tasks()
+        if (now.any { it.text == line }) return false
+        writeTasks((now + TaskItem(line, false)).takeLast(50))
         return true
     }
 
