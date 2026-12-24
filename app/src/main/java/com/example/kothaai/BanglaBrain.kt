@@ -63,6 +63,34 @@ enum class ControlMatch { NO, YES, ALREADY }
 
 data class Teaching(val question: String, val answer: String)
 
+/** কণ্ঠের ধরন: মেয়ে (ডিফল্ট) নাকি ছেলে */
+enum class Gender { FEMALE, MALE;
+    companion object { fun from(name: String?): Gender = values().firstOrNull { it.name == name } ?: FEMALE }
+}
+
+/** আজকের কাজের তালিকার ভয়েস-কমান্ড */
+sealed class TaskCommand {
+    /** text খালি হলে কী যোগ করবো জিজ্ঞেস করতে হবে; reminder = "মনে করিয়ে দিও" ধরনের বলা */
+    data class Add(val text: String, val reminder: Boolean = false) : TaskCommand()
+    object ListAll : TaskCommand()
+    /** query = "২" এর মতো ক্রম (১ থেকে), নইলে কাজের নামের অংশ, নইলে খালি */
+    data class Complete(val query: String) : TaskCommand()
+    object ClearDone : TaskCommand()
+    object ClearAll : TaskCommand()
+}
+
+enum class VolumeAction { UP, DOWN, MAX, MUTE, UNMUTE }
+data class VolumeRequest(val action: VolumeAction, val steps: Int)
+
+/** timer = true হলে seconds দিয়ে টাইমার; নইলে hour(০-২৩):minute এ অ্যালার্ম। assumed = সকাল/বিকাল বলা হয়নি, আন্দাজে ধরা */
+data class AlarmRequest(
+    val timer: Boolean,
+    val hour: Int = 0,
+    val minute: Int = 0,
+    val seconds: Int = 0,
+    val assumed: Boolean = false
+)
+
 /** Android ছাড়া চলে এমন সব ভাষা-বোঝার লজিক */
 object BanglaBrain {
 
@@ -2141,6 +2169,410 @@ object BanglaBrain {
             picked.append(sentence.take(420)).append(' ')
         }
         return picked.toString().trim()
+    }
+
+    // ---------------- রাউন্ড ১১: কণ্ঠ, টাস্ক, টর্চ, ভলিউম, অ্যালার্ম, ফেসবুক, টাইপ ----------------
+
+    /** আবেগের বাংলা নাম (মুড ব্যাজের জন্য) */
+    fun moodLabel(e: Emotion): String = when (e) {
+        Emotion.HAPPY -> "খুশি ও প্রাণবন্ত"
+        Emotion.SAD -> "চিন্তিত"
+        Emotion.ANGRY -> "অভিমানী"
+        Emotion.AFFECTIONATE -> "আদুরে ও স্নেহময়"
+        Emotion.FAREWELL -> "বিদায়ের মুড"
+        Emotion.NORMAL -> "স্বাভাবিক"
+    }
+
+    /** "ছেলের গলায় বলো", "মেয়ে হয়ে যাও", "পুরুষ কণ্ঠ চালু করো"; অন্য কিছু হলে null */
+    fun parseVoiceGender(text: String): Gender? {
+        val t = norm(text)
+        val female = contains(t, "মেয়ে", "মেয়ের", "নারী", "মহিলা") || has(t, "female")
+        val male = !has(t, "female") && (contains(t, "ছেলে", "ছেলের", "পুরুষ") || has(t, "male"))
+        if (female == male) return null
+        val voiceWord = contains(t, "গলায়", "কণ্ঠ", "কন্ঠ", "ভয়েস", "আওয়াজ", "স্বরে", "voice") ||
+            has(t, "হয়ে যাও", "হও", "মোড", "মোডে", "সুইচ")
+        val action = contains(t, "করো", "কর ", "দাও", "বলো", "চাই", "চালাও", "যাও", "হও", "বদলাও", "পাল্টাও", "ব্যবহার", "মোড", "সুইচ", "শোনাও", "চালু") ||
+            t.endsWith(" কর")
+        if (!voiceWord || !action) return null
+        return if (male) Gender.MALE else Gender.FEMALE
+    }
+
+    // ---- টাস্ক ----
+
+    private val taskFiller = listOf(
+        "টাস্ক", "টাস্কটা", "টাস্কটি", "টাস্কের", "কাজ", "কাজটা", "কাজটি", "শেষ", "হয়ে", "গেছে", "গেল", "গেলো",
+        "করেছি", "করলাম", "সম্পন্ন", "করো", "কর", "করে", "দাও", "ফেলো", "টিক", "মার্ক", "নম্বর", "নাম্বার",
+        "নং", "আমার", "আজকের", "বস", "done", "complete", "completed", "task", "এটা", "ওটা", "সেটা",
+        "তালিকার", "তালিকায়", "লিস্টের", "লিস্টে", "তালিকা", "লিস্ট", "থেকে", "এর", "এই", "ঐ", "এ", "টা", "টি"
+    ).map { norm(it) }.toSet()
+
+    private fun taskWordIn(t: String) =
+        contains(t, "টাস্ক", "টু-ডু", "টুডু", "করণীয়", "কাজের তালিকা", "কাজের লিস্ট", "todo", "to do") || has(t, "task", "tasks")
+
+    fun parseTask(text: String): TaskCommand? {
+        val t = norm(text)
+        val taskWord = taskWordIn(t)
+        val workList = contains(t, "কাজের তালিকা", "কাজের লিস্ট")
+
+        // মোছা
+        if ((taskWord || workList) && contains(t, "মুছে", "মুছো", "মুছ ", "ক্লিয়ার", "পরিষ্কার", "ডিলিট", "clear", "delete")) {
+            if (contains(t, "শেষ হওয়া", "শেষ হয়ে যাওয়া", "সম্পন্ন", "হয়ে যাওয়া", "done")) return TaskCommand.ClearDone
+            if (contains(t, "সব")) return TaskCommand.ClearAll
+            return null
+        }
+
+        // যোগ করা
+        val addVerb = "(?:যোগ করো|যোগ কর|যোগ করুন|যোগ দাও|যোগ করে দাও|এড করো|এড কর|অ্যাড করো|রাখো|লিখে রাখো|তুলে রাখো|রেখে দাও|লিখো|লেখো)"
+        val taskNoun = "(?:আমার |আজকের )?(?:টাস্ক|টু-ডু|টুডু|todo|task|কাজ)"
+        val listNoun = "(?:আমার |আজকের )?(?:টাস্ক লিস্টে|টাস্ক তালিকায়|টাস্ক তালিকাতে|টাস্কে|টাস্ক|কাজের তালিকায়|কাজের তালিকাতে|কাজের লিস্টে|টু-ডুতে|টুডুতে|todo তে|task এ)"
+        val c = clean(text)
+        ci("^$taskNoun(?: লিস্টে| তালিকায়| তালিকাতে)?\\s+$addVerb(?:\\s*[:,-]\\s*|\\s+)(.+)$").find(c)?.let {
+            val x = it.groupValues[1].trim()
+            if (x.isNotEmpty()) return TaskCommand.Add(x)
+        }
+        ci("^$taskNoun(?: লিস্টে| তালিকায়| তালিকাতে)?\\s+$addVerb$").find(c)?.let { return TaskCommand.Add("") }
+        ci("^(.+?)\\s+$listNoun\\s+$addVerb$").find(c)?.let {
+            val x = it.groupValues[1].trim()
+            if (x.isNotEmpty()) return TaskCommand.Add(x)
+        }
+        ci("^(?:আজকের কাজে|আজকের টাস্কে|আজকের টাস্ক লিস্টে)\\s+(.+?)\\s+$addVerb$").find(c)?.let {
+            return TaskCommand.Add(it.groupValues[1].trim())
+        }
+        ci("^(?:আমাকে )?(.+?)\\s+(?:মনে করিয়ে দিও|মনে করিয়ে দাও|মনে করাও|মনে করিয়ে দিবে|মনে করিয়ে দেবে)$").find(c)?.let {
+            val x = it.groupValues[1].trim().replace(bnRegex("\\s+(?:কথাটা|কথা)$"), "")
+            if (x.length >= 2) return TaskCommand.Add(x, reminder = true)
+        }
+
+        // শেষ করা
+        val done = contains(t, "শেষ", "হয়ে গেছে", "হয়ে গেল", "সম্পন্ন", "করেছি", "করে ফেলেছি", "complete", "done", "টিক")
+        val hasNumber = t.split(" ").any { numberOf(it) != null || ordinalWords.any { o -> it.startsWith(norm(o)) } }
+        if (done && (taskWord || workList || (contains(t, "কাজ") && hasNumber && contains(t, "নম্বর", "নাম্বার", "নং")))) {
+            val rest = t.split(" ").filter { it !in taskFiller }
+            if (rest.isEmpty()) return TaskCommand.Complete("")
+            if (rest.size == 1) {
+                val w = rest[0]
+                val oi = ordinalWords.indexOfFirst { w.startsWith(norm(it)) }
+                if (oi >= 0) return TaskCommand.Complete(toBnDigits((oi + 1).toString()))
+                numberOf(w)?.let { n -> if (n % 1.0 == 0.0 && n in 1.0..99.0) return TaskCommand.Complete(toBnDigits(n.toInt().toString())) }
+            }
+            return TaskCommand.Complete(rest.joinToString(" "))
+        }
+
+        // তালিকা শোনা
+        val askList = contains(t, "কী কী", "কি কি", "কী আছে", "কি আছে", "দেখাও", "দেখি", "পড়ো", "শোনাও", "বলো", "তালিকা", "লিস্ট", "list", "কয়টা", "কতগুলো", "কত")
+        if ((taskWord || workList) && askList) return TaskCommand.ListAll
+        if (contains(t, "আজকের কাজ", "আজকের টাস্ক", "আজকে কী কী করতে হবে", "আজ কী কী করতে হবে",
+                "আজকে কি কি করতে হবে", "আজ কি কি করতে হবে", "আমার করণীয়", "আমার কাজের তালিকা") && !done
+        ) return TaskCommand.ListAll
+        return null
+    }
+
+    // ---- টর্চ ----
+
+    /** true = জ্বালাও, false = নেভাও, null = টর্চের কথা নয় */
+    fun parseTorch(text: String): Boolean? {
+        val t = norm(text)
+        if (!contains(t, "টর্চ", "ফ্ল্যাশলাইট", "ফ্লাশলাইট", "ফ্ল্যাশ লাইট", "ফ্লাশ লাইট", "flashlight", "torch")) return null
+        if (contains(t, "টর্চার")) return null
+        val off = contains(t, "নিভাও", "নিভিয়ে", "নেভাও", "নিভান", "বন্ধ") || has(t, "অফ", "off")
+        val on = contains(t, "জ্বালাও", "জ্বালিয়ে", "জ্বালান", "জালাও", "চালু", "চালাও", "লাগাও") ||
+            has(t, "অন", "on", "দাও", "ধরো")
+        return when {
+            off -> false
+            on -> true
+            else -> null
+        }
+    }
+
+    // ---- ভলিউম ----
+
+    fun parseVolume(text: String): VolumeRequest? {
+        val t = norm(text)
+        if (contains(t, "আনমিউট", "unmute", "মিউট খোলো", "মিউট বন্ধ", "মিউট তুলে")) return VolumeRequest(VolumeAction.UNMUTE, 0)
+        if (contains(t, "মিউট", "নিঃশব্দ") || has(t, "mute")) return VolumeRequest(VolumeAction.MUTE, 0)
+        if (!contains(t, "ভলিউম", "আওয়াজ", "সাউন্ড", "শব্দ", "volume")) return null
+        val up = contains(t, "বাড়াও", "বাড়া", "বাড়ান", "বাড়িয়ে", "বেশি", "বেশী", "জোরে", "জোর ", "increase") ||
+            has(t, "আপ", "up")
+        val down = contains(t, "কমাও", "কমিয়ে", "কমান", "কম করো", "কম কর", "আস্তে", "ছোট করো", "decrease") ||
+            has(t, "ডাউন", "down", "কম")
+        val steps = when {
+            contains(t, "একটু", "অল্প", "সামান্য") -> 1
+            contains(t, "অনেক", "বেশ করে", "খুব") -> 4
+            else -> 2
+        }
+        if (contains(t, "সর্বনিম্ন", "মিনিমাম", "একদম কম", "সবচেয়ে কম")) return VolumeRequest(VolumeAction.MUTE, 0)
+        if (contains(t, "ফুল", "সর্বোচ্চ", "ম্যাক্স", "পুরো", "একদম বেশি", "সবচেয়ে বেশি", "max")) return VolumeRequest(VolumeAction.MAX, 0)
+        return when {
+            up && !down -> VolumeRequest(VolumeAction.UP, steps)
+            down && !up -> VolumeRequest(VolumeAction.DOWN, steps)
+            else -> null
+        }
+    }
+
+    // ---- অ্যালার্ম ও টাইমার ----
+
+    private val alarmWords = listOf("অ্যালার্ম", "এলার্ম", "অ্যালারাম", "এলারাম", "অ্যালার্মটা", "alarm")
+    private val timerWords = listOf("টাইমার", "টাইমারটা", "timer", "কাউন্টডাউন", "countdown")
+    private val hourSfx = listOf("টায়", "টার", "টোয়", "টা", "টো").map { norm(it) }
+    private val sepSfx = setOf("টা", "টায়", "টার", "টে").map { norm(it) }.toSet()
+    private val timeUnits = listOf("মিনিট", "ঘণ্টা", "ঘন্টা", "সেকেন্ড").map { norm(it) }
+
+    private fun isTimeUnit(tok: String?) = tok != null && timeUnits.any { tok.startsWith(it) }
+
+    private class HTok(val value: Int, val minute: Int, val suffixed: Boolean)
+
+    private fun hourToken(tok: String): HTok? {
+        for (s in hourSfx) {
+            if (tok.length > s.length && tok.endsWith(s)) {
+                val head = tok.dropLast(s.length)
+                if (head == norm("দেড়")) return HTok(1, 30, true)
+                if (head == norm("আড়াই")) return HTok(2, 30, true)
+                val n = simpleNumber(head)
+                if (n != null && n % 1.0 == 0.0 && n in 0.0..24.0) return HTok(n.toInt(), 0, true)
+            }
+        }
+        val n = simpleNumber(tok) ?: return null
+        if (n % 1.0 != 0.0 || n < 0 || n > 24) return null
+        return HTok(n.toInt(), 0, false)
+    }
+
+    private fun periodOf(tokens: List<String>): Int {
+        for (tok in tokens) {
+            when {
+                tok.startsWith(norm("ভোর")) -> return 1
+                tok.startsWith(norm("সকাল")) -> return 2
+                tok.startsWith(norm("দুপুর")) -> return 3
+                tok.startsWith(norm("বিকাল")) || tok.startsWith(norm("বিকেল")) -> return 4
+                tok.startsWith(norm("সন্ধ্যা")) || tok.startsWith(norm("সন্ধ্যে")) || tok.startsWith(norm("সন্ধ্যে")) -> return 5
+                tok.startsWith(norm("রাত")) -> return 6
+            }
+        }
+        return 0
+    }
+
+    /** (ঘণ্টা ০-২৩, মিনিট, আন্দাজে-ধরা) */
+    private fun clockOf(tokens: List<String>, now: Calendar): Triple<Int, Int, Boolean>? {
+        val period = periodOf(tokens)
+        val sadhe = norm("সাড়ে"); val soya = norm("সোয়া"); val pawne = norm("পৌনে")
+        for (i in tokens.indices) {
+            val ht = hourToken(tokens[i]) ?: continue
+            if (isTimeUnit(tokens.getOrNull(i + 1))) continue
+            val mod = when (tokens.getOrNull(i - 1)) {
+                sadhe -> 30
+                soya -> 15
+                pawne -> -15
+                else -> null
+            }
+            var j = i + 1
+            var suffixed = ht.suffixed
+            if (tokens.getOrNull(j) in sepSfx) { suffixed = true; j++ }
+            if (!(suffixed || mod != null || period != 0)) continue
+            var minute = ht.minute
+            var h = ht.value
+            if (mod != null) {
+                minute = if (mod < 0) 45 else mod
+            } else if (ht.minute == 0) {
+                val mt = tokens.getOrNull(j)
+                val mv = mt?.let { simpleNumber(it) }
+                if (mt != null && mv != null && mv % 1.0 == 0.0 && mv in 0.0..59.0 && hourSfx.none { mt.endsWith(it) && mt.length > it.length }) {
+                    minute = mv.toInt()
+                }
+            }
+            if (mod != null && mod < 0) h = when (h) { 1 -> 12; 0 -> 23; else -> h - 1 }
+            if (h > 12) return Triple(h % 24, minute, false)
+            if (h == 0) return Triple(0, minute, false)
+            val h24 = when (period) {
+                1, 2 -> if (h == 12) 0 else h
+                3 -> if (h == 12 || h in 10..11) h else h + 12
+                4, 5 -> if (h == 12) 12 else h + 12
+                6 -> when {
+                    h == 12 -> 0
+                    h in 1..4 -> h
+                    else -> h + 12
+                }
+                else -> -1
+            }
+            if (h24 >= 0) return Triple(h24 % 24, minute, false)
+            val cur = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+            val am = (h % 12) * 60 + minute
+            val pm = am + 720
+            fun delta(c: Int) = ((c - cur) % 1440 + 1440) % 1440
+            val pick = if (delta(am) <= delta(pm)) am else pm
+            return Triple((pick / 60) % 24, pick % 60, true)
+        }
+        return null
+    }
+
+    private fun durationSeconds(tokens: List<String>): Int {
+        var total = 0.0
+        for (i in tokens.indices) {
+            val u = tokens[i]
+            val unit = when {
+                u.startsWith(norm("সেকেন্ড")) -> 1
+                u.startsWith(norm("মিনিট")) -> 60
+                u.startsWith(norm("ঘণ্টা")) || u.startsWith(norm("ঘন্টা")) -> 3600
+                else -> continue
+            }
+            val prev = tokens.getOrNull(i - 1) ?: continue
+            val factor: Double = when (prev) {
+                norm("আধা"), norm("আধ") -> 0.5
+                norm("দেড়") -> 1.5
+                norm("সোয়া") -> 1.25
+                norm("আড়াই") -> 2.5
+                else -> {
+                    val n = numberOf(prev) ?: continue
+                    if (tokens.getOrNull(i - 2) == norm("সাড়ে")) n + 0.5 else n
+                }
+            }
+            total += factor * unit
+        }
+        return total.toInt()
+    }
+
+    private fun alarmWordIn(t: String) = contains(t, *alarmWords.toTypedArray())
+    private fun timerWordIn(t: String) = contains(t, *timerWords.toTypedArray())
+
+    fun isAlarmCancel(text: String): Boolean {
+        val t = norm(text)
+        return (alarmWordIn(t) || timerWordIn(t)) &&
+            contains(t, "বন্ধ করো", "বন্ধ কর", "বাতিল", "ডিলিট", "মুছে", "মুছো", "ক্যানসেল", "cancel", "অফ করো")
+    }
+
+    fun isAlarmShow(text: String): Boolean {
+        val t = norm(text)
+        return alarmWordIn(t) && contains(t, "দেখাও", "দেখি", "তালিকা", "লিস্ট") && !isAlarmCancel(text)
+    }
+
+    /** সময়/মেয়াদ বলা না থাকলেও "অ্যালার্ম/টাইমার" কথাটা আছে কি না — থাকলে সময় জিজ্ঞেস করতে হবে */
+    fun wantsAlarmOrTimer(text: String): Boolean {
+        val t = norm(text)
+        return (alarmWordIn(t) || timerWordIn(t)) && !isAlarmCancel(text) && !isAlarmShow(text)
+    }
+
+    fun parseAlarm(text: String, now: Calendar = Calendar.getInstance()): AlarmRequest? {
+        val t = norm(text)
+        val explicitAlarm = alarmWordIn(t)
+        val explicitTimer = timerWordIn(t)
+        val implicit = contains(t, "ঘুম থেকে তুলে", "ঘুম থেকে উঠিয়ে", "জাগিয়ে দিও", "জাগিয়ে দাও", "ডেকে দিও",
+            "পরে মনে করিয়ে", "পর মনে করিয়ে", "পরে ডেকে", "পর ডেকে")
+        if (!explicitAlarm && !explicitTimer && !implicit) return null
+        if (isAlarmCancel(text) || isAlarmShow(text)) return null
+        val tokens = t.split(" ")
+        val secs = durationSeconds(tokens)
+        if (explicitTimer && secs > 0) return AlarmRequest(true, seconds = secs)
+        clockOf(tokens, now)?.let { return AlarmRequest(false, it.first, it.second, assumed = it.third) }
+        if (secs > 0) return AlarmRequest(true, seconds = secs)
+        return null
+    }
+
+    private fun bn(n: Int) = toBnDigits(n.toString())
+
+    /** "সকাল ৬টা ৩০ মিনিট" */
+    fun alarmLabel(h24: Int, minute: Int): String {
+        val period = when (h24) {
+            in 0..3 -> "রাত"
+            in 4..5 -> "ভোর"
+            in 6..11 -> "সকাল"
+            in 12..15 -> "দুপুর"
+            in 16..17 -> "বিকাল"
+            in 18..19 -> "সন্ধ্যা"
+            else -> "রাত"
+        }
+        val h12 = if (h24 % 12 == 0) 12 else h24 % 12
+        return "$period ${bn(h12)}টা" + if (minute > 0) " ${bn(minute)} মিনিট" else ""
+    }
+
+    /** "১ ঘণ্টা ৩০ মিনিট", "৫ মিনিট", "৩০ সেকেন্ড" */
+    fun durationLabel(secs: Int): String {
+        val h = secs / 3600
+        val m = (secs % 3600) / 60
+        val s = secs % 60
+        val parts = ArrayList<String>()
+        if (h > 0) parts.add("${bn(h)} ঘণ্টা")
+        if (m > 0) parts.add("${bn(m)} মিনিট")
+        if (s > 0) parts.add("${bn(s)} সেকেন্ড")
+        return parts.joinToString(" ")
+    }
+
+    // ---- ফেসবুক ----
+
+    private fun mentionsFacebook(t: String) = contains(t, "ফেসবুক", "ফেইসবুক", "ফেজবুক", "facebook")
+    private fun mentionsStory(t: String) = contains(t, "স্টোরি", "স্টোরী", "স্টরি", "story")
+
+    /** "ফেসবুক ওপেন করো এবং একটি স্টোরি দাও" */
+    fun isFacebookStory(text: String): Boolean {
+        val t = norm(text)
+        return mentionsFacebook(t) && mentionsStory(t) && !isStoryPost(text)
+    }
+
+    /** "স্টোরিটা পোস্ট/শেয়ার করো" (ফেসবুকের নাম ছাড়া); সবসময় মুখের সম্মতি লাগে */
+    fun isStoryPost(text: String): Boolean {
+        val t = norm(text)
+        if (!mentionsStory(t)) return false
+        if (!contains(t, "পোস্ট", "শেয়ার", "পাবলিশ", "আপলোড", "post", "share")) return false
+        return !(mentionsFacebook(t) && contains(t, "ওপেন", "খোলো", "চালু", "open"))
+    }
+
+    /** "ফেসবুকে পোস্ট করো আজ ঈদ মোবারক" → "আজ ঈদ মোবারক"; লেখা না থাকলে ""; পোস্টের কথা না হলে null */
+    fun parseFacebookPost(text: String): String? {
+        val t = norm(text)
+        if (!mentionsFacebook(t) || mentionsStory(t)) return null
+        val c = clean(text)
+        val fb = "(?:ফেসবুকে|ফেইসবুকে|ফেসবুক-এ|ফেসবুক এ|ফেসবুক|facebook(?:-এ| এ)?)"
+        ci("$fb\\s+(.+?)\\s+(?:লিখে|লিখে)\\s+(?:একটা |একটি )?(?:পোস্ট|স্ট্যাটাস)\\s*(?:দাও|করো|দিন|কর)?$").find(c)?.let {
+            val x = it.groupValues[1].trim()
+            if (x.isNotEmpty()) return x
+        }
+        ci("$fb\\s+(?:একটা |একটি )?(?:পোস্ট|স্ট্যাটাস)\\s*(?:দাও|করো|দিন|কর)?(?:\\s*[:,-]\\s*|\\s+)?(.*)$").find(c)?.let {
+            return it.groupValues[1].trim()
+        }
+        return null
+    }
+
+    // ---- টাইপ ----
+
+    /** "টাইপ করো আমি আসছি", "এখানে লেখো ধন্যবাদ" → লেখাটা; "কবিতা লেখো" এর মতো সাধারণ কথায় null */
+    fun parseTypeText(text: String): String? {
+        val c = clean(text)
+        ci("^(?:এখানে |এই ঘরে )?টাইপ (?:করো|কর|করুন|করে দাও)\\s*[:,-]?\\s*(.+)$").find(c)?.let {
+            return it.groupValues[1].trim().ifEmpty { null }
+        }
+        ci("^(?:এখানে|এই ঘরে|সার্চ বক্সে|সার্চে|কমেন্টে|মেসেজ বক্সে)\\s+(?:লেখো|লিখো|লিখ|লিখে দাও)\\s*[:,-]?\\s*(.+)$").find(c)?.let {
+            return it.groupValues[1].trim().ifEmpty { null }
+        }
+        ci("^(.+?)\\s+(?:টাইপ করো|টাইপ কর|টাইপ করে দাও)$").find(c)?.let {
+            return it.groupValues[1].trim().ifEmpty { null }
+        }
+        return null
+    }
+
+    // ---- আজকের শিরোনাম ----
+
+    fun isHeadlinesAsk(text: String): Boolean {
+        val t = norm(text)
+        if (has(t, "আমার", "তোমার")) return false
+        if (contains(t, "কী খবর", "কি খবর", "কেমন খবর", "ভালো খবর", "খারাপ খবর")) return false
+        if (contains(t, "শিরোনাম", "হেডলাইন", "headline")) return true
+        val news = contains(t, "খবর", "নিউজ") || has(t, "news")
+        return news && contains(t, "আজকের", "আজকে", "সর্বশেষ", "লেটেস্ট", "শোনাও", "বলো", "জানাও", "পড়ো", "দেশের")
+    }
+
+    /** গুগল নিউজ আরএসএস থেকে শিরোনাম; শেষের " - সংবাদমাধ্যম" বাদ */
+    fun parseRssTitles(xml: String, max: Int = 3): List<String> {
+        val out = ArrayList<String>()
+        val items = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
+        for (item in items) {
+            val raw = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(item.groupValues[1])?.groupValues?.get(1) ?: continue
+            var s = raw.trim().removePrefix("<![CDATA[").removeSuffix("]]>").trim()
+            s = s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">")
+            val cut = s.lastIndexOf(" - ")
+            if (cut > 10 && s.length - cut <= 40) s = s.substring(0, cut)
+            s = s.trim()
+            if (s.isNotEmpty() && s !in out) out.add(s)
+            if (out.size >= max) break
+        }
+        return out
     }
 
     fun fallback(text: String): Reply = Reply(

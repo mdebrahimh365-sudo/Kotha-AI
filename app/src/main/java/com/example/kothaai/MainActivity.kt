@@ -14,6 +14,35 @@ import android.os.Looper
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
+import android.view.TextureView
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.viewinterop.AndroidView
+import java.util.Locale
+import kotlin.math.abs
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -101,6 +130,12 @@ class MainActivity : ComponentActivity() {
                 KothaApp(pal, refresh) { refresh++ }
             }
         }
+    }
+
+    override fun onPause() {
+        // ক্যামেরা ব্যবহার না হলে ছেড়ে দেওয়া হয়
+        CameraVision.stop()
+        super.onPause()
     }
 
     override fun onResume() {
@@ -256,7 +291,16 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     ) { onChanged() }
 
     // অনুমতি বা ডেটা বদলালে refresh বাড়ে, তখন সব নতুন করে পড়া হয়
+    val cameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
+        if (ok) CameraVision.start(context, CameraVision.front)
+        else toast(context, "ক্যামেরা চালাতে অনুমতি দিতে হবে")
+        onChanged()
+    }
+
     val micOk = remember(refresh) { granted(context, Manifest.permission.RECORD_AUDIO) }
+    val hasKey = remember(refresh) { prefs.apiKey.isNotBlank() }
     val overlayOk = remember(refresh) { Settings.canDrawOverlays(context) }
     val accessOk = remember(refresh) { accessibilityOn(context) }
     val contactsOk = remember(refresh) { granted(context, Manifest.permission.READ_CONTACTS) }
@@ -300,6 +344,47 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
         )
     }
 
+    fun onStop() {
+        voice.stop()
+        voice.cancelListening()
+        VoiceService.instance?.interrupt()
+        UiState.orb = OrbState.READY
+    }
+
+    fun onGender(g: Gender) {
+        prefs.voiceGender = g
+        voice.speak(
+            if (g == Gender.MALE) Reply("ঠিক আছে, এখন আমি ছেলের কণ্ঠে বলছি।", Emotion.NORMAL)
+            else Reply("আচ্ছা, আমি আবার মিষ্টি মেয়ে-কণ্ঠে ফিরলাম!", Emotion.HAPPY)
+        )
+        onChanged()
+    }
+
+    fun onCamera() {
+        when {
+            CameraVision.running -> CameraVision.stop()
+            granted(context, Manifest.permission.CAMERA) -> CameraVision.start(context, CameraVision.front)
+            else -> cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun onLens() {
+        if (CameraVision.running) CameraVision.switchLens()
+        else toast(context, "আগে LIVE CAMERA চালু করো")
+    }
+
+    fun onAnalyze(question: String) {
+        val frame = CameraVision.frameBase64()
+        if (frame == null) {
+            toast(context, "প্রিভিউ এখনো তৈরি হয়নি, একটু অপেক্ষা করো")
+            return
+        }
+        commands.analyzeImage(frame, question) { r ->
+            voice.speak(r)
+            onChanged()
+        }
+    }
+
     val tabs = listOf("🏠" to "হোম", "📌" to "স্মৃতি", "🔐" to "অ্যাপ লক", "⚙️" to "সেটিংস")
 
     Box(
@@ -340,11 +425,17 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                 ) {
                     when (tab) {
                         0 -> HomeTab(
-                            onStop = { voice.stop(); voice.cancelListening() },
                             pal = pal,
+                            prefs = prefs,
+                            hasKey = hasKey,
                             micOk = micOk,
                             city = city,
                             onOrbTap = { onOrbTap() },
+                            onStop = { onStop() },
+                            onGender = { onGender(it) },
+                            onCamera = { onCamera() },
+                            onLens = { onLens() },
+                            onAnalyze = { onAnalyze(it) },
                             onSend = { ask(it) },
                             goTo = { tab = it },
                             onTheme = {
@@ -355,9 +446,16 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                                 if (!accessOk) {
                                     toast(context, "আগে সেটিংস ট্যাবে অ্যাক্সেসিবিলিটি চালু করো")
                                 } else {
-                                    toast(context, "৪ সেকেন্ড পরে স্ক্রিন পড়বো। যে অ্যাপ বা ব্রাউজার পড়বে এখনই সেটা খোলো")
+                                    toast(context, "৫ সেকেন্ড পরে স্ক্রিন পড়বো। যে অ্যাপ বা ব্রাউজার পড়বে এখনই সেটা খোলো")
+                                    // AI Key আর "স্ক্রিনের লেখা AI-কে পাঠাও" সুইচ দুটোই চালু থাকলে সারাংশ, নইলে স্ক্রিনের লেখা পড়ে শোনানো
+                                    val analyze = prefs.apiKey.isNotBlank() && prefs.screenToAi
                                     Handler(Looper.getMainLooper()).postDelayed(
-                                        { ask("স্ক্রিন পড়ে শোনাও") }, 4000
+                                        {
+                                            ask(
+                                                if (analyze) "এই পাতায় কী লেখা আছে দেখে বলো"
+                                                else "স্ক্রিন পড়ে শোনাও"
+                                            )
+                                        }, 5000
                                     )
                                 }
                             },
@@ -384,27 +482,494 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     }
 }
 
-// ---------------- হোম ----------------
+// ---------------- হোম (NOVA-স্টাইল ড্যাশবোর্ড) ----------------
+
+private fun liveClock(c: Calendar): String {
+    val h = c.get(Calendar.HOUR)
+    val h12 = if (h == 0) 12 else h
+    val s = String.format(Locale.US, "%02d:%02d:%02d", h12, c.get(Calendar.MINUTE), c.get(Calendar.SECOND))
+    return BanglaBrain.toBnDigits(s) + if (c.get(Calendar.AM_PM) == Calendar.AM) " AM" else " PM"
+}
+
+@Composable
+private fun Badge(text: String, color: Color, size: Int = 10) {
+    Box(
+        Modifier
+            .border(1.dp, color, RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.16f), RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(text, color = color, fontSize = size.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun Pill(text: String, color: Color, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .border(1.5.dp, color, RoundedCornerShape(50))
+            .background(color.copy(alpha = if (active) 0.32f else 0.10f), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+    }
+}
+
+/** জ্বলজ্বলে গোল বোতাম (STOP / MIC / SEND) */
+@Composable
+private fun GlowButton(label: String, glyph: String, color: Color, size: Dp, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(size + 18.dp)
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(color.copy(alpha = 0.55f), Color.Transparent),
+                            radius = this.size.minDimension * 0.5f
+                        )
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .background(color.copy(alpha = 0.24f), CircleShape)
+                    .border(2.dp, color, CircleShape)
+                    .clickable(onClick = onClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(glyph, fontSize = (size.value * 0.4f).sp)
+            }
+        }
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun RailButton(glyph: String, label: String, pal: Pal, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .background(pal.cyan.copy(alpha = 0.16f), CircleShape)
+                .border(1.dp, pal.cyan.copy(alpha = 0.7f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) { Text(glyph, fontSize = 18.sp) }
+        Text(label, fontSize = 8.sp, color = pal.sub, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** ছেলে/মেয়ে অবতার: কণ্ঠের সুইচের সাথে সাথে চেহারাও বদলায়; মুখ আবেগ আর কথা বলার সাথে নড়ে */
+@Composable
+private fun Avatar(state: OrbState, emotion: Emotion, gender: Gender, color: Color, pal: Pal, onTap: () -> Unit) {
+    val tap by rememberUpdatedState(onTap)
+    var phase by remember { mutableStateOf(0f) }
+    var clock by remember { mutableStateOf(0f) }
+    LaunchedEffect(state) {
+        val speed = when (state) {
+            OrbState.LISTENING -> 1.1f
+            OrbState.SPEAKING -> 0.8f
+            OrbState.THINKING -> 1.6f
+            OrbState.READY -> 0.35f
+        }
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = (now - last) / 1_000_000_000f
+            phase = (phase + dt * speed) % 1f
+            clock = (clock + dt) % 600f
+            last = now
+        }
+    }
+    val skin = Color(0xFFFFDCC2)
+    val ink = Color(0xFF2B2B2B)
+    val lip = Color(0xFF9A2E43)
+    Canvas(
+        Modifier
+            .size(190.dp)
+            .pointerInput(Unit) { detectTapGestures { tap() } }
+    ) {
+        val c = center
+        val r = size.minDimension * 0.27f
+        val female = gender == Gender.FEMALE
+        val hair = if (female) Color(0xFF7B2CBF) else Color(0xFF263238)
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(color.copy(alpha = 0.35f), Color.Transparent), center = c, radius = r * 3.2f
+            ),
+            radius = r * 3.2f, center = c
+        )
+        for (i in 0 until 3) {
+            val q = (phase + i / 3f) % 1f
+            drawCircle(
+                color = color.copy(alpha = (1f - q) * 0.5f),
+                radius = r * (1.5f + q * 1.1f),
+                center = c,
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
+        // লম্বা চুল (মেয়ে) পিছনে
+        if (female) {
+            drawOval(hair, Offset(c.x - r * 1.2f, c.y - r * 1.15f), Size(r * 2.4f, r * 3.1f))
+        }
+        // জামা আর গলা
+        drawRoundRect(
+            color.copy(alpha = 0.9f), Offset(c.x - r * 1.15f, c.y + r * 1.2f), Size(r * 2.3f, r * 1.1f),
+            CornerRadius(r * 0.5f, r * 0.5f)
+        )
+        drawRoundRect(skin, Offset(c.x - r * 0.28f, c.y + r * 0.8f), Size(r * 0.56f, r * 0.6f), CornerRadius(r * 0.2f, r * 0.2f))
+        // মুখ
+        drawOval(skin, Offset(c.x - r * 0.92f, c.y - r), Size(r * 1.84f, r * 2.05f))
+        // সামনের চুল
+        if (female) {
+            drawArc(hair, 180f, 180f, true, Offset(c.x - r * 0.98f, c.y - r * 1.08f), Size(r * 1.96f, r * 1.45f))
+            drawArc(hair, 90f, 90f, true, Offset(c.x - r * 0.98f, c.y - r * 0.55f), Size(r * 0.55f, r * 1.3f))
+            drawArc(hair, 0f, 90f, true, Offset(c.x + r * 0.43f, c.y - r * 0.55f), Size(r * 0.55f, r * 1.3f))
+        } else {
+            drawArc(hair, 180f, 180f, true, Offset(c.x - r * 0.95f, c.y - r * 1.1f), Size(r * 1.9f, r * 1.05f))
+            drawRoundRect(hair, Offset(c.x - r * 0.95f, c.y - r * 0.62f), Size(r * 0.22f, r * 0.45f), CornerRadius(r * 0.1f, r * 0.1f))
+            drawRoundRect(hair, Offset(c.x + r * 0.73f, c.y - r * 0.62f), Size(r * 0.22f, r * 0.45f), CornerRadius(r * 0.1f, r * 0.1f))
+        }
+        // গাল
+        val blush = if (female || emotion == Emotion.AFFECTIONATE) 0.38f else 0.14f
+        drawCircle(pal.pink.copy(alpha = blush), r * 0.15f, Offset(c.x - r * 0.55f, c.y + r * 0.3f))
+        drawCircle(pal.pink.copy(alpha = blush), r * 0.15f, Offset(c.x + r * 0.55f, c.y + r * 0.3f))
+        // চোখ (ঝিমুনি)
+        val blink = (clock % 4f) < 0.14f
+        val eyeH = when {
+            blink -> r * 0.04f
+            emotion == Emotion.SAD -> r * 0.13f
+            else -> r * 0.18f
+        }
+        val ey = c.y - r * 0.05f
+        for (side in listOf(-1f, 1f)) {
+            val ex = c.x + side * r * 0.4f
+            drawOval(ink, Offset(ex - r * 0.09f, ey - eyeH / 2f), Size(r * 0.18f, eyeH))
+            // ভুরু: রাগে ভেতরের মাথা নিচে, মন খারাপে ভেতরের মাথা উপরে
+            val slant = when (emotion) {
+                Emotion.ANGRY -> r * 0.1f
+                Emotion.SAD -> -r * 0.1f
+                else -> 0f
+            }
+            val browY = ey - r * 0.33f
+            val leftY = if (side < 0) browY - slant else browY + slant
+            val rightY = if (side < 0) browY + slant else browY - slant
+            drawLine(
+                ink, Offset(ex - r * 0.16f, leftY), Offset(ex + r * 0.16f, rightY),
+                strokeWidth = r * 0.05f, cap = StrokeCap.Round
+            )
+        }
+        // মুখ
+        val my = c.y + r * 0.48f
+        val lineW = r * 0.07f
+        when {
+            state == OrbState.SPEAKING -> {
+                val open = 0.3f + 0.7f * abs(sin(clock * 9f))
+                drawOval(lip, Offset(c.x - r * 0.2f, my - r * 0.14f * open), Size(r * 0.4f, r * 0.3f * open))
+            }
+            emotion == Emotion.HAPPY || emotion == Emotion.AFFECTIONATE ->
+                drawArc(lip, 10f, 160f, false, Offset(c.x - r * 0.3f, my - r * 0.22f), Size(r * 0.6f, r * 0.4f),
+                    style = Stroke(width = lineW, cap = StrokeCap.Round))
+            emotion == Emotion.SAD || emotion == Emotion.ANGRY ->
+                drawArc(lip, 200f, 140f, false, Offset(c.x - r * 0.22f, my - r * 0.02f), Size(r * 0.44f, r * 0.3f),
+                    style = Stroke(width = lineW, cap = StrokeCap.Round))
+            else ->
+                drawArc(lip, 20f, 140f, false, Offset(c.x - r * 0.2f, my - r * 0.14f), Size(r * 0.4f, r * 0.26f),
+                    style = Stroke(width = lineW, cap = StrokeCap.Round))
+        }
+        // ভাবছে: মাথার উপরে তিনটে বিন্দু
+        if (state == OrbState.THINKING) {
+            for (i in 0 until 3) {
+                val a = (0.3f + 0.7f * abs(sin(clock * 4f - i * 0.8f)))
+                drawCircle(color.copy(alpha = a), r * 0.09f, Offset(c.x + (i - 1) * r * 0.3f, c.y - r * 1.45f))
+            }
+        }
+        // শুনছে: দুই পাশে হেডসেটের মতো বাঁক
+        if (state == OrbState.LISTENING) {
+            drawArc(color.copy(alpha = 0.8f), 120f, 120f, false, Offset(c.x - r * 1.12f, c.y - r * 0.4f), Size(r * 0.5f, r * 1.0f),
+                style = Stroke(width = r * 0.07f, cap = StrokeCap.Round))
+            drawArc(color.copy(alpha = 0.8f), 300f, 120f, false, Offset(c.x + r * 0.62f, c.y - r * 0.4f), Size(r * 0.5f, r * 1.0f),
+                style = Stroke(width = r * 0.07f, cap = StrokeCap.Round))
+        }
+    }
+}
+
+@Composable
+private fun GenderPill(gender: Gender, pal: Pal, onPick: (Gender) -> Unit) {
+    Row(
+        Modifier
+            .border(1.5.dp, pal.cyan, RoundedCornerShape(50))
+            .clip(RoundedCornerShape(50))
+    ) {
+        for ((g, text) in listOf(Gender.MALE to "👦 ছেলে", Gender.FEMALE to "👧 মেয়ে")) {
+            val on = gender == g
+            Box(
+                Modifier
+                    .background(if (on) pal.cyan.copy(alpha = 0.35f) else Color.Transparent)
+                    .clickable { onPick(g) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(text, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = pal.text)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoodBadge(emotion: Emotion, color: Color) {
+    val t = rememberInfiniteTransition()
+    val pulse by t.animateFloat(
+        initialValue = 0.94f, targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse)
+    )
+    val glow by t.animateFloat(
+        initialValue = 0.12f, targetValue = 0.34f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse)
+    )
+    Column(
+        Modifier
+            .scale(pulse)
+            .border(1.5.dp, color, RoundedCornerShape(18.dp))
+            .background(color.copy(alpha = glow), RoundedCornerShape(18.dp))
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(emotion.emoji, fontSize = 26.sp)
+        Text(
+            BanglaBrain.moodLabel(emotion),
+            fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color, textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun TranscriptPanel(pal: Pal) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("LIVE TRANSCRIPT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pal.sub, letterSpacing = 1.sp)
+                Spacer(Modifier.weight(1f))
+                val offline = UiState.modelBadge == "OFFLINE"
+                Badge(UiState.modelBadge, if (offline) Color(0xFFFFA726) else pal.cyan, 10)
+            }
+            val scroll = rememberScrollState()
+            val lines = UiState.transcript
+            LaunchedEffect(lines.size, UiState.reply) { scroll.animateScrollTo(scroll.maxValue) }
+            Column(
+                Modifier
+                    .padding(top = 6.dp)
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .verticalScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (lines.isEmpty()) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = pal.pink, fontWeight = FontWeight.Bold)) { append("কথা AI  ") }
+                            append(UiState.reply)
+                        },
+                        fontSize = 14.sp
+                    )
+                } else {
+                    lines.forEach { line ->
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = if (line.you) pal.cyan else pal.pink, fontWeight = FontWeight.Bold)) {
+                                    append(if (line.you) "YOU  " else "কথা AI  ")
+                                }
+                                append(line.text)
+                            },
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraPanel(pal: Pal, onAnalyze: () -> Unit) {
+    DisposableEffect(Unit) { onDispose { CameraVision.detach() } }
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .height(240.dp)
+                        .aspectRatio(CameraVision.aspect.coerceIn(0.4f, 2.5f))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black)
+                ) {
+                    AndroidView(
+                        factory = { ctx -> TextureView(ctx).also { CameraVision.attach(it) } },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            if (CameraVision.note.isNotBlank()) Text(CameraVision.note, fontSize = 12.sp, color = pal.sub)
+            Button(onClick = onAnalyze, modifier = Modifier.fillMaxWidth()) { Text("🔍 এই দৃশ্য বিশ্লেষণ করো") }
+            Text(
+                "প্রিভিউ ফোনের ভেতরেই থাকে। বোতাম চাপলে শুধু একটা ছোট ছবি Gemini-কে যায় (AI Key লাগে)। উপরের বক্সে প্রশ্ন লিখে দিলে সেটাই জিজ্ঞেস করা হবে।",
+                fontSize = 10.sp, color = pal.sub
+            )
+        }
+    }
+}
+
+@Composable
+private fun TasksDialog(pal: Pal, prefs: Prefs, onClose: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val tasks = UiState.tasks
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("📝 আজকের কাজ") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (tasks.isEmpty()) Text("এখনো কোনো কাজ নেই। নিচে লিখে যোগ করো, অথবা বলো: টাস্ক যোগ করো বাজার করা।", fontSize = 13.sp)
+                tasks.forEachIndexed { i, t ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !t.done) { prefs.completeTaskAt(i + 1) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(if (t.done) "☑" else "☐", fontSize = 20.sp, color = if (t.done) pal.cyan else pal.sub)
+                        Text(
+                            "  ${t.text}", Modifier.weight(1f), fontSize = 15.sp,
+                            textDecoration = if (t.done) TextDecoration.LineThrough else TextDecoration.None,
+                            color = if (t.done) pal.sub else pal.text
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    label = { Text("নতুন কাজ") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        if (prefs.addTask(text)) text = ""
+                    }) { Text("যোগ করো") }
+                    OutlinedButton(onClick = { prefs.clearTasks(true) }) { Text("শেষগুলো মুছো") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("বন্ধ") } }
+    )
+}
+
+@Composable
+private fun ChatDialog(pal: Pal, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("💬 কথোপকথন") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (UiState.transcript.isEmpty()) Text("এখনো কোনো কথা হয়নি। এই তালিকা শুধু ফোনের মেমোরিতে থাকে, অ্যাপ বন্ধ করলে মুছে যায়।", fontSize = 13.sp)
+                UiState.transcript.forEach { line ->
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = if (line.you) pal.cyan else pal.pink, fontWeight = FontWeight.Bold)) {
+                                append(if (line.you) "YOU  " else "কথা AI  ")
+                            }
+                            append(line.text)
+                        },
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = { UiState.clearTranscript() }) { Text("মুছে ফেলো") } },
+        confirmButton = { TextButton(onClick = onClose) { Text("বন্ধ") } }
+    )
+}
+
+@Composable
+private fun SoulDialog(pal: Pal, prefs: Prefs, onPickGender: (Gender) -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("💗 SOUL: ব্যক্তিত্ব ও মেজাজ") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "এখনকার মুড: ${UiState.emotion.emoji} ${BanglaBrain.moodLabel(UiState.emotion)}",
+                    fontWeight = FontWeight.Bold, color = pal.pink
+                )
+                Persona.values().forEach { p ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { prefs.personality = p },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = UiState.persona == p, onClick = { prefs.personality = p })
+                        Text(p.label)
+                    }
+                }
+                Text("কণ্ঠ", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                GenderPill(UiState.gender, pal, onPickGender)
+                Text(
+                    "ডিফল্ট মেয়ে-কণ্ঠ। ছেলের আসল কণ্ঠ আছে কি না নির্ভর করে গুগল টিটিএস-এ বাংলা ভয়েস ডাউনলোড আছে কি না তার উপর।",
+                    fontSize = 11.sp, color = pal.sub
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("ঠিক আছে") } }
+    )
+}
 
 @Composable
 private fun HomeTab(
     pal: Pal,
+    prefs: Prefs,
+    hasKey: Boolean,
     micOk: Boolean,
     city: String,
     onOrbTap: () -> Unit,
+    onStop: () -> Unit,
     onSend: (String) -> Unit,
     goTo: (Int) -> Unit,
     onTheme: () -> Unit,
     onScreen: () -> Unit,
     onLanguage: () -> Unit,
     onAskMic: () -> Unit,
-    onStop: () -> Unit
+    onGender: (Gender) -> Unit,
+    onCamera: () -> Unit,
+    onLens: () -> Unit,
+    onAnalyze: (String) -> Unit
 ) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(Calendar.getInstance()) }
     var status by remember { mutableStateOf(PhoneTools.status(context)) }
     var weather by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }
+    var headlines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var headlinesNote by remember { mutableStateOf("লোড হচ্ছে…") }
+    var showChat by remember { mutableStateOf(false) }
+    var showSoul by remember { mutableStateOf(false) }
+    var showTasks by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -429,81 +994,172 @@ private fun HomeTab(
             delay(30 * 60_000L)
         }
     }
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (!PhoneTools.isOnline(context)) {
+                headlines = emptyList()
+                headlinesNote = "ইন্টারনেট নেই"
+                delay(60_000L)
+            } else {
+                val list = withContext(Dispatchers.IO) { PhoneTools.fetchHeadlines(3) }
+                headlines = list
+                headlinesNote = if (list.isEmpty()) "শিরোনাম আনতে পারিনি" else ""
+                delay(if (list.isEmpty()) 60_000L else 15 * 60_000L)
+            }
+        }
+    }
 
     val color = orbColor(UiState.emotion, pal)
+    val statusText = when (UiState.orb) {
+        OrbState.READY -> "READY"
+        OrbState.LISTENING -> "LISTENING"
+        OrbState.THINKING -> "THINKING"
+        OrbState.SPEAKING -> "SPEAKING"
+    }
 
+    // ---- হেডার: ঘড়ি, তারিখ, ব্যাজ, থিম ----
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(
-                BanglaBrain.greetingFor(now.get(Calendar.HOUR_OF_DAY)),
-                fontSize = 22.sp, fontWeight = FontWeight.Bold
-            )
-            Text(
-                BanglaBrain.clockText(now),
-                fontSize = 30.sp, fontWeight = FontWeight.Bold, color = pal.cyan
-            )
-            Text(BanglaBrain.dateLine(now), fontSize = 13.sp, color = pal.sub)
+            Text(liveClock(now), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = pal.cyan, maxLines = 1)
+            Text(BanglaBrain.dateLine(now), fontSize = 12.sp, color = pal.sub, maxLines = 1)
         }
-        TextButton(onClick = { goTo(3) }) { Text("⚙️", fontSize = 24.sp) }
-        TextButton(onClick = onTheme) { Text(if (UiState.dark) "☀️" else "🌙", fontSize = 24.sp) }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Badge(statusText, if (UiState.orb == OrbState.READY) Color(0xFF00E676) else color)
+                Badge(if (hasKey) "PRO" else "BASIC", if (hasKey) Color(0xFFFFD740) else pal.sub)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (status.percent < 0) "🔋 --" else "🔋 ${BanglaBrain.toBnDigits(status.percent.toString())}%" + if (status.charging) "⚡" else "",
+                    fontSize = 11.sp, color = pal.sub
+                )
+                TextButton(onClick = onTheme, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text(if (UiState.dark) "☀️ Light" else "🌙 Dark", fontSize = 12.sp)
+                }
+            }
+        }
     }
 
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Dashboard(onStop, onOrbTap, onScreen)
-        QuickRail(goTo) { Orb(UiState.orb, color, onOrbTap) }
-        HomeCards()
-        Text(
-            UiState.orb.label,
-            color = color, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 1.sp
-        )
-        Box(
+    // ---- ভিশন ও স্ক্রিন বার ----
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Pill("📷 LIVE CAMERA", pal.pink, CameraVision.running, Modifier.weight(1.15f), onCamera)
+        Pill(if (CameraVision.front) "🔄 FRONT" else "🔄 BACK", pal.cyan, false, Modifier.weight(0.85f), onLens)
+        Pill("🖥️ SHARE SCREEN", Color(0xFF7C4DFF), false, Modifier.weight(1.15f), onScreen)
+    }
+
+    if (CameraVision.running || CameraVision.note.isNotBlank()) {
+        if (CameraVision.running) CameraPanel(pal) { onAnalyze(input.trim()) }
+        else Text(CameraVision.note, fontSize = 12.sp, color = pal.sub)
+    }
+
+    // ---- লাইভ ট্রান্সক্রিপ্ট ----
+    TranscriptPanel(pal)
+
+    // ---- অবতার, ছেলে/মেয়ে সুইচ, মুড, বাঁ-পাশের রেল ----
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(
             Modifier
-                .padding(top = 8.dp)
-                .background(color.copy(alpha = 0.18f), RoundedCornerShape(50))
-                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .background(pal.card.copy(alpha = 0.85f), RoundedCornerShape(26.dp))
+                .border(1.dp, pal.cyan.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text("${UiState.emotion.emoji}  ${UiState.persona.label}", fontSize = 13.sp)
+            RailButton("🧠", "MEMORY", pal) { goTo(1) }
+            RailButton("💬", "CHAT", pal) { showChat = true }
+            RailButton("💗", "SOUL", pal) { showSoul = true }
+            RailButton("⚙️", "SETTINGS", pal) { goTo(3) }
         }
-    }
-
-    Card(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
-    ) {
-        Text(UiState.reply, Modifier.padding(16.dp), textAlign = TextAlign.Center, fontSize = 16.sp)
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            GenderPill(UiState.gender, pal, onGender)
+            Avatar(UiState.orb, UiState.emotion, UiState.gender, color, pal, onOrbTap)
+            Text(UiState.orb.label, color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp, textAlign = TextAlign.Center)
+            if (UiState.gender == Gender.MALE && UiState.maleVoiceReal == false) {
+                Text("(আলাদা ছেলের কণ্ঠ নেই, গলা ভারী করা)", fontSize = 9.sp, color = pal.sub, textAlign = TextAlign.Center)
+            }
+        }
+        Column(Modifier.width(86.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            MoodBadge(UiState.emotion, color)
+            Text(UiState.persona.label, fontSize = 9.sp, color = pal.sub, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+        }
     }
 
     if (!micOk) {
         Button(onClick = onAskMic, modifier = Modifier.fillMaxWidth()) { Text("🎤 মাইক্রোফোনের অনুমতি দাও") }
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        OutlinedTextField(
-            value = input,
-            onValueChange = { input = it },
-            label = { Text("লিখেও বলতে পারো") },
-            singleLine = true,
-            modifier = Modifier.weight(1f)
+    // ---- লেখার ঘর আর নিচের কন্ট্রোল বার ----
+    OutlinedTextField(
+        value = input,
+        onValueChange = { input = it },
+        label = { Text("লিখেও বলতে পারো") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        GlowButton("STOP", "⏹", Color(0xFFFF3B3B), 56.dp, onStop)
+        GlowButton(
+            if (UiState.orb == OrbState.LISTENING) "LISTENING" else "SPEAK",
+            "🎤", if (UiState.orb == OrbState.LISTENING) Color(0xFF00E676) else pal.pink, 76.dp, onOrbTap
         )
-        Button(onClick = {
-            if (input.isNotBlank()) onSend(input)
-            input = ""
-        }, modifier = Modifier.padding(top = 8.dp)) { Text("পাঠাও") }
+        GlowButton("SEND", "➤", pal.cyan, 56.dp) {
+            if (input.isNotBlank()) {
+                onSend(input)
+                input = ""
+            }
+        }
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        val pill = ButtonDefaults.buttonColors(
-            containerColor = pal.pink.copy(alpha = 0.2f), contentColor = pal.text
-        )
-        Button(onClick = onScreen, colors = pill, modifier = Modifier.weight(1f)) {
-            Text("🖥️ স্ক্রিন", fontSize = 12.sp)
+    // ---- আজকের শিরোনাম আর আজকের কাজ ----
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(
+            Modifier
+                .weight(1f)
+                .clickable { onSend("আজকের শিরোনাম বলো") },
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("📰 TODAY HEADLINES", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pal.cyan)
+                if (headlines.isNotEmpty()) {
+                    headlines.forEach { Text("• $it", fontSize = 12.sp, maxLines = 3) }
+                } else {
+                    Text(headlinesNote, fontSize = 12.sp, color = pal.sub)
+                    Text("🕒 ${BanglaBrain.clockText(now)}", fontSize = 12.sp)
+                    Text(BanglaBrain.dateLine(now), fontSize = 11.sp, color = pal.sub)
+                }
+                Text("চাপলে পড়ে শোনাবো", fontSize = 9.sp, color = pal.sub)
+            }
         }
-        Button(onClick = { goTo(1) }, colors = pill, modifier = Modifier.weight(1f)) {
-            Text("🧠 স্মৃতি", fontSize = 12.sp)
-        }
-        Button(onClick = onLanguage, colors = pill, modifier = Modifier.weight(1f)) {
-            Text("🌐 " + if (UiState.bilingual) "Auto" else "বাংলা", fontSize = 12.sp)
+        Card(
+            Modifier
+                .weight(1f)
+                .clickable { showTasks = true },
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("📝 TODAY TASKS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pal.pink, modifier = Modifier.weight(1f))
+                    Text("＋", fontSize = 18.sp, color = pal.pink)
+                }
+                val tasks = UiState.tasks
+                if (tasks.isEmpty()) {
+                    Text("কোনো কাজ নেই। বলো: টাস্ক যোগ করো…", fontSize = 12.sp, color = pal.sub)
+                } else {
+                    tasks.take(4).forEach {
+                        Text(
+                            (if (it.done) "☑ " else "☐ ") + it.text, fontSize = 12.sp, maxLines = 2,
+                            textDecoration = if (it.done) TextDecoration.LineThrough else TextDecoration.None,
+                            color = if (it.done) pal.sub else pal.text
+                        )
+                    }
+                    if (tasks.size > 4) Text("আরও ${BanglaBrain.toBnDigits((tasks.size - 4).toString())}টা…", fontSize = 10.sp, color = pal.sub)
+                }
+            }
         }
     }
 
@@ -521,7 +1177,12 @@ private fun HomeTab(
                 else -> "🌤 $weather"
             }
         )
+        TextButton(onClick = onLanguage) { Text("🌐 উত্তরের ভাষা: " + if (UiState.bilingual) "Auto (বাংলা/ইংরেজি)" else "বাংলা") }
     }
+
+    if (showChat) ChatDialog(pal) { showChat = false }
+    if (showSoul) SoulDialog(pal, prefs, onGender) { showSoul = false }
+    if (showTasks) TasksDialog(pal, prefs) { showTasks = false }
 }
 
 // ---------------- স্মৃতি ----------------

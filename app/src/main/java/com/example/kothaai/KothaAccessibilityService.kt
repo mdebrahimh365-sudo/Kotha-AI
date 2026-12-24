@@ -1496,6 +1496,214 @@ class KothaAccessibilityService : AccessibilityService() {
         }, 2500)
     }
 
+    // ---------------- রাউন্ড ১১: টাইপ করা, ফেসবুক স্টোরি/পোস্ট ----------------
+
+    private val fbPackages = listOf("com.facebook.katana", "com.facebook.lite")
+
+    fun facebookPackage(): String? =
+        fbPackages.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
+
+    private fun isFacebook(pkg: String?) = pkg != null && pkg in fbPackages
+
+    /**
+     * এখন যে ঘরে কার্সর আছে সেখানে লেখা বসায় (আগের লেখা থাকলে তার পরে জুড়ে)।
+     * পাসওয়ার্ডের ঘরে কখনো না। কার্সর কোথাও না থাকলে আর দৃশ্যমান লেখার ঘর একটার বেশি হলে ভুল ঘরে লেখার ঝুঁকি, তাই লেখে না।
+     * "লিখে দিলাম" বলা হয় শুধু ঘরে লেখাটা সত্যিই দেখা গেলে।
+     */
+    fun typeText(text: String, done: (Reply) -> Unit) {
+        if (currentPackage() == packageName) return done(ownScreenReply())
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null && focused.isPassword) {
+            return done(Reply("এটা পাসওয়ার্ডের ঘর, এখানে আমি ভয়েসে কিছু লিখি না বস।", Emotion.SAD))
+        }
+        val box = focused?.takeIf { it.isEditable }
+            ?: nodes().filter { it.isEditable && it.isVisibleToUser && !it.isPassword }.singleOrNull()
+        if (box == null) {
+            return done(
+                Reply(
+                    "কোন ঘরে লিখবো বুঝতে পারলাম না। আগে ঘরটায় একবার চাপ দাও (কার্সর বসাও), তারপর আবার বলো।",
+                    Emotion.SAD
+                )
+            )
+        }
+        val old = if (box.isShowingHintText) "" else box.text?.toString().orEmpty()
+        val full = if (old.isBlank()) text else old.trimEnd() + " " + text
+        if (!setText(box, full)) return done(Reply("এই ঘরে লিখতে দিল না। অ্যাপটা বাইরে থেকে লেখা নেয় না।", Emotion.SAD))
+        main.postDelayed({
+            box.refresh()
+            val now = if (box.isShowingHintText) "" else box.text?.toString().orEmpty()
+            done(
+                if (now.contains(text)) Reply("লিখে দিলাম: $text", Emotion.HAPPY)
+                else Reply("লেখার চেষ্টা করলাম, কিন্তু ঘরে লেখাটা দেখতে পেলাম না। একবার দেখে নাও।", Emotion.SAD)
+            )
+        }, 400)
+    }
+
+    private fun findByLabels(
+        startsWith: List<String>,
+        exact: List<String> = emptyList(),
+        maxLen: Int = 40,
+        editable: Boolean? = null,
+        lowest: Boolean = false
+    ): AccessibilityNodeInfo? {
+        val sw = startsWith.map { BanglaBrain.norm(it) }
+        val ex = exact.map { BanglaBrain.norm(it) }
+        val sponsored = BanglaBrain.norm("sponsored")
+        val hits = nodes().filter { n ->
+            if (!n.isVisibleToUser || n.isPassword) return@filter false
+            if (editable != null && n.isEditable != editable) return@filter false
+            val l = BanglaBrain.norm(label(n))
+            if (l.isEmpty() || l.length > maxLen || l.contains(sponsored)) return@filter false
+            l in ex || sw.any { l.startsWith(it) }
+        }
+        return if (lowest) hits.maxByOrNull { top(it) } else hits.minByOrNull { top(it) }
+    }
+
+    /** ফেসবুক খুলে সামনে আসা পর্যন্ত অপেক্ষা; তারপর ফিড লোডের সময় দিয়ে after */
+    private fun openFacebook(fail: (String) -> Unit, after: () -> Unit) {
+        val pkg = facebookPackage() ?: return fail("এই ফোনে ফেসবুক খুঁজে পেলাম না।")
+        if (!AppLauncher.launch(this, pkg)) return fail("ফেসবুক খুলতে পারলাম না।")
+        waitFor(10000, { if (isFacebook(currentPackage())) true else null }) { opened ->
+            if (opened == null) return@waitFor fail("ফেসবুক সামনে আসেনি।")
+            main.postDelayed({ after() }, 2500)
+        }
+    }
+
+    private fun beginFb(done: (Reply) -> Unit): ((Reply) -> Unit)? {
+        if (busy) {
+            done(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।"))
+            return null
+        }
+        busy = true
+        VoiceService.instance?.setBubbleVisible(false)
+        return {
+            busy = false
+            VoiceService.instance?.setBubbleVisible(true)
+            done(it)
+        }
+    }
+
+    /**
+     * ফেসবুক খুলে "স্টোরি তৈরি করুন" বোতামে চাপ। ছবি বাছাই বা পোস্ট এখানে হয় না:
+     * ব্যবহারকারী ছবি বাছবেন, তারপর আলাদা করে মুখে সম্মতি দিলে postFacebookStory শেয়ার করে।
+     * ফেসবুকের চেহারা অ্যাপ-ভার্সনে বদলায়, তাই বোতাম না মিললে সৎভাবে সেটাই বলে।
+     */
+    fun openFacebookStory(done: (Reply) -> Unit) {
+        val finish = beginFb(done) ?: return
+        fun fail(why: String) = finish(Reply("$why স্টোরি শুরু করতে পারিনি।", Emotion.SAD))
+        openFacebook(::fail) {
+            val tierOne = listOf("create story", "create a story", "add to story", "স্টোরি তৈরি", "স্টোরিতে যোগ", "স্টোরি যোগ")
+            val tierTwo = listOf("your story", "আপনার স্টোরি", "তোমার স্টোরি")
+            waitFor(8000, { findByLabels(tierOne) ?: findByLabels(tierTwo) }) { btn ->
+                if (btn == null) {
+                    return@waitFor finish(
+                        Reply(
+                            "ফেসবুক খুলেছি, কিন্তু \"স্টোরি তৈরি\" বোতামটা এই পাতায় পেলাম না। " +
+                                "ফেসবুকের হোম পাতায় গিয়ে আবার বলো, অথবা নিজে স্টোরিতে চাপো।",
+                            Emotion.SAD
+                        )
+                    )
+                }
+                val beforeKeys = screenKeys()
+                val beforePkg = currentPackage()
+                tap(btn, 4) { ok ->
+                    if (!ok) return@tap fail("বোতামটা চাপতে পারলাম না।")
+                    main.postDelayed({
+                        val changed = screenChanged(beforePkg, beforeKeys)
+                        finish(
+                            if (changed) Reply(
+                                "ফেসবুকে স্টোরি বানানোর পাতা খুলেছি। এখন ছবি বাছাই করো, চাইলে বলো: প্রথম ছবিটা ওপেন করো। " +
+                                    "তৈরি হলে বলো: স্টোরি পোস্ট করো, আমি জিজ্ঞেস করে তারপর শেয়ার করবো।",
+                                Emotion.HAPPY
+                            ) else Reply(
+                                "স্টোরি বোতামে চাপ দিলাম, কিন্তু পাতা বদলাতে দেখলাম না। একবার ফেসবুকটা দেখে নাও।",
+                                Emotion.NORMAL
+                            )
+                        )
+                    }, 2000)
+                }
+            }
+        }
+    }
+
+    /** ব্যবহারকারী মুখে হ্যাঁ বলার পরেই ডাকা হয়: ফেসবুকের স্টোরি-শেয়ার বোতামে চাপ */
+    fun postFacebookStory(done: (Reply) -> Unit) {
+        if (!isFacebook(currentPackage())) {
+            return done(Reply("এখন ফেসবুকের স্টোরি পাতা সামনে নেই, তাই শেয়ার করলাম না। আগে স্টোরি তৈরি করো।", Emotion.SAD))
+        }
+        val finish = beginFb(done) ?: return
+        val share = findByLabels(
+            listOf("share to story", "share to your story", "স্টোরিতে শেয়ার", "শেয়ার করুন", "share now"),
+            exact = listOf("share", "শেয়ার", "post", "পোস্ট"),
+            maxLen = 30,
+            lowest = true
+        )
+        if (share == null) {
+            return finish(Reply("শেয়ার বোতামটা এই পাতায় পেলাম না, তাই কিছু পোস্ট করিনি। ফেসবুকে নিজে চাপো।", Emotion.SAD))
+        }
+        val beforeKeys = screenKeys()
+        val beforePkg = currentPackage()
+        tap(share, 3) { ok ->
+            if (!ok) return@tap finish(Reply("শেয়ার বোতাম চাপতে পারলাম না, স্টোরি যায়নি।", Emotion.SAD))
+            main.postDelayed({
+                finish(
+                    if (screenChanged(beforePkg, beforeKeys)) Reply(
+                        "শেয়ার বোতামে চাপ দিয়েছি আর পাতা বদলেছে, মনে হচ্ছে স্টোরি গেছে। একবার ফেসবুকে দেখে নিও।",
+                        Emotion.HAPPY
+                    ) else Reply(
+                        "শেয়ারে চাপ দিলাম, কিন্তু স্টোরি গেছে কিনা নিশ্চিত না। ফেসবুকে দেখে নাও।"
+                    )
+                )
+            }, 2500)
+        }
+    }
+
+    /**
+     * ফেসবুকে লেখা-পোস্ট: ফেসবুক খুলি → "আপনার মনে কী আছে" চাপি → লেখা বসাই → "পোস্ট" চাপি।
+     * শুধু ব্যবহারকারী মুখে সম্মতি দেওয়ার পরেই ডাকা হয়। প্রতিটা ধাপ যাচাই করে; না মিললে থামে আর বলে পোস্ট হয়নি।
+     */
+    fun facebookPost(text: String, done: (Reply) -> Unit) {
+        val finish = beginFb(done) ?: return
+        fun fail(why: String) = finish(Reply("$why তাই কিছু পোস্ট করিনি।", Emotion.SAD))
+        openFacebook(::fail) {
+            val composer = listOf(
+                "what's on your mind", "whats on your mind", "write something", "create post", "create a post",
+                "আপনার মনে কী আছে", "তোমার মনে কী আছে", "মনে কী আছে", "কিছু লিখুন", "পোস্ট তৈরি"
+            )
+            waitFor(8000, { findByLabels(composer, maxLen = 60) }) { box ->
+                if (box == null) return@waitFor fail("\"মনে কী আছে\" ঘরটা পেলাম না।")
+                tap(box, 4) { ok ->
+                    if (!ok) return@tap fail("লেখার ঘরে চাপতে পারলাম না।")
+                    waitFor(6000, { nodes().firstOrNull { it.isEditable && it.isVisibleToUser && !it.isPassword } }) { field ->
+                        if (field == null) return@waitFor fail("লেখার ঘর খুলল না।")
+                        if (!setText(field, text)) return@waitFor fail("ঘরে লেখা বসাতে পারলাম না।")
+                        main.postDelayed({
+                            waitFor(4000, {
+                                findByLabels(listOf("post", "পোস্ট করুন"), exact = listOf("post", "পোস্ট", "share", "শেয়ার"), maxLen = 20, editable = false, lowest = true)
+                            }) { post ->
+                                if (post == null) {
+                                    return@waitFor finish(
+                                        Reply("লেখাটা বসিয়েছি, কিন্তু \"পোস্ট\" বোতাম পেলাম না। পোস্ট হয়নি, তুমি নিজে চাপো।", Emotion.SAD)
+                                    )
+                                }
+                                tap(post, 3) { ok2 ->
+                                    if (!ok2) return@tap finish(Reply("পোস্ট বোতাম চাপতে পারলাম না, পোস্ট হয়নি।", Emotion.SAD))
+                                    main.postDelayed({
+                                        val stillWriting = nodes().any { it.isEditable && it.isVisibleToUser && (it.text?.toString() ?: "").contains(text) }
+                                        finish(
+                                            if (!stillWriting) Reply("ফেসবুকে পোস্ট দিয়ে দিলাম বস। একবার দেখে নিও।", Emotion.HAPPY)
+                                            else Reply("পোস্টে চাপ দিলাম, কিন্তু লেখার ঘরটা এখনো আছে, পোস্ট গেছে কিনা নিশ্চিত না। ফেসবুকে দেখে নাও।")
+                                        )
+                                    }, 3000)
+                                }
+                            }
+                        }, 700)
+                    }
+                }
+            }
+        }
+    }
+
     // ---------------- স্ক্রল ----------------
 
     fun scroll(down: Boolean, after: (Boolean) -> Unit) {

@@ -12,6 +12,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** আজকের কাজের একটা লাইন */
+data class TaskItem(val text: String, val done: Boolean)
+
 /** রেকর্ড করা একটা ট্যাপ বা সোয়াইপ */
 data class Stroke(val delayMs: Long, val durationMs: Long, val points: List<Pair<Float, Float>>)
 
@@ -135,13 +138,6 @@ class Prefs(context: Context) {
             UiState.dark = value
         }
 
-    var maleVoice: Boolean
-        get() = sp.getBoolean("male_voice", false)
-        set(value) {
-            sp.edit().putBoolean("male_voice", value).apply()
-            UiState.male = value
-        }
-
     var personality: Persona
         get() = Persona.from(sp.getString("persona", null))
         set(value) {
@@ -184,6 +180,74 @@ class Prefs(context: Context) {
     var voiceName: String?
         get() = sp.getString("voice_name", null)
         set(value) = sp.edit().putString("voice_name", value).apply()
+
+    /** ছেলে নাকি মেয়ে কণ্ঠ। ডিফল্ট মেয়ে। বদলালে ড্যাশবোর্ডের অবতারও সাথে সাথে বদলায় */
+    var voiceGender: Gender
+        get() = Gender.from(sp.getString("voice_gender", null))
+        set(value) {
+            sp.edit().putString("voice_gender", value.name).apply()
+            UiState.gender = value
+        }
+
+    /** ছেলে কণ্ঠের নিজস্ব বাছাই (মেয়ে কণ্ঠের voiceName আলাদা থাকে) */
+    var maleVoiceName: String?
+        get() = sp.getString("voice_name_male", null)
+        set(value) = sp.edit().putString("voice_name_male", value).apply()
+
+    // ---------------- আজকের কাজ (টাস্ক) ----------------
+
+    fun tasks(): List<TaskItem> {
+        val array = try { JSONArray(sp.getString("tasks", "[]")) } catch (e: Exception) { JSONArray() }
+        return (0 until array.length()).mapNotNull {
+            val o = array.optJSONObject(it) ?: return@mapNotNull null
+            val text = o.optString("t")
+            if (text.isBlank()) null else TaskItem(text, o.optBoolean("d", false))
+        }
+    }
+
+    private fun writeTasks(list: List<TaskItem>) {
+        val array = JSONArray()
+        list.forEach { array.put(JSONObject().put("t", it.text).put("d", it.done)) }
+        sp.edit().putString("tasks", array.toString()).apply()
+        UiState.tasks = list
+    }
+
+    /** নতুন কাজ যোগ করে; একই লেখা থাকলে আবার যোগ হয় না। সর্বোচ্চ ৫০টা */
+    fun addTask(text: String): Boolean {
+        val clean = text.trim().take(120)
+        if (clean.isEmpty()) return false
+        val now = tasks()
+        val key = BanglaBrain.norm(clean)
+        if (now.any { BanglaBrain.norm(it.text) == key }) return false
+        writeTasks((now + TaskItem(clean, false)).takeLast(50))
+        return true
+    }
+
+    /** ১ থেকে শুরু করা ক্রম ধরে সম্পন্ন চিহ্ন; ফেরত আসে কাজটা বা null */
+    fun completeTaskAt(index: Int): TaskItem? {
+        val now = tasks()
+        if (index !in 1..now.size) return null
+        val list = now.toMutableList()
+        list[index - 1] = list[index - 1].copy(done = true)
+        writeTasks(list)
+        return list[index - 1]
+    }
+
+    /** লেখার অংশ মিলিয়ে সম্পন্ন চিহ্ন (এখনও বাকি আছে এমনগুলোর মধ্যে) */
+    fun completeTaskByText(query: String): TaskItem? {
+        val q = BanglaBrain.norm(query)
+        if (q.isEmpty()) return null
+        val now = tasks()
+        val i = now.indexOfFirst { !it.done && BanglaBrain.norm(it.text).contains(q) }
+        return if (i < 0) null else completeTaskAt(i + 1)
+    }
+
+    fun clearTasks(onlyDone: Boolean): Int {
+        val now = tasks()
+        val keep = if (onlyDone) now.filter { !it.done } else emptyList()
+        writeTasks(keep)
+        return now.size - keep.size
+    }
 
     // ---------------- অ্যাপ লক ----------------
 

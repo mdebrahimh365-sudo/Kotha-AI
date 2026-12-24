@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
@@ -14,7 +17,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
-/** ফোনের অবস্থা, কনট্যাক্ট খোঁজা, আবহাওয়া */
+/** ফোনের অবস্থা, কনট্যাক্ট খোঁজা, আবহাওয়া, টর্চ, ভলিউম, শিরোনাম */
 object PhoneTools {
 
     data class Status(val percent: Int, val charging: Boolean, val network: String)
@@ -139,5 +142,75 @@ object PhoneTools {
         val info = WeatherInfo(city.trim(), current.getDouble("temperature_2m"), current.getInt("weather_code"))
         cached = System.currentTimeMillis() to info
         return info
+    }
+
+    // ---------------- টর্চ ----------------
+
+    /** ব্যাক ক্যামেরার ফ্ল্যাশ জ্বালায়/নেভায় (CAMERA অনুমতি লাগে না)। সফল হলে null, নইলে কারণ */
+    fun setTorch(context: Context, on: Boolean): String? = try {
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val id = cm.cameraIdList.firstOrNull {
+            val ch = cm.getCameraCharacteristics(it)
+            ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+        } ?: cm.cameraIdList.firstOrNull {
+            cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+        if (id == null) "এই ফোনে ফ্ল্যাশলাইট নেই।"
+        else {
+            cm.setTorchMode(id, on)
+            null
+        }
+    } catch (e: Exception) {
+        "টর্চ এখন চালানো গেল না, হয়তো ক্যামেরা অন্য কাজে ব্যস্ত।"
+    }
+
+    // ---------------- ভলিউম ----------------
+
+    /** মিডিয়া ভলিউম বদলায়; ফেরত আসে পরে যা সত্যিই আছে তার বর্ণনা (যাচাই করা), না পারলে null */
+    fun changeVolume(context: Context, req: VolumeRequest): String? = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        when (req.action) {
+            VolumeAction.UP -> repeat(req.steps) { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0) }
+            VolumeAction.DOWN -> repeat(req.steps) { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0) }
+            VolumeAction.MAX -> am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
+            VolumeAction.MUTE -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+            VolumeAction.UNMUTE -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        }
+        val now = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val percent = now * 100 / max
+        if (am.isStreamMute(AudioManager.STREAM_MUSIC) || now == 0) "মিডিয়া ভলিউম এখন মিউট।"
+        else "মিডিয়া ভলিউম এখন ${BanglaBrain.toBnDigits(percent.toString())} শতাংশ।"
+    } catch (e: Exception) {
+        null
+    }
+
+    // ---------------- আজকের শিরোনাম ----------------
+
+    private var headlinesCache: Pair<Long, List<String>>? = null
+
+    /** গুগল নিউজের বাংলা আরএসএস (Key লাগে না, কিছু পাঠানো হয় না); ১০ মিনিট ক্যাশ। ব্যাকগ্রাউন্ড থ্রেডে ডাকো। */
+    fun fetchHeadlines(max: Int = 3): List<String> {
+        headlinesCache?.let { (time, list) ->
+            if (System.currentTimeMillis() - time < 10 * 60_000 && list.size >= max) return list.take(max)
+        }
+        var c: HttpURLConnection? = null
+        return try {
+            c = URL("https://news.google.com/rss?hl=bn&gl=BD&ceid=BD:bn").openConnection() as HttpURLConnection
+            c.connectTimeout = 8000
+            c.readTimeout = 8000
+            if (c.responseCode !in 200..299) emptyList()
+            else {
+                val xml = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val list = BanglaBrain.parseRssTitles(xml, 6)
+                if (list.isNotEmpty()) headlinesCache = System.currentTimeMillis() to list
+                list.take(max)
+            }
+        } catch (e: Exception) {
+            emptyList()
+        } finally {
+            c?.disconnect()
+        }
     }
 }

@@ -210,6 +210,15 @@ class VoiceService : Service() {
         }
     }
 
+    /** ড্যাশবোর্ডের STOP বোতাম: বলা আর শোনা দুটোই থামিয়ে স্ট্যান্ডবাইয়ে ফেরে */
+    fun interrupt() {
+        gen++
+        voice.stop()
+        voice.cancelListening()
+        UiState.orb = OrbState.READY
+        startStandby()
+    }
+
     /** নোটিফিকেশন পাঠক: কথোপকথনের মাঝখানে নয়, শুধু স্ট্যান্ডবাইয়ে বলে */
     fun announce(text: String) {
         if (!alive || mode == Mode.ACTIVE) return

@@ -13,7 +13,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import java.util.Locale
 
-/** বাংলা নারী কণ্ঠে কথা বলা আর বাংলা শোনা। সব ফাংশন main thread থেকে ডাকতে হবে। */
+/** বাংলা কণ্ঠে (ডিফল্ট মিষ্টি নারী কণ্ঠ; চাইলে ছেলে কণ্ঠ) কথা বলা আর বাংলা শোনা। সব ফাংশন main thread থেকে ডাকতে হবে। */
 class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
     companion object {
@@ -48,6 +48,15 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     private var pending: Pair<Reply, (() -> Unit)?>? = null
     private var recognizer: SpeechRecognizer? = null
     private var currentId: String? = null
+
+    /** শেষবার যে কণ্ঠের জন্য TTS-এর ভয়েস বসানো হয়েছে */
+    private var appliedGender: Gender? = null
+
+    /** বসানো কণ্ঠটা আসল পুরুষ কণ্ঠ কি না (নইলে নারী কণ্ঠ নিচু পিচে) */
+    private var maleReal = false
+
+    /** ছেলে-কণ্ঠ চালুর পর একবার সৎভাবে জানানো হয়েছে কি না */
+    private var maleNoticeGiven = false
 
     /** ফোনে বাংলা TTS ভাষা আসলেই আছে কি না (চালু হওয়ার পর সঠিক) */
     var bengaliReady = false
@@ -109,8 +118,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             parts(n).any { it == "bab" || it == "bnm" }
     }
 
-    /** পুরুষ কণ্ঠ বাদ; নারী কণ্ঠ আগে, তারপর অফলাইন, তারপর bn-BD */
-    private fun candidates(): List<Voice> {
+    /** MALE হলে শুধু পুরুষ কণ্ঠ (না থাকলে ফাঁকা); FEMALE হলে পুরুষ বাদ, নারী কণ্ঠ আগে, তারপর অফলাইন, তারপর bn-BD */
+    private fun candidates(gender: Gender = Gender.FEMALE): List<Voice> {
         val voices = try {
             tts.voices ?: emptySet()
         } catch (e: Exception) {
@@ -119,9 +128,9 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         return voices
             .filter { it.locale.language == "bn" || it.locale.language == "ben" }
             .filter { it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true }
-            .filterNot { if (prefs.maleVoice) isFemale(it.name) else isMale(it.name) }
+            .filter { if (gender == Gender.MALE) isMale(it.name) else !isMale(it.name) }
             .sortedWith(
-                compareByDescending<Voice> { if (prefs.maleVoice) isMale(it.name) else isFemale(it.name) }
+                compareByDescending<Voice> { isFemale(it.name) }
                     .thenBy { it.isNetworkConnectionRequired }
                     .thenByDescending { it.locale.country.equals("BD", ignoreCase = true) }
                     .thenBy { it.name }
@@ -129,20 +138,34 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun applyVoice() {
-        val list = candidates()
-        val chosen = list.firstOrNull { it.name == prefs.voiceName } ?: list.firstOrNull()
-        if (chosen != null) tts.voice = chosen
+        val gender = prefs.voiceGender
+        if (gender == Gender.MALE) {
+            val males = candidates(Gender.MALE)
+            val chosen = males.firstOrNull { it.name == prefs.maleVoiceName } ?: males.firstOrNull()
+            maleReal = chosen != null
+            UiState.maleVoiceReal = maleReal
+            // আসল পুরুষ কণ্ঠ না থাকলে নারী কণ্ঠই থাকে, শুধু পিচ নিচে নামানো হয় (speak-এ)
+            val voice = chosen ?: candidates(Gender.FEMALE).let { f -> f.firstOrNull { it.name == prefs.voiceName } ?: f.firstOrNull() }
+            if (voice != null) tts.voice = voice
+        } else {
+            maleReal = false
+            val list = candidates(Gender.FEMALE)
+            val chosen = list.firstOrNull { it.name == prefs.voiceName } ?: list.firstOrNull()
+            if (chosen != null) tts.voice = chosen
+        }
+        appliedGender = gender
     }
 
     /** পরের কণ্ঠ বেছে সেভ করে, নাম ফেরত দেয় */
     fun nextVoice(): String? {
         if (!ready) return null
-        val list = candidates()
+        val male = prefs.voiceGender == Gender.MALE && candidates(Gender.MALE).isNotEmpty()
+        val list = if (male) candidates(Gender.MALE) else candidates(Gender.FEMALE)
         if (list.isEmpty()) return null
         val index = list.indexOfFirst { it.name == tts.voice?.name }
         val next = list[(index + 1) % list.size]
         tts.voice = next
-        prefs.voiceName = next.name
+        if (male) prefs.maleVoiceName = next.name else prefs.voiceName = next.name
         speak(Reply("আমার এই কণ্ঠটা কেমন লাগছে?", Emotion.HAPPY))
         return next.name
     }
@@ -188,12 +211,32 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             waiting[id] = Waiting(onDone, watchdog)
             main.postDelayed(watchdog, 6000L + reply.text.length * 150L)
         }
-        // ব্যক্তিত্ব অনুযায়ী সূক্ষ্ম বদল, কিন্তু সবসময় নারী কণ্ঠের সীমার ভেতরে
+        // ড্যাশবোর্ডের ছেলে/মেয়ে সুইচ বদলালে সাথে সাথে ভয়েস বদলে নেওয়া
+        val gender = prefs.voiceGender
+        if (gender != appliedGender) {
+            applyVoice()
+            if (gender == Gender.FEMALE) maleNoticeGiven = false
+        }
         val persona = prefs.personality
-        applyVoice()
-        tts.setPitch(if (prefs.maleVoice) 0.88f else (reply.emotion.pitch + persona.pitchShift).coerceIn(1.26f, 1.34f))
-        tts.setSpeechRate((reply.emotion.rate + persona.rateShift).coerceIn(0.94f, 1.06f))
-        val r = tts.speak(reply.text.take(3500), TextToSpeech.QUEUE_FLUSH, Bundle(), id)
+        var spoken = reply.text.take(3500)
+        if (gender == Gender.MALE) {
+            // আবেগের ওঠানামা ছোট রেখে ছেলের গলার পিচ; আসল পুরুষ কণ্ঠ না থাকলে আরও নিচে
+            val swing = (reply.emotion.pitch - 1.29f) * 0.8f + persona.pitchShift
+            val pitch = if (maleReal) (0.98f + swing).coerceIn(0.9f, 1.08f)
+            else (0.82f + swing).coerceIn(0.75f, 0.9f)
+            tts.setPitch(pitch)
+            tts.setSpeechRate((reply.emotion.rate + persona.rateShift - 0.02f).coerceIn(0.92f, 1.04f))
+            if (!maleReal && !maleNoticeGiven) {
+                maleNoticeGiven = true
+                spoken = "এই ফোনে আলাদা ছেলের কণ্ঠ পাইনি, তাই গলা ভারী করে বলছি। আসল ছেলের কণ্ঠ পেতে " +
+                    "গুগল টিটিএস-এ বাংলা ভয়েস ডাউনলোড করো। " + spoken
+            }
+        } else {
+            // ব্যক্তিত্ব অনুযায়ী সূক্ষ্ম বদল, কিন্তু নারী কণ্ঠ সবসময় ১.২৬–১.৩৪ এর ভেতরে
+            tts.setPitch((reply.emotion.pitch + persona.pitchShift).coerceIn(1.26f, 1.34f))
+            tts.setSpeechRate((reply.emotion.rate + persona.rateShift).coerceIn(0.94f, 1.06f))
+        }
+        val r = tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
         if (r != TextToSpeech.SUCCESS) finished(id, true)
     }
 
