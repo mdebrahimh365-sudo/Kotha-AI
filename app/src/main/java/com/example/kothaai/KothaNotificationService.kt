@@ -30,7 +30,8 @@ class KothaNotificationService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
-        if (!Prefs(this).readNotifications) return
+        val prefs = Prefs(this)
+        if (!(prefs.readNotifications || prefs.autopilot)) return
         if (sbn.packageName == packageName || sbn.isOngoing) return
         val n = sbn.notification ?: return
         if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return

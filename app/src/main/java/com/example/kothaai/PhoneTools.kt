@@ -1,6 +1,5 @@
 package com.example.kothaai
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -11,8 +10,6 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
-import android.os.Build
-import android.telecom.TelecomManager
 import android.provider.ContactsContract
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -23,7 +20,7 @@ import java.util.Locale
 /** ফোনের অবস্থা, কনট্যাক্ট খোঁজা, আবহাওয়া, টর্চ, ভলিউম, শিরোনাম */
 object PhoneTools {
 
-    data class Status(val percent: Int, val charging: Boolean, val network: String)
+    data class Status(val percent: Int, val charging: Boolean, val network: String, val tempC: Float = Float.NaN)
 
     data class ContactMatch(val name: String, val number: String)
 
@@ -42,7 +39,9 @@ object PhoneTools {
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val plugged = (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val percent = if (level < 0 || scale <= 0) -1 else level * 100 / scale
-        return Status(percent, plugged, networkName(context))
+        val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        val temp = if (tenths == Int.MIN_VALUE) Float.NaN else tenths / 10f
+        return Status(percent, plugged, networkName(context), temp)
     }
 
     /** এখন ইন্টারনেট সংযোগ আছে কি না (সংযোগ থাকলেই true; সার্ভার সচল কি না দেখে না) */
@@ -217,87 +216,20 @@ object PhoneTools {
         }
     }
 
-    // ---------------- ডিভাইস তাপমাত্রা ----------------
+    // ---------------- গবেষণা: নিউজ (লিংকসহ) ----------------
 
-    /** ব্যাটারির তাপমাত্রা (°C); ঘরের বা বাইরের তাপমাত্রা নয় */
-    fun deviceTemp(context: Context): Float? {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val t = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
-        return if (t <= 0) null else t / 10f
-    }
-
-    // ---------------- ফোন কল ----------------
-
-    fun isRinging(context: Context): Boolean =
-        (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).mode == AudioManager.MODE_RINGTONE
-
-    /** অনুরোধ পাঠানো গেলে true (ANSWER_PHONE_CALLS অনুমতি লাগে) */
-    @SuppressLint("MissingPermission")
-    @Suppress("DEPRECATION")
-    fun answerCall(context: Context): Boolean = try {
-        if (!has(context, android.Manifest.permission.ANSWER_PHONE_CALLS)) false
-        else {
-            (context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).acceptRingingCall()
-            true
-        }
-    } catch (e: Exception) {
-        false
-    }
-
-    @SuppressLint("MissingPermission")
-    @Suppress("DEPRECATION")
-    fun endCall(context: Context): Boolean = try {
-        Build.VERSION.SDK_INT >= 28 &&
-            has(context, android.Manifest.permission.ANSWER_PHONE_CALLS) &&
-            (context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).endCall()
-    } catch (e: Exception) {
-        false
-    }
-
-    // ---------------- স্মার্ট হোম ----------------
-
-    /** ওয়েবহুকে GET অনুরোধ; HTTP কোড ফেরত, পৌঁছানো না গেলে null। ব্যাকগ্রাউন্ড থ্রেডে ডাকো। */
-    fun smartHome(template: String, device: String, on: Boolean): Int? {
-        if (!template.startsWith("https://")) return null
+    /** গুগল নিউজ আরএসএস (বিষয় দিলে সার্চ); শুধু বিষয়ের শব্দ বাইরে যায়। ব্যাকগ্রাউন্ড থ্রেডে ডাকো। */
+    fun fetchNews(query: String, max: Int = 6): List<ResearchItem> {
         var c: HttpURLConnection? = null
         return try {
-            val url = template.replace("{device}", device).replace("{state}", if (on) "on" else "off")
+            val base = "https://news.google.com/rss"
+            val url = if (query.isBlank()) "$base?hl=bn&gl=BD&ceid=BD:bn"
+            else "$base/search?q=" + URLEncoder.encode(query.trim(), "UTF-8") + "&hl=bn&gl=BD&ceid=BD:bn"
             c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = 8000
             c.readTimeout = 8000
-            c.responseCode
-        } catch (e: Exception) {
-            null
-        } finally {
-            c?.disconnect()
-        }
-    }
-
-    // ---------------- রিসার্চ ও শপিং ----------------
-
-    private fun xmlText(s: String): String = s
-        .replace("<![CDATA[", "").replace("]]>", "")
-        .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
-        .replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
-        .trim()
-
-    /** কোনো বিষয়ে গুগল নিউজ আরএসএস (গত ৭ দিন)। শুধু বিষয়টা বাইরে যায়। ব্যাকগ্রাউন্ড থ্রেডে ডাকো। */
-    fun searchNews(topic: String, max: Int = 6): List<ResearchItem> {
-        var c: HttpURLConnection? = null
-        return try {
-            val q = URLEncoder.encode("$topic when:7d", "UTF-8")
-            c = URL("https://news.google.com/rss/search?q=$q&hl=bn&gl=BD&ceid=BD:bn")
-                .openConnection() as HttpURLConnection
-            c.connectTimeout = 8000
-            c.readTimeout = 8000
-            if (c.responseCode !in 200..299) return emptyList()
-            val xml = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { m ->
-                val body = m.groupValues[1]
-                val title = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)
-                val link = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)
-                if (title == null || link == null) null else ResearchItem(xmlText(title), xmlText(link))
-            }.take(max).toList()
+            if (c.responseCode !in 200..299) emptyList()
+            else BanglaBrain.parseRssItems(c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }, max)
         } catch (e: Exception) {
             emptyList()
         } finally {
@@ -305,12 +237,56 @@ object PhoneTools {
         }
     }
 
-    fun shopLinks(query: String): List<ResearchItem> {
-        val q = URLEncoder.encode(query, "UTF-8")
-        return listOf(
-            ResearchItem("Daraz-এ দাম দেখো", "https://www.daraz.com.bd/catalog/?q=$q"),
-            ResearchItem("Star Tech-এ দেখো", "https://www.startech.com.bd/product/search?search=$q"),
-            ResearchItem("Google Shopping-এ তুলনা করো", "https://www.google.com/search?tbm=shop&gl=bd&q=$q")
-        )
+    // ---------------- স্মার্ট হোম ওয়েবহুক ----------------
+
+    /**
+     * ওয়েবহুক ঠিকানায় {device} {room} {state} বসিয়ে GET পাঠায়। ফেরত: true = সার্ভার ২xx দিয়েছে, false = ব্যর্থ,
+     * null = ওয়েবহুক দেওয়া নেই (সিমুলেশন মোড, কিছু পাঠানো হয়নি)। ব্যাকগ্রাউন্ড থ্রেডে ডাকো।
+     */
+    fun smartHome(template: String, req: SmartHomeRequest): Boolean? {
+        if (template.isBlank()) return null
+        if (!template.startsWith("https://")) return false
+        val url = template
+            .replace("{device}", URLEncoder.encode(req.device, "UTF-8"))
+            .replace("{room}", URLEncoder.encode(req.room, "UTF-8"))
+            .replace("{state}", if (req.on) "on" else "off")
+        var c: HttpURLConnection? = null
+        return try {
+            c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 8000
+            c.readTimeout = 8000
+            c.instanceFollowRedirects = false
+            c.responseCode in 200..299
+        } catch (e: Exception) {
+            false
+        } finally {
+            c?.disconnect()
+        }
+    }
+
+    // ---------------- কল ধরা/কাটা (অটো পাইলট) ----------------
+
+    /** আসা কল ধরে। ANSWER_PHONE_CALLS অনুমতি লাগে। সফল হলে null, নইলে কারণ */
+    fun answerCall(context: Context): String? {
+        if (!has(context, android.Manifest.permission.ANSWER_PHONE_CALLS)) return "কল ধরতে সেটিংসে ফোন-কলের অনুমতি দিতে হবে।"
+        return try {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
+            tm.acceptRingingCall()
+            null
+        } catch (e: Exception) {
+            "ফোনটা কল ধরতে দিল না।"
+        }
+    }
+
+    /** আসা বা চলতি কল কাটে (API 28+, ANSWER_PHONE_CALLS)। সফল হলে null, নইলে কারণ */
+    fun endCall(context: Context): String? {
+        if (android.os.Build.VERSION.SDK_INT < 28) return "এই ফোনের Android ভার্সনে ভয়েসে কল কাটা যায় না।"
+        if (!has(context, android.Manifest.permission.ANSWER_PHONE_CALLS)) return "কল কাটতে সেটিংসে ফোন-কলের অনুমতি দিতে হবে।"
+        return try {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
+            if (tm.endCall()) null else "কল কাটা গেল না, হয়তো এখন কোনো কল চলছে না।"
+        } catch (e: Exception) {
+            "ফোনটা কল কাটতে দিল না।"
+        }
     }
 }

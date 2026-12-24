@@ -22,6 +22,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -145,8 +148,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private var companionDone = false
-
 // ---------------- রং ও থিম ----------------
 
 private class Pal(val dark: Boolean) {
@@ -224,7 +225,7 @@ private fun Section(pal: Pal, title: String, content: @Composable ColumnScope.()
 // ---------------- অরব ----------------
 
 @Composable
-private fun Orb(state: OrbState, color: Color, onTap: () -> Unit) {
+private fun Orb(state: OrbState, color: Color, onTap: () -> Unit, boxSize: Dp = 260.dp) {
     val tap by rememberUpdatedState(onTap)
     var phase by remember { mutableStateOf(0f) }
     LaunchedEffect(state) {
@@ -243,7 +244,7 @@ private fun Orb(state: OrbState, color: Color, onTap: () -> Unit) {
     }
     Canvas(
         Modifier
-            .size(260.dp)
+            .size(boxSize)
             .pointerInput(Unit) { detectTapGestures { tap() } }
     ) {
         val p = phase
@@ -292,12 +293,25 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { onChanged() }
 
+    // SCAN: ক্যামেরা বন্ধ থাকলে চালিয়ে একটা ছবি নিয়ে আবার বন্ধ করে দেওয়া হয়
+    var pendingScan by remember { mutableStateOf(false) }
+    var scanRequest by remember { mutableIntStateOf(0) }
+    var stopAfterScan by remember { mutableStateOf(false) }
+
     // অনুমতি বা ডেটা বদলালে refresh বাড়ে, তখন সব নতুন করে পড়া হয়
     val cameraPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { ok ->
-        if (ok) CameraVision.start(context, CameraVision.front)
-        else toast(context, "ক্যামেরা চালাতে অনুমতি দিতে হবে")
+        if (ok) {
+            CameraVision.start(context, CameraVision.front)
+            if (pendingScan) {
+                stopAfterScan = true
+                scanRequest += 1
+            }
+        } else {
+            toast(context, "ক্যামেরা চালাতে অনুমতি দিতে হবে")
+        }
+        pendingScan = false
         onChanged()
     }
 
@@ -354,13 +368,93 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     }
 
     fun onGender(g: Gender) {
-        prefs.orbMode = false
         prefs.voiceGender = g
         voice.speak(
             if (g == Gender.MALE) Reply("ঠিক আছে, এখন আমি ছেলের কণ্ঠে বলছি।", Emotion.NORMAL)
             else Reply("আচ্ছা, আমি আবার মিষ্টি মেয়ে-কণ্ঠে ফিরলাম!", Emotion.HAPPY)
         )
         onChanged()
+    }
+
+    /** Orb / মেয়ে / ছেলে: চেহারা আর কণ্ঠ একসাথে বদলায় (0 = অরব, 1 = মেয়ে, 2 = ছেলে) */
+    fun onLook(choice: Int) {
+        when (choice) {
+            0 -> {
+                prefs.avatarMode = false
+                prefs.voiceGender = Gender.FEMALE
+                voice.speak(Reply("অরব মোডে এলাম। আমি এখানেই আছি।", Emotion.NORMAL))
+            }
+            1 -> {
+                prefs.avatarMode = true
+                prefs.voiceGender = Gender.FEMALE
+                voice.speak(Reply("আচ্ছা, আমি আবার মিষ্টি মেয়ে-কণ্ঠে ফিরলাম!", Emotion.HAPPY))
+            }
+            else -> {
+                prefs.avatarMode = true
+                prefs.voiceGender = Gender.MALE
+                voice.speak(Reply("ঠিক আছে, এখন আমি ছেলের কণ্ঠে বলছি।", Emotion.NORMAL))
+            }
+        }
+        onChanged()
+    }
+
+    fun onAvatarMode(on: Boolean) {
+        prefs.avatarMode = on
+        onChanged()
+    }
+
+    /** STOP বোতাম দীর্ঘক্ষণ চাপলে: বলা/শোনা/ক্যামেরা/বাবল সব বন্ধ */
+    fun onTerminate() {
+        voice.stop()
+        voice.cancelListening()
+        VoiceService.instance?.interrupt()
+        context.stopService(Intent(context, VoiceService::class.java))
+        CameraVision.stop()
+        UiState.orb = OrbState.READY
+        toast(context, "টার্মিনেট: সব বন্ধ করলাম। আবার চালাতে সেটিংসে \"বাবল চালু\" চাপো")
+        onChanged()
+    }
+
+    fun onScan() {
+        when {
+            CameraVision.running -> {
+                stopAfterScan = false
+                scanRequest += 1
+            }
+            granted(context, Manifest.permission.CAMERA) -> {
+                CameraVision.start(context, CameraVision.front)
+                stopAfterScan = true
+                scanRequest += 1
+            }
+            else -> {
+                pendingScan = true
+                cameraPermission.launch(Manifest.permission.CAMERA)
+            }
+        }
+    }
+
+    // প্রিভিউ তৈরি হতে একটু সময় লাগে, তাই আধ সেকেন্ড পরপর ছবি নেওয়ার চেষ্টা (সর্বোচ্চ ৭ সেকেন্ড)
+    LaunchedEffect(scanRequest) {
+        if (scanRequest == 0) return@LaunchedEffect
+        var frame: String? = null
+        var tries = 0
+        while (frame == null && tries < 14) {
+            frame = CameraVision.frameBase64()
+            if (frame == null) {
+                delay(500)
+                tries += 1
+            }
+        }
+        if (stopAfterScan) CameraVision.stop()
+        stopAfterScan = false
+        if (frame == null) {
+            toast(context, "ক্যামেরার ছবি পেলাম না। LIVE CAMERA চালিয়ে আবার SCAN চাপো")
+        } else {
+            commands.scan(frame) { r ->
+                voice.speak(r)
+                onChanged()
+            }
+        }
     }
 
     fun onCamera() {
@@ -384,14 +478,6 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
         }
         commands.analyzeImage(frame, question) { r ->
             voice.speak(r)
-            onChanged()
-        }
-    }
-
-    fun onCompanion() {
-        val frame = CameraVision.frameBase64() ?: return
-        commands.analyzeImage(frame, "সামনে যা দেখছো তা নিয়ে কিছু বলো", proactive = true) { r ->
-            voice.speak(if (r.emotion == Emotion.SAD) r else r.copy(emotion = Emotion.AFFECTIONATE))
             onChanged()
         }
     }
@@ -444,11 +530,14 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                             onOrbTap = { onOrbTap() },
                             onStop = { onStop() },
                             onGender = { onGender(it) },
+                            onLook = { onLook(it) },
+                            onAvatarMode = { onAvatarMode(it) },
+                            onTerminate = { onTerminate() },
+                            onScan = { onScan() },
                             onCamera = { onCamera() },
                             onLens = { onLens() },
                             onAnalyze = { onAnalyze(it) },
                             onSend = { ask(it) },
-                            onCompanion = { onCompanion() },
                             goTo = { tab = it },
                             onTheme = {
                                 prefs.isDarkMode = !UiState.dark
@@ -479,17 +568,15 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                         )
                         1 -> MemoriesTab(pal, prefs, memories, onChanged)
                         2 -> LockTab(pal, prefs, locks, onChanged)
-                        else -> {
-                        CompanionSettings(pal, prefs, onChanged) { permissions.launch(it) }
-                        SettingsTab(
+                        else -> SettingsTab(
                             pal = pal, prefs = prefs, voice = voice,
                             micOk = micOk, overlayOk = overlayOk, accessOk = accessOk,
                             contactsOk = contactsOk, callOk = callOk, listenerOk = listenerOk,
                             readNotifications = readNotifications, screenToAi = screenToAi, preferOffline = preferOffline, city = city,
+                            phoneOk = granted(context, Manifest.permission.READ_PHONE_STATE) && granted(context, Manifest.permission.ANSWER_PHONE_CALLS),
                             requestPermissions = { permissions.launch(it) },
                             onChanged = onChanged
                         )
-                        }
                     }
                 }
             }
@@ -534,9 +621,7 @@ private fun Pill(text: String, color: Color, active: Boolean, modifier: Modifier
 
 /** জ্বলজ্বলে গোল বোতাম (STOP / MIC / SEND) */
 @Composable
-private fun GlowButton(label: String, glyph: String, color: Color, size: Dp, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
-    val click by rememberUpdatedState(onClick)
-    val long by rememberUpdatedState(onLong)
+private fun GlowButton(label: String, glyph: String, color: Color, size: Dp, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
@@ -557,9 +642,12 @@ private fun GlowButton(label: String, glyph: String, color: Color, size: Dp, onL
                     .clip(CircleShape)
                     .background(color.copy(alpha = 0.24f), CircleShape)
                     .border(2.dp, color, CircleShape)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { click() }, onLongPress = { (long ?: click)() })
-                    },
+                    .then(
+                        if (onLongClick == null) Modifier.clickable(onClick = onClick)
+                        else Modifier.pointerInput(onClick, onLongClick) {
+                            detectTapGestures(onTap = { onClick() }, onLongPress = { onLongClick() })
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(glyph, fontSize = (size.value * 0.4f).sp)
@@ -726,27 +814,42 @@ private fun Avatar(state: OrbState, emotion: Emotion, gender: Gender, color: Col
 }
 
 @Composable
-private fun GenderPill(gender: Gender, pal: Pal, onPick: (Gender) -> Unit, orb: Boolean = false, onOrb: (() -> Unit)? = null) {
+private fun GenderPill(gender: Gender, pal: Pal, onPick: (Gender) -> Unit) {
     Row(
         Modifier
             .border(1.5.dp, pal.cyan, RoundedCornerShape(50))
             .clip(RoundedCornerShape(50))
     ) {
-        if (onOrb != null) {
-            Box(
-                Modifier
-                    .background(if (orb) pal.cyan.copy(alpha = 0.35f) else Color.Transparent)
-                    .clickable(onClick = onOrb)
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-            ) { Text("🔮 Orb", fontSize = 13.sp, color = pal.text) }
-        }
-        for ((g, text) in listOf(Gender.FEMALE to "👧 মেয়ে", Gender.MALE to "👦 ছেলে")) {
-            val on = !orb && gender == g
+        for ((g, text) in listOf(Gender.MALE to "👦 ছেলে", Gender.FEMALE to "👧 মেয়ে")) {
+            val on = gender == g
             Box(
                 Modifier
                     .background(if (on) pal.cyan.copy(alpha = 0.35f) else Color.Transparent)
                     .clickable { onPick(g) }
                     .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(text, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = pal.text)
+            }
+        }
+    }
+}
+
+/** Orb / মেয়ে / ছেলে: তিন ভাগের সুইচ */
+@Composable
+private fun LookPill(avatarOn: Boolean, gender: Gender, pal: Pal, onPick: (Int) -> Unit) {
+    val selected = if (!avatarOn) 0 else if (gender == Gender.MALE) 2 else 1
+    Row(
+        Modifier
+            .border(1.5.dp, pal.cyan, RoundedCornerShape(50))
+            .clip(RoundedCornerShape(50))
+    ) {
+        listOf("🔮 Orb", "👧 মেয়ে", "👦 ছেলে").forEachIndexed { i, text ->
+            val on = selected == i
+            Box(
+                Modifier
+                    .background(if (on) pal.cyan.copy(alpha = 0.35f) else Color.Transparent)
+                    .clickable { onPick(i) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 Text(text, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = pal.text)
             }
@@ -907,6 +1010,92 @@ private fun TasksDialog(pal: Pal, prefs: Prefs, onClose: () -> Unit) {
     )
 }
 
+/** DEEP RESEARCH RESULTS: নিউজ/শপিং ফল, প্রতিটা সারি চাপলে ব্রাউজারে খোলে */
+@Composable
+private fun ResearchCard(pal: Pal, panel: ResearchPanel, onClose: () -> Unit) {
+    val context = LocalContext.current
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🔎 DEEP RESEARCH RESULTS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pal.cyan, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("✕ বন্ধ", fontSize = 12.sp) }
+            }
+            Text(panel.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = pal.pink)
+            if (panel.summary.isNotBlank()) Text(panel.summary, fontSize = 13.sp)
+            panel.items.forEach { item ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (e: Exception) {
+                                toast(context, "লিংক খোলার অ্যাপ পেলাম না")
+                            }
+                        }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🔗 ", fontSize = 13.sp)
+                    Text(item.title, Modifier.weight(1f), fontSize = 13.sp, color = pal.cyan, maxLines = 3)
+                }
+            }
+            Text("লিংকে চাপলে ব্রাউজারে খুলবে। শপিংয়ের দাম AI-র আন্দাজ, লাইভ দাম নয়।", fontSize = 10.sp, color = pal.sub)
+        }
+    }
+}
+
+@Composable
+private fun NotesDialog(pal: Pal, prefs: Prefs, onClose: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var tick by remember { mutableIntStateOf(0) }
+    val notes = remember(tick, UiState.noteCount) { prefs.notes().reversed() }
+    val fmt = remember { java.text.SimpleDateFormat("dd/MM hh:mm a", Locale.US) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("🗒 নোট") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (notes.isEmpty()) Text("এখনো কোনো নোট নেই। বলো: নোট রাখো দুধ কিনতে হবে। অথবা \"ডিটেইলসগুলো নোটে সেভ করো\"।", fontSize = 13.sp)
+                notes.forEach { n ->
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Badge(n.tag, pal.pink, 9)
+                            Text(
+                                "  " + BanglaBrain.toBnDigits(fmt.format(java.util.Date(n.time))),
+                                fontSize = 10.sp, color = pal.sub
+                            )
+                        }
+                        Text(n.text, fontSize = 14.sp)
+                    }
+                }
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    label = { Text("নতুন নোট") }, modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        if (prefs.addNote(text, BanglaBrain.guessTag(text))) {
+                            text = ""
+                            tick += 1
+                        }
+                    }) { Text("যোগ করো") }
+                    OutlinedButton(onClick = {
+                        prefs.clearNotes()
+                        tick += 1
+                    }) { Text("সব মুছো") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("বন্ধ") } }
+    )
+}
+
 @Composable
 private fun ChatDialog(pal: Pal, onClose: () -> Unit) {
     AlertDialog(
@@ -983,10 +1172,13 @@ private fun HomeTab(
     onLanguage: () -> Unit,
     onAskMic: () -> Unit,
     onGender: (Gender) -> Unit,
+    onLook: (Int) -> Unit,
+    onAvatarMode: (Boolean) -> Unit,
+    onTerminate: () -> Unit,
+    onScan: () -> Unit,
     onCamera: () -> Unit,
     onLens: () -> Unit,
-    onAnalyze: (String) -> Unit,
-    onCompanion: () -> Unit
+    onAnalyze: (String) -> Unit
 ) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(Calendar.getInstance()) }
@@ -998,6 +1190,7 @@ private fun HomeTab(
     var showChat by remember { mutableStateOf(false) }
     var showSoul by remember { mutableStateOf(false) }
     var showTasks by remember { mutableStateOf(false) }
+    var showNotes by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -1037,24 +1230,6 @@ private fun HomeTab(
         }
     }
 
-    var deviceTemp by remember { mutableStateOf(PhoneTools.deviceTemp(context)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000)
-            deviceTemp = PhoneTools.deviceTemp(context)
-        }
-    }
-    val runComment by rememberUpdatedState(onCompanion)
-    // ক্যামেরা প্রতিবার চালু হলে একবারই (ট্যাব বদলালে আবার নয়)
-    LaunchedEffect(CameraVision.running) {
-        if (!CameraVision.running) companionDone = false
-        else if (!companionDone && prefs.cameraComment) {
-            delay(3500)
-            companionDone = true
-            runComment()
-        }
-    }
-
     val color = orbColor(UiState.emotion, pal)
     val statusText = when (UiState.orb) {
         OrbState.READY -> "READY"
@@ -1066,15 +1241,15 @@ private fun HomeTab(
     // ---- হেডার: ঘড়ি, তারিখ, ব্যাজ, থিম ----
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(BanglaBrain.greetingFor(now.get(Calendar.HOUR_OF_DAY)), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = pal.pink)
             Text(liveClock(now), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = pal.cyan, maxLines = 1)
+            Text(BanglaBrain.greetingFor(now.get(Calendar.HOUR_OF_DAY)), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.pink, maxLines = 1)
             Text(BanglaBrain.dateLine(now), fontSize = 12.sp, color = pal.sub, maxLines = 1)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Badge(statusText, if (UiState.orb == OrbState.READY) Color(0xFF00E676) else color)
-                Badge(if (hasKey) "PRO" else "BASIC", if (hasKey) Color(0xFFFFD740) else pal.sub)
-                if (UiState.autoPilot) Badge("PILOT", pal.cyan)
+                Badge(statusText, if (UiState.orb == OrbState.READY) Color(0xFF00E676) else color, 9)
+                Badge(if (hasKey) "PRO" else "BASIC", if (hasKey) Color(0xFFFFD740) else pal.sub, 9)
+                if (UiState.pilot) Badge("PILOT", Color(0xFF7C4DFF), 9)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1094,15 +1269,9 @@ private fun HomeTab(
         Pill(if (CameraVision.front) "🔄 FRONT" else "🔄 BACK", pal.cyan, false, Modifier.weight(0.85f), onLens)
         Pill("🖥️ SHARE SCREEN", Color(0xFF7C4DFF), false, Modifier.weight(1.15f), onScreen)
     }
-
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Pill(if (UiState.orbMode) "🔮 Orb Mode" else "🧑 Avatar Mode", pal.cyan, true, Modifier.weight(1f)) {
-            prefs.orbMode = !UiState.orbMode
-        }
-        Pill("✈️ AUTO PILOT", pal.pink, UiState.autoPilot, Modifier.weight(1f)) {
-            prefs.autoPilot = !UiState.autoPilot
-            toast(context, if (UiState.autoPilot) "অটো পাইলট চালু (বাবল আর নোটিফিকেশন অ্যাক্সেস লাগবে)" else "অটো পাইলট বন্ধ")
-        }
+        Pill("🧑 AVATAR MODE", pal.cyan, UiState.avatarOn, Modifier.weight(1f)) { onAvatarMode(true) }
+        Pill("🔮 ORB MODE", pal.pink, !UiState.avatarOn, Modifier.weight(1f)) { onAvatarMode(false) }
     }
 
     if (CameraVision.running || CameraVision.note.isNotBlank()) {
@@ -1113,7 +1282,8 @@ private fun HomeTab(
     // ---- লাইভ ট্রান্সক্রিপ্ট ----
     TranscriptPanel(pal)
 
-    if (UiState.research.isNotEmpty()) ResearchPanel(pal, prefs)
+    // ---- গভীর গবেষণার ফল (নিউজ / শপিং) ----
+    UiState.research?.let { ResearchCard(pal, it) { UiState.research = null } }
 
     // ---- অবতার, ছেলে/মেয়ে সুইচ, মুড, বাঁ-পাশের রেল ----
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1130,14 +1300,12 @@ private fun HomeTab(
             RailButton("⚙️", "SETTINGS", pal) { goTo(3) }
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            GenderPill(
-                UiState.gender, pal,
-                onPick = onGender,
-                orb = UiState.orbMode,
-                onOrb = { prefs.orbMode = true }
-            )
-            if (UiState.orbMode) Orb(UiState.orb, color, onOrbTap)
-            else Avatar(UiState.orb, UiState.emotion, UiState.gender, color, pal, onOrbTap)
+            LookPill(UiState.avatarOn, UiState.gender, pal, onLook)
+            if (UiState.avatarOn) {
+                Avatar(UiState.orb, UiState.emotion, UiState.gender, color, pal, onOrbTap)
+            } else {
+                Orb(UiState.orb, color, onOrbTap, 190.dp)
+            }
             Text(UiState.orb.label, color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp, textAlign = TextAlign.Center)
             if (UiState.gender == Gender.MALE && UiState.maleVoiceReal == false) {
                 Text("(আলাদা ছেলের কণ্ঠ নেই, গলা ভারী করা)", fontSize = 9.sp, color = pal.sub, textAlign = TextAlign.Center)
@@ -1161,23 +1329,19 @@ private fun HomeTab(
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
+    Text("STOP: ছোট চাপে থামে, বেশিক্ষণ চেপে ধরলে TERMINATE (সব বন্ধ)", fontSize = 9.sp, color = pal.sub, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Bottom
     ) {
-        GlowButton("STOP", "⏹", Color(0xFFFF3B3B), 56.dp, onLong = {
-            onStop()
-            onSend("টার্মিনেট")
-        }, onClick = onStop)
+        GlowButton("STOP", "⏹", Color(0xFFFF3B3B), 46.dp, onTerminate, onStop)
         GlowButton(
-            if (UiState.orb == OrbState.LISTENING) "LISTENING" else "SPEAK",
-            "🎤", if (UiState.orb == OrbState.LISTENING) Color(0xFF00E676) else pal.pink, 76.dp, onClick = onOrbTap
+            if (UiState.orb == OrbState.LISTENING) "LISTEN" else "SPEAK",
+            "🎤", if (UiState.orb == OrbState.LISTENING) Color(0xFF00E676) else pal.pink, 64.dp, null, onOrbTap
         )
-        GlowButton("SCAN", "🔍", Color(0xFF7C4DFF), 56.dp) {
-            if (CameraVision.running) onAnalyze(input.trim()) else onCamera()
-        }
-        GlowButton("SEND", "➤", pal.cyan, 56.dp) {
+        GlowButton("SCAN", "📷", Color(0xFFFFB300), 46.dp, null, onScan)
+        GlowButton("SEND", "➤", pal.cyan, 46.dp, null) {
             if (input.isNotBlank()) {
                 onSend(input)
                 input = ""
@@ -1185,28 +1349,48 @@ private fun HomeTab(
         }
     }
 
-    Text("STOP চেপে ধরলে ফোন লক হবে", fontSize = 9.sp, color = pal.sub)
-
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatusCard(
-            pal, "🌤 WEATHER / TEMP",
-            weather.ifEmpty { if (city.isBlank()) "সেটিংসে শহর দাও" else "লোড হচ্ছে…" },
-            deviceTemp?.let { "ডিভাইস: ${BanglaBrain.toBnDigits(String.format(Locale.US, "%.0f", it))}° সে." } ?: "ডিভাইস তাপমাত্রা নেই",
-            Modifier.weight(1f)
-        )
-        StatusCard(
-            pal, "💗 ACTIVE MOOD",
-            "${UiState.emotion.emoji} ${BanglaBrain.moodLabel(UiState.emotion)}",
-            UiState.persona.label,
-            Modifier.weight(1f)
-        )
+    // ---- উইজেট গ্রিড: আবহাওয়া/তাপমাত্রা, মুড, শিরোনাম, কাজ ও নোট ----
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(
+            Modifier.weight(1f).fillMaxHeight(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("🌤 WEATHER / TEMP", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300))
+                Text(
+                    when {
+                        city.isBlank() -> "সেটিংসে শহরের নাম দিলে আবহাওয়া দেখাবো"
+                        weather.isEmpty() -> "$city: লোড হচ্ছে…"
+                        else -> weather
+                    },
+                    fontSize = 12.sp, maxLines = 3
+                )
+                Text(
+                    if (status.tempC.isNaN()) "📱 ডিভাইস: তাপমাত্রা অজানা"
+                    else "📱 ডিভাইস: ${BanglaBrain.toBnDigits(String.format(Locale.US, "%.0f", status.tempC))}° সে.",
+                    fontSize = 12.sp, color = pal.sub
+                )
+            }
+        }
+        Card(
+            Modifier.weight(1f).fillMaxHeight().clickable { showSoul = true },
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("💗 ACTIVE MOOD", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color)
+                Text("${UiState.emotion.emoji} ${BanglaBrain.moodLabel(UiState.emotion)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = color)
+                Text(UiState.persona.label, fontSize = 11.sp, color = pal.sub)
+                Text(if (UiState.gender == Gender.MALE) "কণ্ঠ: ছেলে" else "কণ্ঠ: মেয়ে", fontSize = 11.sp, color = pal.sub)
+            }
+        }
     }
-
-    // ---- আজকের শিরোনাম আর আজকের কাজ ----
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(
             Modifier
                 .weight(1f)
+                .fillMaxHeight()
                 .clickable { onSend("আজকের শিরোনাম বলো") },
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
@@ -1220,12 +1404,13 @@ private fun HomeTab(
                     Text("🕒 ${BanglaBrain.clockText(now)}", fontSize = 12.sp)
                     Text(BanglaBrain.dateLine(now), fontSize = 11.sp, color = pal.sub)
                 }
-                Text("চাপলে পড়ে শোনাবো", fontSize = 9.sp, color = pal.sub)
+                Text("চাপলে ডিপ রিসার্চসহ পড়ে শোনাবো", fontSize = 9.sp, color = pal.sub)
             }
         }
         Card(
             Modifier
                 .weight(1f)
+                .fillMaxHeight()
                 .clickable { showTasks = true },
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
@@ -1239,120 +1424,41 @@ private fun HomeTab(
                 if (tasks.isEmpty()) {
                     Text("কোনো কাজ নেই। বলো: টাস্ক যোগ করো…", fontSize = 12.sp, color = pal.sub)
                 } else {
-                    tasks.take(4).forEach {
+                    tasks.take(3).forEach {
                         Text(
                             (if (it.done) "☑ " else "☐ ") + it.text, fontSize = 12.sp, maxLines = 2,
                             textDecoration = if (it.done) TextDecoration.LineThrough else TextDecoration.None,
                             color = if (it.done) pal.sub else pal.text
                         )
                     }
-                    if (tasks.size > 4) Text("আরও ${BanglaBrain.toBnDigits((tasks.size - 4).toString())}টা…", fontSize = 10.sp, color = pal.sub)
+                    if (tasks.size > 3) Text("আরও ${BanglaBrain.toBnDigits((tasks.size - 3).toString())}টা…", fontSize = 10.sp, color = pal.sub)
                 }
+                Text(
+                    "🗒 নোট (${BanglaBrain.toBnDigits(UiState.noteCount.toString())}) →",
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.cyan,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showNotes = true }
+                        .padding(vertical = 4.dp)
+                )
             }
         }
     }
 
-    Section(pal, "📟 ডিভাইস ও আবহাওয়া") {
+    Section(pal, "📟 ডিভাইস") {
         Text(
             if (status.percent < 0) "🔋 চার্জের তথ্য নেই"
             else "🔋 ${BanglaBrain.toBnDigits(status.percent.toString())}%  " +
                 if (status.charging) "⚡ চার্জ হচ্ছে" else "চার্জে নেই"
         )
         Text("📶 ${status.network}")
-        Text(
-            when {
-                city.isBlank() -> "🌤 সেটিংসে শহরের নাম দিলে আবহাওয়া দেখাবো"
-                weather.isEmpty() -> "🌤 $city: লোড হচ্ছে…"
-                else -> "🌤 $weather"
-            }
-        )
         TextButton(onClick = onLanguage) { Text("🌐 উত্তরের ভাষা: " + if (UiState.bilingual) "Auto (বাংলা/ইংরেজি)" else "বাংলা") }
     }
 
     if (showChat) ChatDialog(pal) { showChat = false }
     if (showSoul) SoulDialog(pal, prefs, onGender) { showSoul = false }
     if (showTasks) TasksDialog(pal, prefs) { showTasks = false }
-}
-
-@Composable
-private fun StatusCard(pal: Pal, title: String, main: String, sub: String, modifier: Modifier) {
-    Card(
-        modifier,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pal.cyan)
-            Text(main, fontSize = 13.sp)
-            Text(sub, fontSize = 11.sp, color = pal.sub)
-        }
-    }
-}
-
-@Composable
-private fun ResearchPanel(pal: Pal, prefs: Prefs) {
-    val context = LocalContext.current
-    Section(pal, "🔎 DEEP RESEARCH RESULTS") {
-        Text(UiState.researchTitle, fontSize = 13.sp, color = pal.cyan)
-        if (UiState.researchSummary.isNotBlank()) Text(UiState.researchSummary, fontSize = 13.sp)
-        UiState.research.forEach { item ->
-            Text(
-                "↗ ${item.title}",
-                fontSize = 13.sp,
-                textDecoration = TextDecoration.Underline,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        if (item.url.startsWith("https://")) {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url)))
-                            } catch (e: ActivityNotFoundException) {
-                                toast(context, "ব্রাউজার পেলাম না")
-                            }
-                        }
-                    }
-                    .padding(vertical = 4.dp)
-            )
-        }
-        Row {
-            TextButton(onClick = {
-                val body = UiState.researchSummary.ifBlank { UiState.research.take(3).joinToString("; ") { it.title } }
-                val ok = prefs.addNote("রিসার্চ", "${UiState.researchTitle}: $body")
-                toast(context, if (ok) "নোটে সেভ হলো" else "আগেই সেভ করা আছে")
-            }) { Text("📝 নোটে সেভ") }
-            TextButton(onClick = { UiState.clearResearch() }) { Text("✕ বন্ধ") }
-        }
-    }
-}
-
-@Composable
-private fun CompanionSettings(pal: Pal, prefs: Prefs, onChanged: () -> Unit, request: (Array<String>) -> Unit) {
-    var presence by remember { mutableStateOf(prefs.presenceMode) }
-    var camera by remember { mutableStateOf(prefs.cameraComment) }
-    var home by remember { mutableStateOf(prefs.smartHomeUrl) }
-    val context = LocalContext.current
-    Section(pal, "✈️ কম্প্যানিয়ন ও অটো পাইলট") {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("অটো পাইলট: কল, নোটিফিকেশন, সময়ের কাজ", Modifier.weight(1f), fontSize = 14.sp)
-            Switch(checked = UiState.autoPilot, onCheckedChange = { prefs.autoPilot = it; onChanged() })
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("অনেকক্ষণ কথা না হলে খোঁজ নাও (বাবল লাগে)", Modifier.weight(1f), fontSize = 14.sp)
-            Switch(checked = presence, onCheckedChange = { presence = it; prefs.presenceMode = it })
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("ক্যামেরা চালু হলে দেখে মন্তব্য করো (ছবি Gemini-তে যায়)", Modifier.weight(1f), fontSize = 14.sp)
-            Switch(checked = camera, onCheckedChange = { camera = it; prefs.cameraComment = it })
-        }
-        TextButton(onClick = { request(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS)) }) { Text("📞 কল ধরা/কাটার অনুমতি দাও") }
-        OutlinedTextField(
-            home, { home = it },
-            label = { Text("স্মার্ট হোম ওয়েবহুক (https)") },
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        Text("{device} = light, room_light, all_lights, fan; {state} = on, off", fontSize = 11.sp, color = pal.sub)
-        Button(onClick = { prefs.smartHomeUrl = home; toast(context, "সেভ হয়েছে") }) { Text("ওয়েবহুক সেভ করো") }
-    }
+    if (showNotes) NotesDialog(pal, prefs) { showNotes = false }
 }
 
 // ---------------- স্মৃতি ----------------
@@ -1485,6 +1591,7 @@ private fun SettingsTab(
     screenToAi: Boolean,
     preferOffline: Boolean,
     city: String,
+    phoneOk: Boolean,
     requestPermissions: (Array<String>) -> Unit,
     onChanged: () -> Unit
 ) {
@@ -1633,16 +1740,16 @@ private fun SettingsTab(
 
     Section(pal, "👁 AI-কে প্রসঙ্গ দেখানো") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("স্ক্রিনের লেখা, মেমোরি ও নোট AI-কে দেখাও", Modifier.weight(1f))
+            Text("স্ক্রিনের লেখা AI-কে দেখাও", Modifier.weight(1f))
             Switch(checked = screenToAi, onCheckedChange = {
                 prefs.screenToAi = it
                 onChanged()
             })
         }
         Text(
-            "চালু করলে প্রতিটা AI প্রশ্নের সাথে যায়: সামনের অ্যাপের স্ক্রিনের লেখা, তোমার শেখানো মেমোরি, আর সাম্প্রতিক নোট ও কাজ। পাসওয়ার্ডের ঘর, কার্ড-নম্বর আর ব্যাংক/পাসওয়ার্ড অ্যাপ বাদ। " +
-                "স্ক্রিনে অন্যের মেসেজ থাকতে পারে, তাই দরকার না হলে বন্ধ রাখো। বন্ধ থাকলেও আগের ৬টা আলাপ আর এখনকার অ্যাপের নাম যায়; " +
-                "\"স্ক্রিনে কী আছে\" বললে কিছু বাইরে যায় না।",
+            "চালু করলে \"এই চ্যাটে শেষ মেসেজে কী লেখা?\" ধরনের প্রশ্নে বা \"এটা/ওটা/এখানে\" বললে স্ক্রিনের লেখা আর অ্যাপের নাম Gemini-কে যায়। " +
+                "পাসওয়ার্ডের ঘর, কার্ড-নম্বর আর ব্যাংক/পাসওয়ার্ড অ্যাপ বাদ। স্ক্রিনে অন্যের মেসেজ থাকতে পারে, তাই দরকার না হলে বন্ধ রাখো। " +
+                "বন্ধ থাকলেও আগের ৬টা আলাপ আর এখনকার অ্যাপের নাম যায়; \"স্ক্রিনে কী আছে\" বললে কিছু বাইরে যায় না।",
             fontSize = 12.sp, color = pal.sub
         )
     }
@@ -1665,6 +1772,102 @@ private fun SettingsTab(
         Text(
             "বাবল চালু থাকলে আর কথোপকথন না চললে শুধু তখনই পড়ে। ওটিপি, কোড, গোপন আর চলমান নোটিফিকেশন বাদ। " +
                 "অন্যের সামনে হলে বন্ধ রেখো, কারণ উচ্চস্বরে পড়া হয়। এটা শুধু পড়ে, নিজে উত্তর পাঠায় না।",
+            fontSize = 12.sp, color = pal.sub
+        )
+    }
+
+    Section(pal, "🧠 স্মৃতি ও নোট AI-কে দেওয়া") {
+        var memOn by remember { mutableStateOf(prefs.memoryToAi) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("শেখানো স্মৃতি আর নোট Gemini-কে দাও", Modifier.weight(1f))
+            Switch(checked = memOn, onCheckedChange = {
+                memOn = it
+                prefs.memoryToAi = it
+                onChanged()
+            })
+        }
+        Text(
+            "চালু থাকলে (ডিফল্ট) AI উত্তর দেওয়ার সময় তোমার শেখানো স্মৃতি আর নোট দেখে, তাই উত্তর তোমার মতো হয়। শুধু Key দেওয়া থাকলে আর অনলাইনে থাকলে যায়। " +
+                "বন্ধ করলে স্মৃতি ও নোট ফোনের বাইরে যায় না।",
+            fontSize = 12.sp, color = pal.sub
+        )
+    }
+
+    Section(pal, "🛫 অটো পাইলট ও উপস্থিতি") {
+        var missOn by remember { mutableStateOf(prefs.missMode) }
+        var minutes by remember { mutableIntStateOf(prefs.missMinutes) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("অটো পাইলট (নোটিফিকেশন, কল, বাকি কাজ)", Modifier.weight(1f))
+            Switch(checked = UiState.pilot, onCheckedChange = {
+                prefs.autopilot = it
+                onChanged()
+            })
+        }
+        Text(
+            "চালু থাকলে নোটিফিকেশন নিজে থেকে পড়ে, ফোনে কল এলে জানায় (বাবল চালু থাকা লাগবে), আর বাকি কাজের কথা মনে করায়। " +
+                "\"কল ধরো\" বা \"কল কেটে দাও\" বললে কল ধরে বা কাটে। কলারের নাম বলা যায় না। রাত ১১টা থেকে সকাল ৭টা চুপ থাকে।",
+            fontSize = 12.sp, color = pal.sub
+        )
+        OutlinedButton(onClick = {
+            requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS))
+        }) { Text((if (phoneOk) "✔ " else "") + "ফোন/কলের অনুমতি (অটো পাইলট)") }
+        OutlinedButton(onClick = {
+            try {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (e: ActivityNotFoundException) {
+                toast(context, "নোটিফিকেশন অ্যাক্সেসের স্ক্রিন এই ফোনে পেলাম না।")
+            }
+        }) { Text((if (listenerOk) "✔ " else "") + "নোটিফিকেশন অ্যাক্সেস দাও") }
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("মিসিং/অভিমান মোড", Modifier.weight(1f))
+            Switch(checked = missOn, onCheckedChange = {
+                missOn = it
+                prefs.missMode = it
+                if (it) prefs.lastInteraction = System.currentTimeMillis()
+                onChanged()
+            })
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("অপেক্ষা: ${BanglaBrain.toBnDigits(minutes.toString())} মিনিট", Modifier.weight(1f))
+            OutlinedButton(onClick = {
+                minutes = (minutes - 15).coerceAtLeast(15)
+                prefs.missMinutes = minutes
+            }) { Text("−") }
+            OutlinedButton(onClick = {
+                minutes = (minutes + 15).coerceAtMost(120)
+                prefs.missMinutes = minutes
+            }) { Text("＋") }
+        }
+        Text(
+            "চালু থাকলে এত মিনিট কথা না হলে \"তুমি কোথায়?\" বলে খোঁজ নেয়, ইগনোর করলে অভিমান করে, ফিরলে খোঁটা দেয়। " +
+                "এটা শুধু শেষ কথার সময় ধরে; ক্যামেরা দিয়ে মুখ চেনা হয় না। বাবল চালু থাকলে কাজ করে। ডিফল্ট বন্ধ।",
+            fontSize = 12.sp, color = pal.sub
+        )
+    }
+
+    Section(pal, "🏠 স্মার্ট হোম (ওয়েবহুক)") {
+        var hook by remember { mutableStateOf(prefs.homeWebhook) }
+        OutlinedTextField(
+            value = hook,
+            onValueChange = { hook = it },
+            label = { Text("ওয়েবহুক URL (https)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(onClick = {
+            if (hook.isNotBlank() && !hook.trim().startsWith("https://")) {
+                toast(context, "শুধু https:// লিংক চলবে")
+            } else {
+                prefs.homeWebhook = hook
+                onChanged()
+                toast(context, "সেভ হয়েছে")
+            }
+        }) { Text("সেভ করো") }
+        Text(
+            "\"সব লাইট অন করো\" বললে এই লিংকে GET অনুরোধ যায়। লিংকে {device} {room} {state} বসানো যায় (state = on/off)। " +
+                "যেমন IFTTT: https://maker.ifttt.com/trigger/kotha_{device}_{state}/with/key/তোমার_KEY । " +
+                "ফাঁকা থাকলে সিমুলেশন মোড: কিছু আসলে চালু হয় না, শুধু বলে দেয়।",
             fontSize = 12.sp, color = pal.sub
         )
     }

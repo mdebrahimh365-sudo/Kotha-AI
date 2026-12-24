@@ -219,25 +219,68 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         val persona = prefs.personality
         var spoken = reply.text.take(3500)
-        if (gender == Gender.MALE) {
+        val male = gender == Gender.MALE
+        var basePitch: Float
+        var baseRate: Float
+        if (male) {
             // আবেগের ওঠানামা ছোট রেখে ছেলের গলার পিচ; আসল পুরুষ কণ্ঠ না থাকলে আরও নিচে
             val swing = (reply.emotion.pitch - 1.29f) * 0.8f + persona.pitchShift
-            val pitch = if (maleReal) (0.98f + swing).coerceIn(0.9f, 1.08f)
-            else (0.82f + swing).coerceIn(0.75f, 0.9f)
-            tts.setPitch(pitch)
-            tts.setSpeechRate((reply.emotion.rate + persona.rateShift - 0.02f).coerceIn(0.92f, 1.04f))
+            basePitch = if (maleReal) 0.98f + swing else 0.82f + swing
+            baseRate = reply.emotion.rate + persona.rateShift - 0.02f
             if (!maleReal && !maleNoticeGiven) {
                 maleNoticeGiven = true
                 spoken = "এই ফোনে আলাদা ছেলের কণ্ঠ পাইনি, তাই গলা ভারী করে বলছি। আসল ছেলের কণ্ঠ পেতে " +
                     "গুগল টিটিএস-এ বাংলা ভয়েস ডাউনলোড করো। " + spoken
             }
         } else {
-            // ব্যক্তিত্ব অনুযায়ী সূক্ষ্ম বদল, কিন্তু নারী কণ্ঠ সবসময় ১.২৬–১.৩৪ এর ভেতরে
-            tts.setPitch((reply.emotion.pitch + persona.pitchShift).coerceIn(1.26f, 1.34f))
-            tts.setSpeechRate((reply.emotion.rate + persona.rateShift).coerceIn(0.94f, 1.06f))
+            basePitch = reply.emotion.pitch + persona.pitchShift
+            baseRate = reply.emotion.rate + persona.rateShift
         }
-        val r = tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
-        if (r != TextToSpeech.SUCCESS) finished(id, true)
+        // বাক্য ধরে সুর বদল: প্রশ্নে সুর একটু ওঠে, বিস্ময়ে জোর, শেষ বাক্যে সুর নামে, ছোট বাক্য একটু ধীরে। রোবটের মতো একটানা নয়
+        val chunks = sentences(spoken)
+        var failed = false
+        chunks.forEachIndexed { i, chunk ->
+            val (dp, dr) = prosody(chunk, i, chunks.size)
+            if (male) {
+                val p = if (maleReal) (basePitch + dp).coerceIn(0.9f, 1.08f) else (basePitch + dp).coerceIn(0.75f, 0.9f)
+                tts.setPitch(p)
+                tts.setSpeechRate((baseRate + dr).coerceIn(0.92f, 1.04f))
+            } else {
+                // নারী কণ্ঠ সবসময় ১.২৬–১.৩৪ এর ভেতরে
+                tts.setPitch((basePitch + dp).coerceIn(1.26f, 1.34f))
+                tts.setSpeechRate((baseRate + dr).coerceIn(0.94f, 1.06f))
+            }
+            val cid = if (i == chunks.lastIndex) id else "$id-$i"
+            val r = tts.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), cid)
+            if (r != TextToSpeech.SUCCESS) failed = true
+        }
+        if (failed) finished(id, true)
+    }
+
+    /** লম্বা উত্তর বাক্যে ভাগ (সর্বোচ্চ ১২ ভাগ); খুব ছোট টুকরো আগেরটার সাথে জোড়া */
+    private fun sentences(text: String): List<String> {
+        val raw = text.split(Regex("(?<=[।?!])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (raw.isEmpty()) return listOf(text)
+        val out = ArrayList<String>()
+        for (part in raw) {
+            if (out.isNotEmpty() && (part.length < 12 || out.size >= 12)) out[out.lastIndex] = out.last() + " " + part
+            else out.add(part)
+        }
+        return out
+    }
+
+    /** (পিচের বদল, গতির বদল) বাক্যের ধরন আর অবস্থান দেখে */
+    private fun prosody(chunk: String, index: Int, count: Int): Pair<Float, Float> {
+        var dp = 0f
+        var dr = 0f
+        when {
+            chunk.endsWith("?") -> { dp += 0.025f; dr += 0.005f }
+            chunk.endsWith("!") -> { dp += 0.03f; dr += 0.02f }
+        }
+        if (count > 1 && index == count - 1) dp -= 0.015f
+        if (chunk.length < 20) dr -= 0.02f
+        if (chunk.length > 90) dr += 0.01f
+        return dp to dr
     }
 
     fun stop() {

@@ -173,44 +173,6 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("read_notifications", false)
         set(value) = sp.edit().putBoolean("read_notifications", value).apply()
 
-    var orbMode: Boolean
-        get() = sp.getBoolean("orb_mode", false)
-        set(value) {
-            sp.edit().putBoolean("orb_mode", value).apply()
-            UiState.orbMode = value
-        }
-
-    /** চালু করলে নোটিফিকেশন পড়াও চালু হয়; বন্ধ করলে আগের অবস্থায় ফেরে */
-    var autoPilot: Boolean
-        get() = sp.getBoolean("auto_pilot", false)
-        set(value) {
-            if (value != autoPilot) {
-                if (value) {
-                    sp.edit().putBoolean("pilot_prev_read", readNotifications).apply()
-                    readNotifications = true
-                } else {
-                    readNotifications = sp.getBoolean("pilot_prev_read", false)
-                }
-                sp.edit().putBoolean("auto_pilot", value).apply()
-            }
-            UiState.autoPilot = value
-        }
-
-    /** অনেকক্ষণ কথা না হলে নিজে থেকে খোঁজ নেওয়া (ডিফল্ট বন্ধ) */
-    var presenceMode: Boolean
-        get() = sp.getBoolean("presence_mode", false)
-        set(value) = sp.edit().putBoolean("presence_mode", value).apply()
-
-    /** LIVE CAMERA চালু হলে একবার ছবি দেখে মন্তব্য (AI Key থাকলে ছবিটা Gemini-তে যায়) */
-    var cameraComment: Boolean
-        get() = sp.getBoolean("camera_comment", true)
-        set(value) = sp.edit().putBoolean("camera_comment", value).apply()
-
-    /** স্মার্ট হোম ওয়েবহুক, যেমন https://maker.ifttt.com/trigger/{device}_{state}/with/key/XXXX */
-    var smartHomeUrl: String
-        get() = sp.getString("smart_home_url", "") ?: ""
-        set(value) = sp.edit().putString("smart_home_url", value.trim()).apply()
-
     var city: String
         get() = sp.getString("city", "") ?: ""
         set(value) = sp.edit().putString("city", value.trim()).apply()
@@ -261,17 +223,6 @@ class Prefs(context: Context) {
         return true
     }
 
-    /** ট্যাগসহ লম্বা নোট; TODAY TASKS-এই থাকে */
-    fun addNote(tag: String, text: String): Boolean {
-        val clean = text.trim().take(800)
-        if (clean.isEmpty()) return false
-        val line = "#$tag $clean"
-        val now = tasks()
-        if (now.any { it.text == line }) return false
-        writeTasks((now + TaskItem(line, false)).takeLast(50))
-        return true
-    }
-
     /** ১ থেকে শুরু করা ক্রম ধরে সম্পন্ন চিহ্ন; ফেরত আসে কাজটা বা null */
     fun completeTaskAt(index: Int): TaskItem? {
         val now = tasks()
@@ -290,6 +241,94 @@ class Prefs(context: Context) {
         val i = now.indexOfFirst { !it.done && BanglaBrain.norm(it.text).contains(q) }
         return if (i < 0) null else completeTaskAt(i + 1)
     }
+
+    // ---------------- নোট (ট্যাগসহ) ----------------
+
+    fun notes(): List<SavedNote> {
+        val array = try { JSONArray(sp.getString("notes", "[]")) } catch (e: Exception) { JSONArray() }
+        return (0 until array.length()).mapNotNull {
+            val o = array.optJSONObject(it) ?: return@mapNotNull null
+            val text = o.optString("t")
+            if (text.isBlank()) null else SavedNote(text, o.optString("g", "নোট"), o.optLong("ts", 0L))
+        }
+    }
+
+    private fun writeNotes(list: List<SavedNote>) {
+        val array = JSONArray()
+        list.forEach { array.put(JSONObject().put("t", it.text).put("g", it.tag).put("ts", it.time)) }
+        sp.edit().putString("notes", array.toString()).apply()
+        UiState.noteCount = list.size
+    }
+
+    /** সর্বোচ্চ ১০০টা নোট, প্রতিটা ৬০০ অক্ষর পর্যন্ত। একই লেখা দুবার যায় না */
+    fun addNote(text: String, tag: String): Boolean {
+        val clean = text.trim().take(600)
+        if (clean.isEmpty()) return false
+        val now = notes()
+        if (now.any { BanglaBrain.norm(it.text) == BanglaBrain.norm(clean) }) return false
+        writeNotes((now + SavedNote(clean, tag.trim().ifEmpty { "নোট" }.take(20), System.currentTimeMillis())).takeLast(100))
+        return true
+    }
+
+    fun clearNotes(): Int {
+        val n = notes().size
+        writeNotes(emptyList())
+        return n
+    }
+
+    // ---------------- অটো পাইলট, মিস-মোড, অবতার, স্মার্ট হোম ----------------
+
+    /** চালু থাকলে নোটিফিকেশন পড়ে, কল আসার খবর দেয়, বাকি কাজ মনে করায় */
+    var autopilot: Boolean
+        get() = sp.getBoolean("autopilot", false)
+        set(value) {
+            sp.edit().putBoolean("autopilot", value).apply()
+            UiState.pilot = value
+        }
+
+    /** চালু থাকলে অনেকক্ষণ সাড়া না পেলে নিজে থেকে খোঁজ নেয়, ইগনোর করলে অভিমান করে। ডিফল্ট বন্ধ */
+    var missMode: Boolean
+        get() = sp.getBoolean("miss_mode", false)
+        set(value) = sp.edit().putBoolean("miss_mode", value).apply()
+
+    /** কত মিনিট সাড়া না পেলে খোঁজ নেওয়া শুরু (১৫–১২০) */
+    var missMinutes: Int
+        get() = sp.getInt("miss_minutes", 45).coerceIn(15, 120)
+        set(value) = sp.edit().putInt("miss_minutes", value.coerceIn(15, 120)).apply()
+
+    var lastInteraction: Long
+        get() = sp.getLong("last_interaction", 0L)
+        set(value) = sp.edit().putLong("last_interaction", value).apply()
+
+    /** এই নীরবতায় কতবার খোঁজ নিয়েছি (০–৩) */
+    var missLevel: Int
+        get() = sp.getInt("miss_level", 0)
+        set(value) = sp.edit().putInt("miss_level", value).apply()
+
+    var lastTaskNag: Long
+        get() = sp.getLong("last_task_nag", 0L)
+        set(value) = sp.edit().putLong("last_task_nag", value).apply()
+
+    /** true = অবতার মোড (ছেলে/মেয়ে মুখ), false = অরব মোড */
+    var avatarMode: Boolean
+        get() = sp.getBoolean("avatar_mode", true)
+        set(value) {
+            sp.edit().putBoolean("avatar_mode", value).apply()
+            UiState.avatarOn = value
+        }
+
+    /** চালু থাকলে (ডিফল্ট) শেখানো স্মৃতি আর নোট Gemini-কে দেওয়া হয় যাতে উত্তর আপনার মতো হয়; বন্ধ করলে যায় না */
+    var memoryToAi: Boolean
+        get() = sp.getBoolean("memory_to_ai", true)
+        set(value) = sp.edit().putBoolean("memory_to_ai", value).apply()
+
+    /**
+     * স্মার্ট হোমের ওয়েবহুক (https)। {device} {room} {state} বসে: যেমন
+     * https://maker.ifttt.com/trigger/kotha_{device}_{state}/with/key/YOUR_KEY । খালি থাকলে সিমুলেশন মোড।
+     */
+    var homeWebhook: String
+        get() = sp.getString("home_webhook", "") ?: ""
+        set(value) = sp.edit().putString("home_webhook", value.trim()).apply()
 
     fun clearTasks(onlyDone: Boolean): Int {
         val now = tasks()

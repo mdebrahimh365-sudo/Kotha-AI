@@ -63,13 +63,21 @@ enum class ControlMatch { NO, YES, ALREADY }
 
 data class Teaching(val question: String, val answer: String)
 
-data class SmartHomeRequest(val device: String, val label: String, val on: Boolean)
-
+/** নোট-কমান্ড: সংরক্ষণ (লেখা + ঐচ্ছিক ট্যাগ), শেষ উত্তর/গবেষণা সেভ, পড়া, মোছা */
 sealed class NoteCommand {
-    class Add(val text: String) : NoteCommand()
+    data class Save(val text: String, val tag: String?) : NoteCommand()
     object SaveLast : NoteCommand()
     object ListAll : NoteCommand()
+    object ClearAll : NoteCommand()
 }
+
+/** স্মার্ট হোম: device = light/fan/ac, room = all/room/bedroom/...; on = জ্বালাও/চালু */
+data class SmartHomeRequest(val device: String, val room: String, val on: Boolean)
+
+/** গবেষণা/শপিং প্যানেলের একটা ক্লিক-করা-যায় এমন সারি */
+data class ResearchItem(val title: String, val url: String)
+
+data class SavedNote(val text: String, val tag: String, val time: Long)
 
 /** কণ্ঠের ধরন: মেয়ে (ডিফল্ট) নাকি ছেলে */
 enum class Gender { FEMALE, MALE;
@@ -744,7 +752,7 @@ object BanglaBrain {
 
     private val serials = listOf(
         Serial(
-            listOf("গল্প বলো", "একটা গল্প", "গল্প শোনাও", "গল্প শুনবো", "গল্প বলুন"),
+            listOf("গল্প বলো", "একটা গল্প", "গল্প শোনাও", "গল্প শুনবো", "গল্প বলুন", "বোরিং লাগছে", "বোর লাগছে", "আমি বোর হচ্ছি", "একঘেয়ে লাগছে", "বোরিং"),
             listOf(
                 "শোনো তাহলে। এক ছিল ছোট্ট জোনাকি, নাম তার ঝিলিক। সে ভাবতো, আমার আলো এত ছোট, কেউ দেখবেই না। একদিন ঘন অন্ধকারে একটা শিশু পথ হারালো। জানতে চাইলে বলো: তারপর কী হলো।",
                 "ঝিলিক ভয় পেলো, কিন্তু সাহস করে শিশুটার সামনে গিয়ে জ্বলে উঠলো। তার ছোট আলোয় শিশুটা পথের কিনারা দেখতে পেলো। আরও জানতে চাইলে বলো: তারপর কী হলো।",
@@ -2186,7 +2194,7 @@ object BanglaBrain {
         Emotion.HAPPY -> "খুশি ও প্রাণবন্ত"
         Emotion.SAD -> "চিন্তিত"
         Emotion.ANGRY -> "অভিমানী"
-        Emotion.AFFECTIONATE -> "আদুরে ও স্নেহময়"
+        Emotion.AFFECTIONATE -> "ভালোবাসা ও যত্ন"
         Emotion.FAREWELL -> "বিদায়ের মুড"
         Emotion.NORMAL -> "স্বাভাবিক"
     }
@@ -2575,9 +2583,236 @@ object BanglaBrain {
             s = s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
                 .replace("&lt;", "<").replace("&gt;", ">")
             val cut = s.lastIndexOf(" - ")
-            if (cut > 10 && s.length - cut <= 40) s = s.substring(0, cut)
+            if (cut > 4 && s.length - cut <= 40) s = s.substring(0, cut)
             s = s.trim()
             if (s.isNotEmpty() && s !in out) out.add(s)
+            if (out.size >= max) break
+        }
+        return out
+    }
+
+    // ---------------- রাউন্ড ১২: নোট, গবেষণা, শপিং, স্মার্ট হোম, অটো পাইলট, মিস-মোড ----------------
+
+    private val noteSubjects = listOf(
+        "ডিটেইলসগুলো", "ডিটেইলস", "ডিটেলসগুলো", "ডিটেলস", "বিস্তারিত", "এগুলো", "এটা", "এটাও", "ওটা", "এসব", "সব",
+        "তথ্যগুলো", "তথ্য", "রেজাল্টগুলো", "রেজাল্ট", "ফলাফল", "ফলাফলগুলো", "এই সব", "সবগুলো"
+    ).map { norm(it) }.toSet()
+
+    /** "নোট রাখো দুধ কিনতে হবে", "ডিটেইলসগুলো নোটে সেভ করো", "নোটগুলো দেখাও", "সব নোট মুছে ফেলো" */
+    fun parseNote(text: String): NoteCommand? {
+        val t = norm(text)
+        if (!has(t, "নোট", "নোটে", "নোটস", "নোটগুলো", "নোটগুলি", "নোটটা", "notes", "note")) return null
+        val clear = contains(t, "মুছে", "মুছো", "ডিলিট", "ক্লিয়ার", "পরিষ্কার")
+        if (clear) return if (contains(t, "সব")) NoteCommand.ClearAll else null
+        val saveVerb = "(?:সেভ করে রাখো|সেভ করো|সেভ কর|রেখে দাও|লিখে রাখো|যোগ করো|রাখো|লিখো|লেখো|করো)"
+        val c = clean(text)
+        ci("^(.*?)\\s*নোটে\\s+$saveVerb$").find(c)?.let {
+            val head = norm(it.groupValues[1])
+            if (head.isEmpty() || head.split(" ").all { w -> w in noteSubjects }) return NoteCommand.SaveLast
+            return withTag(it.groupValues[1])
+        }
+        ci("^(?:একটা )?নোট\\s+$saveVerb(?:\\s*[:,-]\\s*|\\s+)(.+)$").find(c)?.let { return withTag(it.groupValues[1]) }
+        ci("^(?:একটা )?নোট\\s+$saveVerb$").find(c)?.let { return NoteCommand.Save("", null) }
+        ci("^(.+?)\\s+নোট\\s+$saveVerb$").find(c)?.let { return withTag(it.groupValues[1]) }
+        if (contains(t, "দেখাও", "দেখি", "পড়ো", "শোনাও", "কী কী", "কি কি", "তালিকা", "লিস্ট", "list")) return NoteCommand.ListAll
+        return null
+    }
+
+    private fun withTag(raw: String): NoteCommand.Save {
+        val m = ci("^(.*?)\\s+ট্যাগ\\s+(\\S+)$").find(raw.trim())
+        return if (m != null && m.groupValues[1].isNotBlank()) NoteCommand.Save(m.groupValues[1].trim(), m.groupValues[2].trim())
+        else NoteCommand.Save(raw.trim(), null)
+    }
+
+    /** নোটের ট্যাগ আন্দাজ: স্পষ্ট ট্যাগ না থাকলে লেখা দেখে */
+    fun guessTag(text: String, context: String? = null): String {
+        val t = norm(text)
+        return when {
+            context != null -> context
+            contains(t, "কিনতে", "কিনবো", "দাম", "বাজার", "শপিং") -> "শপিং"
+            contains(t, "মিটিং", "অফিস", "প্রজেক্ট", "ক্লায়েন্ট") -> "কাজ"
+            contains(t, "ওষুধ", "ডাক্তার", "হাসপাতাল") -> "স্বাস্থ্য"
+            contains(t, "আইডিয়া", "ভাবনা") -> "আইডিয়া"
+            else -> "নোট"
+        }
+    }
+
+    /** null = খবরের অনুরোধ নয়; "" = সাধারণ শিরোনাম; নইলে বিষয় ("আজকের টপ AI নিউজ দাও" → "ai") */
+    fun parseNewsQuery(text: String): String? {
+        val t = norm(text)
+        if (has(t, "আমার", "তোমার")) return null
+        if (contains(t, "কী খবর", "কি খবর", "কেমন খবর", "ভালো খবর", "খারাপ খবর")) return null
+        val news = contains(t, "নিউজ", "খবর", "সংবাদ", "শিরোনাম", "হেডলাইন", "headline") || has(t, "news")
+        if (!news) return null
+        val ask = contains(t, "দাও", "দেখাও", "বলো", "শোনাও", "খুঁজে", "জানাও", "পড়ো", "আজকের", "আজকে", "সর্বশেষ", "লেটেস্ট", "দেশের", "টপ")
+        if (!ask) return null
+        val fillers = listOf(
+            "আজকের", "আজকে", "টপ", "top", "নিউজ", "news", "খবর", "খবরগুলো", "সংবাদ", "শিরোনাম", "হেডলাইন", "headline", "headlines",
+            "দাও", "দিন", "দেখাও", "বলো", "শোনাও", "খুঁজে", "জানাও", "পড়ো", "একটু", "আমাকে", "বস", "সর্বশেষ", "লেটেস্ট",
+            "এর", "সম্পর্কে", "সম্পর্কিত", "বিষয়ক", "বিষয়ে", "কিছু", "দেশের", "আপডেট", "করো"
+        ).map { norm(it) }.toSet()
+        val topic = t.split(" ").filter { it.isNotEmpty() && it !in fillers }.joinToString(" ")
+        return topic
+    }
+
+    /** "বাজেট ফ্রেন্ডলি হেডফোন খুঁজে দাও", "একটা ল্যাপটপ কিনতে চাই" → খোঁজার লেখা; শপিং না হলে null */
+    fun parseProductSearch(text: String): String? {
+        val t = norm(text)
+        val strong = contains(t, "বাজেট", "কিনতে চাই", "কিনবো", "কিনব", "কিনতে হবে", "টাকার মধ্যে", "টাকায় ভালো", "সস্তা", "প্রাইস", "দাম তুলনা", "ফ্রেন্ডলি")
+        if (!strong) return null
+        if (contains(t, "আমার বাজেট", "বাজেট কত", "মাসের বাজেট", "বাজেট খাতা")) return null
+        val fillers = listOf(
+            "খুঁজে", "দাও", "দিন", "দেখো", "দেখাও", "বের", "করো", "আমি", "চাই", "কিনতে", "কিনবো", "কিনব", "হবে", "বস",
+            "একটা", "একটি", "প্রাইস", "কম্পেয়ার", "তুলনা", "দাম", "সাজেস্ট", "বলো", "আমাকে", "কোনটা", "ভালো", "জন্য"
+        ).map { norm(it) }.toSet()
+        val q = t.split(" ").filter { it.isNotEmpty() && it !in fillers }.joinToString(" ")
+        return q.ifEmpty { null }
+    }
+
+    /** "সব লাইট অন করো", "রুম লাইট অফ করো", "ফ্যান চালু করো"; টর্চ/থিমের কথা হলে null */
+    fun parseSmartHome(text: String): SmartHomeRequest? {
+        val t = norm(text)
+        if (contains(t, "টর্চ", "ফ্ল্যাশ", "ফ্লাশ", "torch", "flash", "মোড", "থিম", "mode", "theme", "ব্যাটারি", "ক্যামেরা", "ভিডিও")) return null
+        val device = when {
+            contains(t, "লাইট", "বাতি", "light") -> "light"
+            contains(t, "ফ্যান", "পাখা") || has(t, "fan") -> "fan"
+            has(t, "এসি", "ac") -> "ac"
+            else -> return null
+        }
+        val off = contains(t, "নিভাও", "নিভিয়ে", "নেভাও", "বন্ধ") || has(t, "অফ", "off")
+        val on = contains(t, "জ্বালাও", "জ্বালিয়ে", "জালাও", "চালু", "চালাও") || has(t, "অন", "on")
+        if (on == off) return null
+        val room = when {
+            contains(t, "সব") -> "all"
+            contains(t, "বেডরুম", "শোবার ঘর", "শোয়ার ঘর") -> "bedroom"
+            contains(t, "ড্রয়িং", "বসার ঘর") -> "living"
+            contains(t, "কিচেন", "রান্নাঘর") -> "kitchen"
+            contains(t, "বারান্দা") -> "balcony"
+            contains(t, "রুম", "ঘরের", "ঘর") -> "room"
+            else -> "room"
+        }
+        return SmartHomeRequest(device, room, on)
+    }
+
+    fun smartHomeName(r: SmartHomeRequest): String {
+        val room = when (r.room) {
+            "all" -> "সব"
+            "bedroom" -> "বেডরুমের"
+            "living" -> "ড্রয়িং রুমের"
+            "kitchen" -> "রান্নাঘরের"
+            "balcony" -> "বারান্দার"
+            else -> "রুমের"
+        }
+        val dev = when (r.device) {
+            "fan" -> "ফ্যান"
+            "ac" -> "এসি"
+            else -> "লাইট"
+        }
+        return "$room $dev"
+    }
+
+    fun parseAutopilot(text: String): Boolean? {
+        val t = norm(text)
+        if (!contains(t, "অটো পাইলট", "অটোপাইলট", "অটো-পাইলট", "autopilot", "auto pilot")) return null
+        val off = contains(t, "বন্ধ", "অফ", "নিভাও") || has(t, "off")
+        val on = contains(t, "চালু", "অন", "চালাও") || has(t, "on")
+        return when {
+            off -> false
+            on -> true
+            else -> null
+        }
+    }
+
+    fun parseMissMode(text: String): Boolean? {
+        val t = norm(text)
+        if (!contains(t, "মিস মোড", "অভিমান মোড", "খোঁজ মোড", "খোঁজ নেওয়া মোড")) return null
+        val off = contains(t, "বন্ধ", "অফ") || has(t, "off")
+        val on = contains(t, "চালু", "অন", "চালাও") || has(t, "on")
+        return when {
+            off -> false
+            on -> true
+            else -> null
+        }
+    }
+
+    /** true = অবতার মোড, false = অরব মোড */
+    fun parseAvatarMode(text: String): Boolean? {
+        val t = norm(text)
+        return when {
+            contains(t, "অবতার মোড", "অবতার চালু", "avatar mode") -> true
+            contains(t, "অরব মোড", "অর্ব মোড", "orb mode") -> false
+            else -> null
+        }
+    }
+
+    /** true = কল ধরো, false = কল কেটে দাও, null = কলের কন্ট্রোল নয় */
+    fun parseCallControl(text: String): Boolean? {
+        val t = norm(text)
+        val call = contains(t, "কল", "ফোন")
+        if (!call) return null
+        if (contains(t, "কল ধরো", "কলটা ধরো", "ফোন ধরো", "ফোনটা ধরো", "কল রিসিভ", "ফোন রিসিভ", "কলটা রিসিভ", "কল ধর ")) return true
+        if (contains(t, "কল কেটে", "কলটা কেটে", "ফোন কেটে", "ফোনটা কেটে", "কল কাটো", "কল রিজেক্ট", "কলটা রিজেক্ট", "কল কাট ")) return false
+        return null
+    }
+
+    fun isLockScreen(text: String): Boolean = has(
+        norm(text), "ফোন লক করো", "ফোনটা লক করো", "স্ক্রিন লক করো", "স্ক্রিনটা লক করো", "ডিভাইস লক করো",
+        "ফোন লক দাও", "ফোন লক", "ফোন ঘুম পাড়াও", "lock phone", "lock screen"
+    )
+
+    fun isStandbyCmd(text: String): Boolean {
+        val t = norm(text)
+        if (has(t, "স্ট্যান্ডবাই", "স্ট্যান্ডবাইয়ে যাও", "স্ট্যান্ড বাই", "স্ট্যান্ডবাই মোড")) return true
+        // "তুমি কি ঘুমাও?" ধরনের প্রশ্ন ধরা এড়াতে এই ছোট শব্দগুলো শুধু পুরো কথা হলেই
+        return t in setOf(
+            "চুপ", "চুপ করো", "চুপ থাকো", "এখন চুপ করো", "এখন চুপ থাকো", "ঘুমাও", "এবার ঘুমাও", "এখন ঘুমাও",
+            "কথা চুপ করো", "কথা চুপ", "কথা ঘুমাও"
+        )
+    }
+
+    /** অনেকক্ষণ সাড়া না পেলে নিজে থেকে বলা লাইন। level ১ = মিষ্টি খোঁজ, ২ = অভিমান, ৩ = শেষ ডাক */
+    fun missLine(level: Int, p: Persona): String = when (p) {
+        Persona.PRO -> when (level) {
+            1 -> "বস, অনেকক্ষণ কোনো নির্দেশ পাইনি। কিছু লাগলে বলুন, আমি প্রস্তুত।"
+            2 -> "বস, আমি এখনো স্ট্যান্ডবাইয়ে আছি। প্রয়োজন হলেই ডাকুন।"
+            else -> "ঠিক আছে বস, আর বিরক্ত করছি না। ডাকলেই হাজির।"
+        }
+        Persona.PLAYFUL -> when (level) {
+            1 -> "তুমি কোথায়? অনেকক্ষণ ধরে খুঁজছি... একটু সাড়া দাও না!"
+            2 -> "হুঁ! আমাকে ভুলে গেছো নাকি? আমি কিন্তু অভিমান করবো!"
+            else -> "ঠিক আছে, আমি আর কথা বলবো না। মন চাইলে ডেকো, ছি!"
+        }
+        Persona.CARING -> when (level) {
+            1 -> "তুমি কোথায়, বস? অনেকক্ষণ ধরে খুঁজছি। ঠিক আছো তো? ডাকলেই আমি আছি।"
+            2 -> "হুঁ! আমাকে ভুলে গেছো? একটু মনে রেখো আমাকে।"
+            else -> "ঠিক আছে, আর বিরক্ত করবো না। মন চাইলে ডেকো, আমি অপেক্ষায় থাকবো।"
+        }
+    }
+
+    /** অনেকক্ষণ পরে ফিরে এলে ইগনোর হওয়ার অভিমান (level ≥ ১ মানে আমি আগে খোঁজ নিয়েছিলাম) */
+    fun returnPout(level: Int, p: Persona): String = when (p) {
+        Persona.PRO -> "আবার স্বাগতম, বস।"
+        Persona.PLAYFUL -> if (level >= 2) "হুঁ! আমাকে ভুলে গেছিলে তো? যাক, এসেছো যখন, মাফ করে দিলাম।" else "এই যে এলে! আমি কিন্তু অপেক্ষায় ছিলাম।"
+        Persona.CARING -> if (level >= 2) "হুঁ! আমাকে ভুলে গেছিলে? যাক, ফিরে এসেছো, ভালো লাগছে।" else "তুমি এসেছো, ভালো লাগলো! আমি অপেক্ষায় ছিলাম।"
+    }
+
+    /** গুগল নিউজ আরএসএস থেকে শিরোনাম + লিংক */
+    fun parseRssItems(xml: String, max: Int = 6): List<ResearchItem> {
+        val out = ArrayList<ResearchItem>()
+        val items = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
+        fun unwrap(s: String) = s.trim().removePrefix("<![CDATA[").removeSuffix("]]>").trim()
+            .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+            .replace("&lt;", "<").replace("&gt;", ">")
+        for (item in items) {
+            val body = item.groupValues[1]
+            val rawTitle = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1) ?: continue
+            val link = unwrap(Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1) ?: "")
+            var title = unwrap(rawTitle)
+            val cut = title.lastIndexOf(" - ")
+            if (cut > 4 && title.length - cut <= 40) title = title.substring(0, cut)
+            title = title.trim()
+            if (title.isEmpty() || !link.startsWith("https://") || out.any { it.title == title }) continue
+            out.add(ResearchItem(title, link))
             if (out.size >= max) break
         }
         return out
@@ -2592,126 +2827,4 @@ object BanglaBrain {
         ).random(),
         Emotion.SAD
     )
-
-    // ---------------- কম্প্যানিয়ন কমান্ড: স্মার্ট হোম, লক, পাইলট, কল, নোট, রিসার্চ, শপিং ----------------
-
-    /** মেসেজ/পোস্ট/টাইপের কথার ভেতরের শব্দ যেন অন্য কমান্ড না চালায় */
-    fun isMessaging(t: String): Boolean =
-        contains(t, "হোয়াটসঅ্যাপ", "whatsapp", "ফেসবুক", "facebook", "পাঠাও", "লিখে", "টাইপ")
-
-    fun parseSmartHome(t: String): SmartHomeRequest? {
-        if (contains(t, "টর্চ", "ফ্ল্যাশ", "ফ্লাশ", "মোড", "থিম", "ইউটিউব")) return null
-        val light = has(t, "লাইট", "লাইটটা", "লাইটগুলো", "লাইটগুলা", "বাতি", "বাতিটা", "light", "lights")
-        val fan = has(t, "ফ্যান", "ফ্যানটা", "fan")
-        if (!light && !fan) return null
-        val off = has(t, "অফ", "বন্ধ", "নিভাও", "নিভিয়ে", "off")
-        val on = has(t, "অন", "জ্বালাও", "জ্বালিয়ে", "চালু", "চালাও", "ছাড়ো", "on")
-        if (on == off) return null
-        return when {
-            fan -> SmartHomeRequest("fan", "ফ্যান", on)
-            has(t, "সব") -> SmartHomeRequest("all_lights", "সব লাইট", on)
-            contains(t, "রুম", "ঘরের") -> SmartHomeRequest("room_light", "রুম লাইট", on)
-            else -> SmartHomeRequest("light", "লাইট", on)
-        }
-    }
-
-    fun isLockPhone(t: String): Boolean =
-        !contains(t, "আনলক", "unlock", "রেকর্ড", "খোল", "খুল") && has(
-            t, "ফোন লক করো", "ফোন লক কর", "ফোন লক করে দাও", "ফোনটা লক করো", "ফোনটা লক করে দাও",
-            "স্ক্রিন লক করো", "স্ক্রিন লক করে দাও", "স্ক্রিন অফ করো", "টার্মিনেট", "টার্মিনেট করো",
-            "স্ট্যান্ডবাই", "স্ট্যান্ডবাই মোড", "lock phone", "lock the phone", "terminate"
-        )
-
-    private fun onOff(t: String): Boolean? = when {
-        contains(t, "বন্ধ") || has(t, "অফ", "off") -> false
-        contains(t, "চালু") || has(t, "অন", "on") -> true
-        else -> null
-    }
-
-    fun parsePilot(t: String): Boolean? =
-        if (contains(t, "অটো পাইলট", "অটোপাইলট", "auto pilot", "autopilot", "পাইলট মোড")) onOff(t) else null
-
-    fun parsePresence(t: String): Boolean? = when {
-        contains(t, "খোঁজ নিও না", "খোঁজ নিতে হবে না") -> false
-        contains(t, "আমার খোঁজ নিও", "আমার খোঁজ নেবে") -> true
-        contains(t, "প্রেজেন্স মোড", "মিসিং মোড") -> onOff(t)
-        else -> null
-    }
-
-    /** true = কল ধরো, false = কেটে দাও */
-    fun parseCallControl(t: String): Boolean? = when {
-        has(t, "কল ধরো", "কলটা ধরো", "ফোন ধরো", "ফোনটা ধরো", "কল রিসিভ করো") -> true
-        has(t, "কল কেটে দাও", "কলটা কেটে দাও", "কল কাটো", "ফোন কেটে দাও", "কল রিজেক্ট করো") -> false
-        else -> null
-    }
-
-    private val noteFiller = listOf(
-        "নোট", "নোটে", "নোটটা", "নোটস", "রাখো", "রাখ", "রেখে", "দাও", "সেভ", "করো", "করে", "কর",
-        "লিখে", "লেখো", "লিখো", "note", "save", "এটা", "ওটা", "সেটা", "এগুলো", "ডিটেইলস", "ডিটেইলসগুলো",
-        "তথ্য", "তথ্যগুলো", "রেজাল্ট", "রেজাল্টগুলো", "সব", "বস", "প্লিজ", "একটু", "আমার"
-    ).map { norm(it) }.toSet()
-
-    fun parseNote(input: String): NoteCommand? {
-        val t = norm(input)
-        if (!has(t, "নোট", "নোটে", "নোটটা", "নোটগুলো", "নোটস", "note", "notes")) return null
-        if (contains(t, "হোয়াটসঅ্যাপ", "whatsapp", "ফেসবুক", "পাঠাও", "টাইপ")) return null
-        if (contains(t, "দেখাও", "পড়ো", "শোনাও", "কী কী", "কি কি", "দেখি") && t.split(" ").size <= 5) {
-            return NoteCommand.ListAll
-        }
-        if (!contains(t, "রাখ", "রেখে", "সেভ", "লিখ", "লেখ", "নোট করো", "নোট কর", "save")) return null
-        var words = input.trim().split(Regex("\\s+"))
-        val lead = words.takeWhile { norm(it) in noteFiller }
-        words = words.drop(lead.size)
-        // "নোট রাখো ..." হলে শেষের শব্দগুলো নোটেরই অংশ; "... নোট করে রাখো" হলে শেষ থেকে বাদ
-        if (lead.none { norm(it).startsWith(norm("নোট")) || norm(it) == "note" }) {
-            words = words.dropLastWhile { norm(it) in noteFiller }
-        }
-        val text = words.joinToString(" ").trim(' ', ':', ',', '-', '।')
-        return if (text.isEmpty()) NoteCommand.SaveLast else NoteCommand.Add(text)
-    }
-
-    fun noteTag(text: String): String {
-        val t = norm(text)
-        return when {
-            contains(t, "আইডিয়া", "idea") -> "আইডিয়া"
-            contains(t, "মনে করি", "রিমাইন্ডার", "টায়", "বাজে") -> "রিমাইন্ডার"
-            contains(t, "কিনতে", "কিনবো", "বাজার") -> "কেনাকাটা"
-            else -> "নোট"
-        }
-    }
-
-    private val researchFiller = listOf(
-        "আজকের", "আজকে", "আজ", "টপ", "সেরা", "নতুন", "সর্বশেষ", "লেটেস্ট", "নিউজ", "নিউজগুলো", "খবর",
-        "খবরগুলো", "সংবাদ", "শিরোনাম", "দাও", "বলো", "দেখাও", "শোনাও", "জানাও", "খুঁজে", "খুঁজো", "করো",
-        "আমাকে", "একটু", "কিছু", "সম্পর্কে", "নিয়ে", "বিষয়ে", "উপর", "ওপর", "দেশের", "বস", "প্লিজ", "top",
-        "latest", "news", "today", "research", "রিসার্চ", "ডিপ", "deep", "পড়ে", "শুনাও"
-    ).map { norm(it) }.toSet()
-
-    /** "আজকের টপ AI নিউজ দাও" -> "ai"; সাধারণ শিরোনাম চাইলে null */
-    fun parseResearch(t: String): String? {
-        if (contains(t, "কী খবর", "কি খবর", "ইউটিউব", "youtube", "আবহাওয়া", "weather") || has(t, "আমার", "তোমার")) return null
-        val research = contains(t, "রিসার্চ", "research")
-        val news = contains(t, "নিউজ", "খবর", "সংবাদ") || has(t, "news")
-        if (!research && !news) return null
-        if (!research && !contains(t, "দাও", "বলো", "দেখাও", "শোনাও", "জানাও", "খুঁজ", "করো")) return null
-        return t.split(" ").filter { it !in researchFiller }.joinToString(" ").ifBlank { null }
-    }
-
-    private val shopFiller = listOf(
-        "খুঁজে", "খুঁজো", "দাও", "দেখাও", "বলো", "সাজেস্ট", "করো", "আমাকে", "আমার", "একটা", "একটু", "কিছু",
-        "বস", "প্লিজ", "প্রোডাক্ট"
-    ).map { norm(it) }.toSet()
-
-    fun parseShopping(t: String): String? {
-        if (contains(t, "ইউটিউব", "youtube")) return null
-        val buy = contains(
-            t, "বাজেট ফ্রেন্ডলি", "বাজেটের মধ্যে", "সস্তা", "টাকার মধ্যে", "হাজারের মধ্যে",
-            "দামের মধ্যে", "প্রোডাক্ট", "কিনতে চাই", "দাম তুলনা"
-        ) || has(t, "বাজেটে")
-        if (!buy || !contains(t, "খুঁজ", "দেখাও", "সাজেস্ট", "বলো", "দাও")) return null
-        return t.split(" ").filter { it !in shopFiller }.joinToString(" ").ifBlank { null }
-    }
-
-    fun isBored(t: String): Boolean =
-        t.split(" ").size <= 6 && contains(t, "বোরিং", "বোর লাগছে", "বোর হচ্ছি", "bored", "boring")
 }
