@@ -476,10 +476,10 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
             toast(context, "প্রিভিউ এখনো তৈরি হয়নি, একটু অপেক্ষা করো")
             return
         }
-        commands.analyzeImage(frame, question) { r ->
+        commands.analyzeImage(frame, question, done = { r ->
             voice.speak(r)
             onChanged()
-        }
+        })
     }
 
     val tabs = listOf("🏠" to "হোম", "📌" to "স্মৃতি", "🔐" to "অ্যাপ লক", "⚙️" to "সেটিংস")
