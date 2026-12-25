@@ -172,6 +172,11 @@ object BanglaBrain {
         aliases.forEach { (k, v) -> put(norm(k), v) }
     }
 
+    /** TTS-এ ০–৯৯ সংখ্যার স্বাভাবিক বাংলা উচ্চারণ; বড় সংখ্যায় বাংলা অঙ্ক রাখা হয়। */
+    fun spokenNumber(value: Int): String =
+        if (value in 0..99) zeroToNinetyNine.trim().split(Regex("\\s+"))[value]
+        else toBnDigits(value.toString())
+
     private val scales: Map<String, Long> = mapOf(
         "শ" to 100L, "শো" to 100L, "শত" to 100L, "hundred" to 100L,
         "হাজার" to 1_000L, "thousand" to 1_000L,
@@ -926,8 +931,8 @@ object BanglaBrain {
 
     private val farewells = listOf(
         "এখন যেতে পারো", "তুমি যেতে পারো", "আজকের মতো আসি", "আজকের মত আসি", "পরে কথা হবে",
-        "আল্লাহ হাফেজ", "খোদা হাফেজ", "শুভ রাত্রি", "বাই বাই", "থেমে যাও", "বিদায়", "টাটা",
-        "থামো", "থামুন", "বাই", "goodbye", "bye", "stop"
+        "আল্লাহ হাফেজ", "খোদা হাফেজ", "শুভ রাত্রি", "বাই বাই", "থেমে যাও", "বিদায়", "বিদায়", "টাটা",
+        "থামো", "থামুন", "চুপ করো", "চুপ থাকো", "এখন যাও", "পরে কথা হবে", "goodbye", "bye", "stop"
     )
 
     private val farewellFillers = ("কথা আচ্ছা ঠিক আছে এখন তাহলে বস তুমি আমি ওকে ok okay " +
@@ -1020,6 +1025,7 @@ object BanglaBrain {
         val patterns = listOf(
             "^(?:একটা )?(.+?)\\s*(?:নম্বরে|নাম্বারে|নম্বর এ|নাম্বার এ)\\s+(?:একটা )?$CALL_VERB$",
             "^(?:একটা )?(.+?)\\s*কে\\s+(?:একটা )?$CALL_VERB$",
+            "^(?:একটা )?(.+?)\\s*এর সাথে (?:একটু )?(?:কথা বলবো|কথা বলব|কথা বলতে চাই|কথা বলি)$",
             "^$CALL_VERB\\s+(.+)$"
         )
         for (p in patterns) {
@@ -1080,8 +1086,8 @@ object BanglaBrain {
             return contains(
                 t, "দেখতে পাচ্ছ", "দেখতে পারছ", "দেখতে পাও", "দেখতে পারো", "দেখতে পায়", "দেখছ",
                 "দেখা যাচ্ছে", "দেখা যায়", "কী আছে", "কি আছে", "কী কী আছে", "কি কি আছে",
-                "কী দেখ", "কি দেখ", "স্ক্রিনে কী", "স্ক্রিনে কি", "পর্দায় কী", "পর্দায় কি",
-                "see", "on the screen", "on my screen", "on screen", "showing"
+                "কী দেখ", "কি দেখ", "দেখে বলো", "দেখে বল", "একটু দেখে বল", "স্ক্রিনটা দেখে",
+                "স্ক্রিনে কী", "স্ক্রিনে কি", "পর্দায় কী", "পর্দায় কি", "see", "on the screen", "on my screen", "on screen", "showing"
             )
         }
         // স্ক্রিন শব্দ ছাড়া: "কী দেখা যাচ্ছে", "তুমি কি দেখতে পাচ্ছো", "দেখছো"
@@ -1089,7 +1095,7 @@ object BanglaBrain {
         if (contains(t, "স্ক্রিনশট", "স্ক্রীনশট", "screenshot")) return false
         if (contains(
                 t, "কী দেখা যাচ্ছে", "কি দেখা যাচ্ছে", "কী দেখতে পাচ্ছ", "কি দেখতে পাচ্ছ",
-                "কী দেখতে পারছ", "কি দেখতে পারছ", "কী দেখছ", "কি দেখছ"
+                "কী দেখতে পারছ", "কি দেখতে পারছ", "কী দেখছ", "কি দেখছ", "স্ক্রিনটা দেখে বলো", "পর্দাটা দেখে বলো"
             )
         ) return true
         return words.size <= 4 && has(t, *seeingPhrases.toTypedArray())
@@ -2288,15 +2294,18 @@ object BanglaBrain {
 
     /** true = জ্বালাও, false = নেভাও, null = টর্চের কথা নয় */
     fun parseTorch(text: String): Boolean? {
-        val t = norm(text)
-        if (!contains(t, "টর্চ", "ফ্ল্যাশলাইট", "ফ্লাশলাইট", "ফ্ল্যাশ লাইট", "ফ্লাশ লাইট", "flashlight", "torch")) return null
+        val ignored = setOf("হুম", "হুঁ", "আরে", "একটু", "দয়া", "দয়া", "করে", "প্লিজ", "তুমি", "এখন", "ওই", "এই", "বস", "কথা", "আমাকে")
+        val t = intentNorm(text).split(" ").filter { it !in ignored }.joinToString(" ")
+        val torchMention = contains(t, "টর্চ", "ফ্ল্যাশলাইট", "ফ্লাশলাইট", "ফ্ল্যাশ লাইট", "ফ্লাশ লাইট", "flashlight", "torch", "ফ্ল্যাশ")
+        val ambientLightRequest = contains(t, "অন্ধকার লাগছে", "অন্ধকার", "আলো দাও", "একটু আলো", "লাইট অন", "লাইট জ্বালাও", "লাইট চালু", "আলো জ্বালাও")
+        if (!torchMention && !ambientLightRequest) return null
         if (contains(t, "টর্চার")) return null
-        val off = contains(t, "নিভাও", "নিভিয়ে", "নেভাও", "নিভান", "বন্ধ") || has(t, "অফ", "off")
-        val on = contains(t, "জ্বালাও", "জ্বালিয়ে", "জ্বালান", "জালাও", "চালু", "চালাও", "লাগাও") ||
-            has(t, "অন", "on", "দাও", "ধরো")
+        val off = contains(t, "নিভাও", "নিভিয়ে", "নেভাও", "নিভান", "বন্ধ", "নেভাও") || has(t, "অফ", "off")
+        val on = contains(t, "জ্বালাও", "জ্বালিয়ে", "জ্বালান", "জালাও", "চালু", "চালাও", "লাগাও", "আলো দাও", "দাও") ||
+            has(t, "অন", "on", "ধরো")
         return when {
             off -> false
-            on -> true
+            on || ambientLightRequest -> true
             else -> null
         }
     }

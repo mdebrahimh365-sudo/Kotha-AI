@@ -2,7 +2,9 @@ package com.example.kothaai
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
-import android.app.SearchManager\nimport android.content.ClipboardManager\nimport android.content.ClipData
+import android.app.SearchManager
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri

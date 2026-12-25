@@ -218,7 +218,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             if (gender == Gender.FEMALE) maleNoticeGiven = false
         }
         val persona = prefs.personality
-        var spoken = reply.text.take(3500)
+        var spoken = normalizeForSpeech(reply.text.take(3500))
         val male = gender == Gender.MALE
         var basePitch: Float
         var baseRate: Float
@@ -255,6 +255,26 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             if (r != TextToSpeech.SUCCESS) failed = true
         }
         if (failed) finished(id, true)
+    }
+
+
+    /** TTS-এর জন্য প্রচলিত সংখ্যা, তাপমাত্রা ও AM/PM-কে স্বাভাবিক বাংলা উচ্চারণে রূপ দেয়। */
+    private fun normalizeForSpeech(source: String): String {
+        var text = source
+        text = text.replace(Regex("(?i)(\\d{1,2}):(\\d{2})\\s*(AM|PM)")) { m ->
+            val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+            val minute = m.groupValues[2].toIntOrNull() ?: return@replace m.value
+            val period = m.groupValues[3].uppercase(Locale.ROOT)
+            val hourBn = BanglaBrain.spokenNumber(h)
+            val minBn = BanglaBrain.spokenNumber(minute)
+            val periodBn = if (period == "AM") "সকাল" else "বিকেল"
+            "$periodBn $hourBnটা" + if (minute == 0) "" else " $minBn"
+        }
+        text = text.replace(Regex("(?<![\\p{L}\\d])([0-9০-৯]+)\\s*°\\s*C", RegexOption.IGNORE_CASE)) { m ->
+            val n = BanglaBrain.toAsciiDigits(m.groupValues[1]).toIntOrNull()
+            "${if (n != null) BanglaBrain.spokenNumber(n) else m.groupValues[1]} ডিগ্রি সেলসিয়াস"
+        }
+        return text
     }
 
     /** লম্বা উত্তর বাক্যে ভাগ (সর্বোচ্চ ১২ ভাগ); খুব ছোট টুকরো আগেরটার সাথে জোড়া */
