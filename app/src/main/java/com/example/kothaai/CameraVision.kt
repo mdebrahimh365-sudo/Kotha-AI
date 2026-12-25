@@ -79,7 +79,9 @@ object CameraVision {
         if (running && textureView.isAvailable && device == null) openCamera()
     }
 
-    fun detach() {
+    /** textureView দিলে শুধু সেই ভিউ-ই ছাড়ে (অন্য স্ক্রিনের ভিউ ভুলে বন্ধ হয় না); না দিলে বর্তমানটা */
+    fun detach(textureView: TextureView? = null) {
+        if (textureView != null && view !== textureView) return
         view?.surfaceTextureListener = null
         view = null
         closeCamera()

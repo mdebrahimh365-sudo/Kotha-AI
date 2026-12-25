@@ -937,7 +937,9 @@ private fun TranscriptPanel(pal: Pal) {
 
 @Composable
 private fun CameraPanel(pal: Pal, onAnalyze: () -> Unit) {
-    DisposableEffect(Unit) { onDispose { CameraVision.detach() } }
+    val context = LocalContext.current
+    val shown = remember { arrayOfNulls<TextureView>(1) }
+    DisposableEffect(Unit) { onDispose { CameraVision.detach(shown[0]) } }
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -953,13 +955,14 @@ private fun CameraPanel(pal: Pal, onAnalyze: () -> Unit) {
                         .background(Color.Black)
                 ) {
                     AndroidView(
-                        factory = { ctx -> TextureView(ctx).also { CameraVision.attach(it) } },
+                        factory = { ctx -> TextureView(ctx).also { shown[0] = it; CameraVision.attach(it) } },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
             }
             if (CameraVision.note.isNotBlank()) Text(CameraVision.note, fontSize = 12.sp, color = pal.sub)
             Button(onClick = onAnalyze, modifier = Modifier.fillMaxWidth()) { Text("🔍 এই দৃশ্য বিশ্লেষণ করো") }
+            OutlinedButton(onClick = { CameraActivity.open(context) }, modifier = Modifier.fillMaxWidth()) { Text("⛶ পূর্ণ পর্দার ক্যামেরা") }
             Text(
                 "প্রিভিউ ফোনের ভেতরেই থাকে। বোতাম চাপলে শুধু একটা ছোট ছবি Gemini-কে যায় (AI Key লাগে)। উপরের বক্সে প্রশ্ন লিখে দিলে সেটাই জিজ্ঞেস করা হবে।",
                 fontSize = 10.sp, color = pal.sub
