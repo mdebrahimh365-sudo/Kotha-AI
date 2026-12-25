@@ -425,6 +425,46 @@ class Prefs(context: Context) {
         )
     }
 
+    /** Auto mode executes supported commands directly; Ask mode requires confirmation for sensitive actions. */
+    var autoMode: Boolean
+        get() = sp.getBoolean("auto_mode", false)
+        set(value) {
+            sp.edit().putBoolean("auto_mode", value).apply()
+            UiState.autoMode = value
+        }
+
+    var studyMode: Boolean
+        get() = sp.getBoolean("study_mode", false)
+        set(value) {
+            sp.edit().putBoolean("study_mode", value).apply()
+            UiState.studyMode = value
+        }
+
+    var focusUntil: Long
+        get() = sp.getLong("focus_until", 0L)
+        set(value) = sp.edit().putLong("focus_until", value).apply()
+
+    /** Saved phrase-to-routine map for local voice macros. */
+    fun macros(): Map<String, String> {
+        val obj = try { JSONObject(sp.getString("voice_macros", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+        val result = LinkedHashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            result[key] = obj.optString(key)
+        }
+        return result
+    }
+
+    fun saveMacro(phrase: String, routine: String) {
+        val cleanPhrase = BanglaBrain.norm(phrase).take(80)
+        val cleanRoutine = routine.trim().take(500)
+        if (cleanPhrase.isBlank() || cleanRoutine.isBlank()) return
+        val obj = try { JSONObject(sp.getString("voice_macros", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+        obj.put(cleanPhrase, cleanRoutine)
+        sp.edit().putString("voice_macros", obj.toString()).apply()
+    }
+
     companion object {
         const val DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
         const val DEFAULT_MODEL = "gemini-3-flash-preview"

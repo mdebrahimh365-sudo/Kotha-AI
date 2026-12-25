@@ -1276,6 +1276,16 @@ private fun HomeTab(
         Pill("🧑 AVATAR MODE", pal.cyan, UiState.avatarOn, Modifier.weight(1f)) { onAvatarMode(true) }
         Pill("🔮 ORB MODE", pal.pink, !UiState.avatarOn, Modifier.weight(1f)) { onAvatarMode(false) }
     }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Pill("🎵 MUSIC", pal.pink, false, Modifier.weight(1f)) { onSend("গান চালাও") }
+        Pill("📚 STUDY", pal.cyan, UiState.studyMode, Modifier.weight(1f)) { onSend("স্টাডি মোড চালু করো") }
+        Pill("💗 VENT", Color(0xFF7C4DFF), false, Modifier.weight(1f)) { onSend("আমার মন খারাপ, আমার সাথে কথা বলো") }
+        Pill("📷 PHOTO", Color(0xFFFFB300), CameraVision.running, Modifier.weight(1f), onCamera)
+    }
+    if (UiState.studyMode) {
+        Text("📚 FOCUS MODE • ${BanglaBrain.toBnDigits(((UiState.focusRemainingMs + 999L) / 60000L).toString())} মিনিট বাকি",
+            color = pal.cyan, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    }
 
     if (CameraVision.running || CameraVision.note.isNotBlank()) {
         if (CameraVision.running) CameraPanel(pal) { onAnalyze(input.trim()) }
@@ -1599,6 +1609,24 @@ private fun SettingsTab(
     onChanged: () -> Unit
 ) {
     val context = LocalContext.current
+
+    Section(pal, "🛡️ নিরাপত্তা ও অনুমোদন") {
+        var autoOn by remember { mutableStateOf(prefs.autoMode) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (autoOn) "AUTO MODE" else "ASK MODE", fontWeight = FontWeight.Bold)
+                Text(if (autoOn) "অনুমোদিত কমান্ড সরাসরি চলবে। সংবেদনশীল কাজের বিদ্যমান নিশ্চিতকরণ বহাল থাকবে।"
+                    else "সংবেদনশীল কাজের আগে আলাদা সম্মতি চাইবে।", fontSize = 12.sp, color = pal.sub)
+            }
+            Switch(checked = autoOn, onCheckedChange = {
+                autoOn = it
+                prefs.autoMode = it
+                onChanged()
+            })
+        }
+        Text("OTP, পাসওয়ার্ড, PIN ও ব্যাংক তথ্য বাইরের AI-তে পাঠানো এড়িয়ে চলা হয়। অটো মোডেও কল/মেসেজের নিরাপত্তা নিশ্চিতকরণ বন্ধ হয় না।",
+            fontSize = 11.sp, color = pal.sub)
+    }
 
     Section(pal, "🎨 থিম ও ভাষা") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

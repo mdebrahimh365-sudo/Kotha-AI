@@ -47,6 +47,12 @@ object UiState {
 
     /** অটো পাইলট চালু কি না (হেডারে PILOT ব্যাজ) */
     var pilot by mutableStateOf(false)
+    /** Privacy mode: false = Ask, true = Auto. */
+    var autoMode by mutableStateOf(false)
+    var studyMode by mutableStateOf(false)
+    var focusRemainingMs by mutableStateOf(0L)
+    var ownerVoiceId by mutableStateOf("LOCAL DEVICE VOICE")
+
 
     /** true = অবতার মুখ, false = অরব */
     var avatarOn by mutableStateOf(true)
@@ -75,7 +81,7 @@ object UiState {
         gender = prefs.voiceGender
         tasks = prefs.tasks()
         noteCount = prefs.notes().size
-        pilot = prefs.autopilot
+        pilot = prefs.autopilot\n        autoMode = prefs.autoMode\n        studyMode = prefs.studyMode\n        focusRemainingMs = (prefs.focusUntil - System.currentTimeMillis()).coerceAtLeast(0L)
         avatarOn = prefs.avatarMode
         if (prefs.apiKey.isBlank()) modelBadge = "OFFLINE"
     }

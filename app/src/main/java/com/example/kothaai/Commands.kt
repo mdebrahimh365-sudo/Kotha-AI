@@ -2,7 +2,7 @@ package com.example.kothaai
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
-import android.app.SearchManager
+import android.app.SearchManager\nimport android.content.ClipboardManager\nimport android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -105,6 +105,9 @@ class Commands(context: Context) {
         }
         UiState.orb = OrbState.THINKING
 
+        // ০.১ স্থানীয় ফোকাস, রিমাইন্ডার, টাস্ক ও ক্লিপবোর্ড কমান্ড
+        if (handleCompanionCommand(input, t, done)) return
+
         // ০. হোয়াটসঅ্যাপ বা কলের অনুমতির উত্তর
         if (answerPending(t, done)) return
 
@@ -175,6 +178,90 @@ class Commands(context: Context) {
     }
 
     /** "আবার বলো", "আরেকটা", "তারপর কী হলো", "ওটা সম্পর্কে আরও বলো"। জের ধরার কিছু না থাকলে false */
+    private var focusRunnable: Runnable? = null
+
+    private fun handleCompanionCommand(raw: String, normalized: String, done: (Reply) -> Unit): Boolean {
+        val t = normalized
+        if (listOf("স্টাডি মোড চালু", "ফোকাস মোড চালু", "পড়ার মোড চালু", "পোমোডোরো শুরু").any { t.contains(BanglaBrain.norm(it)) }) {
+            startFocus(done); return true
+        }
+        if (listOf("স্টাডি মোড বন্ধ", "ফোকাস বন্ধ", "পোমোডোরো বন্ধ").any { t.contains(BanglaBrain.norm(it)) }) {
+            focusRunnable?.let { main.removeCallbacks(it) }
+            focusRunnable = null
+            prefs.studyMode = false
+            prefs.focusUntil = 0L
+            UiState.focusRemainingMs = 0L
+            done(Reply("ফোকাস মোড বন্ধ করলাম, বস।", Emotion.AFFECTIONATE)); return true
+        }
+        val addTask = Regex("^(?:কাজ যোগ করো|নতুন কাজ যোগ করো|আজকের কাজে যোগ করো)\\s*(.+)$").find(raw.trim())
+        if (addTask != null) {
+            val task = addTask.groupValues[1].trim()
+            done(if (prefs.addTask(task)) Reply("আজকের কাজের তালিকায় যোগ করলাম: $task", Emotion.HAPPY)
+                else Reply("কাজটি ফাঁকা অথবা আগে থেকেই আছে।"))
+            return true
+        }
+        if (listOf("আজকের কাজ দেখাও", "কাজের তালিকা", "আমার কাজগুলো বলো").any { t.contains(BanglaBrain.norm(it)) }) {
+            val tasks = prefs.tasks()
+            val open = tasks.filter { !it.done }
+            val text = if (open.isEmpty()) "আজকের কোনো বাকি কাজ নেই।" else
+                "আজকের বাকি কাজ ${BanglaBrain.toBnDigits(open.size.toString())}টি: " +
+                    open.take(10).mapIndexed { i, item -> "${i + 1}. ${item.text}" }.joinToString("। ")
+            done(Reply(text, Emotion.AFFECTIONATE)); return true
+        }
+        val reminder = Regex("(?:মনে করিয়ে দিও|রিমাইন্ডার দাও|মনে করাবে).*(\\d+)\\s*(মিনিট|ঘণ্টা|ঘন্টা)").find(t)
+        if (reminder != null) {
+            val amount = reminder.groupValues[1].toLongOrNull() ?: 0L
+            val multiplier = if (reminder.groupValues[2].startsWith("ঘ")) 60L else 1L
+            val minutes = (amount * multiplier).coerceIn(1L, 24L * 60L)
+            try {
+                val intent = Intent(AlarmClock.ACTION_SET_TIMER)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, (minutes * 60L).toInt())
+                    .putExtra(AlarmClock.EXTRA_MESSAGE, "কথা AI-এর মনে করানো")
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                app.startActivity(intent)
+                done(Reply("${BanglaBrain.toBnDigits(minutes.toString())} মিনিটের টাইমার সেট করার স্ক্রিন খুলেছি। নিশ্চিত করে শুরু করো।", Emotion.HAPPY))
+            } catch (_: Exception) {
+                done(Reply("এই ফোনে টাইমার অ্যাপ খুলতে পারলাম না।"))
+            }
+            return true
+        }
+        if (t.contains("কপি করা লেখা") || t.contains("ক্লিপবোর্ড") || t.contains("কপি করা লেখাটা")) {
+            val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val copied = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
+            if (copied.isBlank()) done(Reply("ক্লিপবোর্ডে কোনো লেখা নেই। আগে লেখা কপি করো।"))
+            else if (t.contains("ছোট করো") || t.contains("সংক্ষেপ")) {
+                val compact = copied.split(Regex("[।.!?\\n]+")).map { it.trim() }.filter { it.isNotEmpty() }.take(3).joinToString("। ")
+                done(Reply("কপি করা লেখার সংক্ষিপ্ত রূপ: ${compact.take(700)}", Emotion.HAPPY))
+            } else {
+                done(Reply("কপি করা লেখাটি হলো: ${copied.take(900)}", Emotion.AFFECTIONATE))
+            }
+            return true
+        }
+        val macro = prefs.macros()[t]
+        if (macro != null) {
+            done(Reply("তোমার শেখানো রুটিনটি পেলাম: $macro। এই সংস্করণে রুটিনের নিরাপদ নির্দেশনাগুলো একে একে নিশ্চিত করে চালাতে হবে।", Emotion.HAPPY))
+            return true
+        }
+        return false
+    }
+
+    private fun startFocus(done: (Reply) -> Unit) {
+        focusRunnable?.let { main.removeCallbacks(it) }
+        prefs.studyMode = true
+        prefs.focusUntil = System.currentTimeMillis() + 25L * 60L * 1000L
+        UiState.focusRemainingMs = 25L * 60L * 1000L
+        val finish = Runnable {
+            prefs.studyMode = false
+            prefs.focusUntil = 0L
+            UiState.focusRemainingMs = 0L
+            VoiceService.instance?.announce("বস, ২৫ মিনিটের ফোকাস সেশন শেষ। এবার ৫ মিনিট বিশ্রাম নাও।")
+        }
+        focusRunnable = finish
+        main.postDelayed(finish, 25L * 60L * 1000L)
+        done(Reply("স্টাডি মোড চালু। ২৫ মিনিট মনোযোগ দিয়ে পড়ি, বস।", Emotion.HAPPY))
+    }
+
     private fun handleFollowUp(
         kind: BanglaBrain.FollowUp,
         input: String,

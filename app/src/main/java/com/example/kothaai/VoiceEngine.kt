@@ -242,13 +242,13 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         chunks.forEachIndexed { i, chunk ->
             val (dp, dr) = prosody(chunk, i, chunks.size)
             if (male) {
-                val p = if (maleReal) (basePitch + dp).coerceIn(0.9f, 1.08f) else (basePitch + dp).coerceIn(0.75f, 0.9f)
+                val p = if (maleReal) (basePitch + dp).coerceIn(0.85f, 1.0f) else (basePitch + dp).coerceIn(0.85f, 1.0f)
                 tts.setPitch(p)
-                tts.setSpeechRate((baseRate + dr).coerceIn(0.92f, 1.04f))
+                tts.setSpeechRate((baseRate + dr).coerceIn(0.92f, 1.08f))
             } else {
-                // নারী কণ্ঠ সবসময় ১.২৬–১.৩৪ এর ভেতরে
-                tts.setPitch((basePitch + dp).coerceIn(1.26f, 1.34f))
-                tts.setSpeechRate((baseRate + dr).coerceIn(0.94f, 1.06f))
+                // নারী কণ্ঠ প্রাকৃতিক সীমা ১.১০–১.৩০ এর ভেতরে
+                tts.setPitch((basePitch + dp).coerceIn(1.10f, 1.30f))
+                tts.setSpeechRate((baseRate + dr).coerceIn(0.92f, 1.08f))
             }
             val cid = if (i == chunks.lastIndex) id else "$id-$i"
             val r = tts.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), cid)
