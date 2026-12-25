@@ -1,9 +1,2 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">কথা AI</string>
-    <string name="accessibility_service_description">কথা AI ভয়েস কমান্ড অনুযায়ী স্ক্রিনে ব্যাক, হোম এবং স্ক্রল করতে অ্যাক্সেসিবিলিটি সার্ভিস ব্যবহার করে।</string>
-    <string name="notif_channel_id">kotha_ai_voice_channel</string>
-    <string name="notif_channel_name">কথা AI ভয়েস সার্ভিস</string>
-    <string name="notif_title">কথা AI সক্রিয় আছে</string>
-    <string name="notif_text">বাংলায় কথা বলুন বা কমান্ড দিন</string>
-</resources>
+<resources><string name="app_name">কথা AI</string></resources>
