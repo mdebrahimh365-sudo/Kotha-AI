@@ -53,6 +53,8 @@ class VoiceService : Service() {
     private lateinit var voice: VoiceEngine
     private lateinit var commands: Commands
     private var bubble: TextView? = null
+    private var stopBtn: TextView? = null
+    private var stopParams: WindowManager.LayoutParams? = null
     private val main = Handler(Looper.getMainLooper())
 
     private var mode = Mode.STANDBY
@@ -102,15 +104,49 @@ class VoiceService : Service() {
      */
     private fun tick() {
         syncCallListener()
-        if (mode != Mode.STANDBY || UiState.orb != OrbState.READY) return
         val prefs = Prefs(this)
         val now = System.currentTimeMillis()
+        // স্টাডি মোডের সময় শেষ হলে অবস্থা ঠিক করা (আমরা চালালে ডিস্টার্ব-করো-না ফেরানো)
+        if (UiState.studyEnd != 0L && prefs.studyEnd == 0L) {
+            UiState.studyEnd = 0L
+            if (prefs.studyDnd) {
+                PhoneTools.setDnd(this, false)
+                prefs.studyDnd = false
+            }
+        }
+        if (mode != Mode.STANDBY || UiState.orb != OrbState.READY) return
+        // রিমাইন্ডার: AlarmManager দেরি করলে বা ফোন রিস্টার্ট হলে এখান থেকে ধরা হয় (রাতেও বলে, কারণ নিজে সেট করা)
+        prefs.reminders().firstOrNull { it.dueAt <= now }?.let { due ->
+            if (announce(BanglaBrain.reminderAlert(due.text, prefs.personality))) {
+                prefs.removeReminder(due.id)
+                return
+            }
+        }
         if (prefs.lastInteraction == 0L) {
             prefs.lastInteraction = now
             return
         }
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         if (hour >= 23 || hour < 7) return
+        // ব্যাটারি ও গরমের পাহারাদার: ১৫%-এর নিচে (চার্জে না থাকলে) বা ৪২°C-এর বেশি হলে ৩০ মিনিটে একবার সতর্ক করে
+        if (prefs.guardian && now - prefs.lastGuardWarn >= 30 * 60_000L) {
+            val st = PhoneTools.status(this)
+            val hot = !st.tempC.isNaN() && st.tempC >= 42f
+            val low = st.percent in 0..14 && !st.charging
+            if (hot || low) {
+                val line = if (hot) {
+                    "বস, ফোনটা বেশ গরম হয়ে গেছে, প্রায় ${BanglaBrain.toBnDigits(String.format(java.util.Locale.US, "%.0f", st.tempC))} ডিগ্রি। " +
+                        "কভার খুলে ঠান্ডা জায়গায় রাখো, ভারী অ্যাপ বন্ধ করো। চাইলে বলো: সব অ্যাপ বন্ধ করো।"
+                } else {
+                    "বস, ব্যাটারি মাত্র ${BanglaBrain.toBnDigits(st.percent.toString())} শতাংশ। চার্জে দাও। এখনই না পারলে ব্রাইটনেস কমাও, " +
+                        "ব্যাটারি সেভার চালু করো, আর বলো: সব অ্যাপ বন্ধ করো, আমি ব্যাকগ্রাউন্ড অ্যাপ বন্ধ করে দেবো।"
+                }
+                if (announce(line)) prefs.lastGuardWarn = now
+                return
+            }
+        }
+        // পড়াশোনার মোডে নিজে থেকে খোঁজ বা কাজ মনে করানো নয়
+        if (UiState.studyEnd > now) return
         val idleMin = (now - prefs.lastInteraction) / 60_000L
         if (prefs.missMode) {
             val level = prefs.missLevel
@@ -135,7 +171,12 @@ class VoiceService : Service() {
 
     private fun onCallState(state: Int) {
         if (state == TelephonyManager.CALL_STATE_RINGING) {
-            announce("ফোনে কল আসছে। ধরতে বলো, হেই কথা, কল ধরো। কাটতে বলো, হেই কথা, কল কেটে দাও।")
+            // নোটিফিকেশন থেকে কলারের নাম আসতে একটু সময় লাগে, তাই সামান্য অপেক্ষা
+            main.postDelayed({
+                val fresh = System.currentTimeMillis() - UiState.lastCallerAt < 20_000L
+                val who = if (fresh && UiState.lastCaller.isNotBlank()) "${UiState.lastCaller} কল করছে।" else "ফোনে কল আসছে।"
+                announce("$who ধরতে বলো, হেই কথা, কল ধরো। কাটতে বলো, হেই কথা, কল কেটে দাও। কে কল করছে জানতে বলো, কে কল করছে।")
+            }, 1200L)
         }
     }
 
@@ -272,6 +313,7 @@ class VoiceService : Service() {
                         params.x = startX + (e.rawX - downX).toInt()
                         params.y = startY + (e.rawY - downY).toInt()
                         windowManager.updateViewLayout(view, params)
+                        syncStopButton(params, size, density)
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -284,10 +326,63 @@ class VoiceService : Service() {
         }
         windowManager.addView(view, params)
         bubble = view
+        addStopButton(params, size, density)
+    }
+
+    /** বাবলের পাশে সবসময় একটা ছোট জ্বলজ্বলে লাল STOP: চলমান বলা/শোনা/স্বয়ংক্রিয় কাজ এখনই বাতিল */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun addStopButton(bubbleParams: WindowManager.LayoutParams, bubbleSize: Int, density: Float) {
+        val s = (34 * density).toInt()
+        val stop = TextView(this).apply {
+            text = "⏹"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(229, 57, 53))
+                setStroke((2 * density).toInt(), Color.rgb(255, 205, 210))
+            }
+            contentDescription = "থামাও"
+            elevation = 8 * density
+        }
+        val sp = WindowManager.LayoutParams(
+            s, s,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = bubbleParams.x + bubbleSize - (8 * density).toInt()
+            y = bubbleParams.y - (6 * density).toInt()
+        }
+        stop.setOnClickListener {
+            interrupt()
+            Toast.makeText(this, "থামালাম", Toast.LENGTH_SHORT).show()
+        }
+        try {
+            windowManager.addView(stop, sp)
+            stopBtn = stop
+            stopParams = sp
+        } catch (e: Exception) {
+            stopBtn = null
+        }
+    }
+
+    private fun syncStopButton(bubbleParams: WindowManager.LayoutParams, bubbleSize: Int, density: Float) {
+        val v = stopBtn ?: return
+        val sp = stopParams ?: return
+        sp.x = bubbleParams.x + bubbleSize - (8 * density).toInt()
+        sp.y = bubbleParams.y - (6 * density).toInt()
+        try {
+            windowManager.updateViewLayout(v, sp)
+        } catch (e: Exception) {
+        }
     }
 
     fun setBubbleVisible(visible: Boolean) {
         bubble?.visibility = if (visible) View.VISIBLE else View.GONE
+        stopBtn?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     private fun face(text: String) {
@@ -315,6 +410,7 @@ class VoiceService : Service() {
 
     /** ড্যাশবোর্ডের STOP বোতাম: বলা আর শোনা দুটোই থামিয়ে স্ট্যান্ডবাইয়ে ফেরে */
     fun interrupt() {
+        Commands.stopAll()
         gen++
         voice.stop()
         voice.cancelListening()
@@ -450,6 +546,11 @@ class VoiceService : Service() {
         if (instance === this) {
             bubble?.let { windowManager.removeView(it) }
             bubble = null
+            try {
+                stopBtn?.let { windowManager.removeView(it) }
+            } catch (e: Exception) {
+            }
+            stopBtn = null
             if (::voice.isInitialized) voice.shutdown()
             instance = null
         }

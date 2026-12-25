@@ -330,6 +330,137 @@ class Prefs(context: Context) {
         get() = sp.getString("home_webhook", "") ?: ""
         set(value) = sp.edit().putString("home_webhook", value.trim()).apply()
 
+    // ---------------- রিমাইন্ডার (সময় ধরে মনে করানো) ----------------
+
+    fun reminders(): List<Reminder> {
+        val array = try { JSONArray(sp.getString("reminders", "[]")) } catch (e: Exception) { JSONArray() }
+        return (0 until array.length()).mapNotNull {
+            val o = array.optJSONObject(it) ?: return@mapNotNull null
+            val text = o.optString("t")
+            if (text.isBlank()) null else Reminder(o.optInt("id"), text, o.optLong("at"))
+        }.sortedBy { it.dueAt }
+    }
+
+    private fun writeReminders(list: List<Reminder>) {
+        val array = JSONArray()
+        list.forEach { array.put(JSONObject().put("id", it.id).put("t", it.text).put("at", it.dueAt)) }
+        sp.edit().putString("reminders", array.toString()).apply()
+        UiState.reminders = list.sortedBy { it.dueAt }
+    }
+
+    /** সর্বোচ্চ ২০টা রিমাইন্ডার; পুরোনো বাদ পড়ে */
+    fun addReminder(text: String, dueAt: Long): Reminder {
+        val id = (sp.getInt("reminder_seq", 0) % 1_000_000) + 1
+        sp.edit().putInt("reminder_seq", id).apply()
+        val r = Reminder(id, text.trim().take(160), dueAt)
+        writeReminders((reminders() + r).takeLast(20))
+        return r
+    }
+
+    fun removeReminder(id: Int) {
+        val now = reminders()
+        if (now.any { it.id == id }) writeReminders(now.filter { it.id != id })
+    }
+
+    fun clearReminders(): List<Reminder> {
+        val old = reminders()
+        writeReminders(emptyList())
+        return old
+    }
+
+    /** সময় পেরোনো রিমাইন্ডারগুলো সরিয়ে ফেরত দেয় */
+    fun takeDueReminders(now: Long): List<Reminder> {
+        val all = reminders()
+        val due = all.filter { it.dueAt <= now }
+        if (due.isNotEmpty()) writeReminders(all.filter { it.dueAt > now })
+        return due
+    }
+
+    // ---------------- রুটিন / ম্যাক্রো ----------------
+
+    fun macros(): List<Macro> {
+        val array = try { JSONArray(sp.getString("macros", "[]")) } catch (e: Exception) { JSONArray() }
+        return (0 until array.length()).mapNotNull {
+            val o = array.optJSONObject(it) ?: return@mapNotNull null
+            val name = o.optString("n")
+            val steps = o.optJSONArray("s")?.let { a -> (0 until a.length()).map { i -> a.optString(i) }.filter { x -> x.isNotBlank() } } ?: emptyList()
+            if (name.isBlank() || steps.isEmpty()) null else Macro(name, steps)
+        }
+    }
+
+    private fun writeMacros(list: List<Macro>) {
+        val array = JSONArray()
+        list.forEach { m ->
+            array.put(JSONObject().put("n", m.name).put("s", JSONArray().also { a -> m.steps.forEach { a.put(it) } }))
+        }
+        sp.edit().putString("macros", array.toString()).apply()
+    }
+
+    /** একই নামে থাকলে বদলে দেয়; সর্বোচ্চ ২০টা */
+    fun saveMacro(m: Macro) {
+        val key = BanglaBrain.norm(m.name)
+        val rest = macros().filter { BanglaBrain.norm(it.name) != key }
+        writeMacros((rest + Macro(m.name.trim().take(40), m.steps.map { it.take(120) }.take(8))).takeLast(20))
+    }
+
+    fun deleteMacro(name: String): Boolean {
+        val key = BanglaBrain.norm(name)
+        val now = macros()
+        val kept = now.filter { BanglaBrain.norm(it.name) != key }
+        if (kept.size == now.size) return false
+        writeMacros(kept)
+        return true
+    }
+
+    // ---------------- Auto / Ask, স্টাডি, ভেন্ট, গার্ডিয়ান ----------------
+
+    /** true (ডিফল্ট) = Ask: সংবেদনশীল কাজের আগে ডায়ালগ আর মুখে জিজ্ঞেস; false = Auto: কল/হোয়াটসঅ্যাপ সরাসরি */
+    var askMode: Boolean
+        get() = sp.getBoolean("ask_mode", true)
+        set(value) {
+            sp.edit().putBoolean("ask_mode", value).apply()
+            UiState.askMode = value
+        }
+
+    /** স্টাডি মোডের শেষ সময়; ০ = বন্ধ। সময় পেরোলে নিজে থেকে ০ ধরা হয় */
+    var studyEnd: Long
+        get() = sp.getLong("study_end", 0L).let { if (it <= System.currentTimeMillis()) 0L else it }
+        set(value) {
+            sp.edit().putLong("study_end", value).apply()
+            UiState.studyEnd = value
+        }
+
+    var ventMode: Boolean
+        get() = sp.getBoolean("vent_mode", false)
+        set(value) {
+            sp.edit().putBoolean("vent_mode", value).apply()
+            UiState.ventOn = value
+        }
+
+    /** ব্যাটারি/গরমের সতর্কতা চালু (ডিফল্ট চালু) */
+    var guardian: Boolean
+        get() = sp.getBoolean("guardian", true)
+        set(value) = sp.edit().putBoolean("guardian", value).apply()
+
+    /** স্টাডি মোডের রিমাইন্ডারের আইডি (০ = নেই) */
+    var studyReminderId: Int
+        get() = sp.getInt("study_reminder_id", 0)
+        set(value) = sp.edit().putInt("study_reminder_id", value).apply()
+
+    /** স্টাডি মোডে ডিস্টার্ব-করো-না আমরা চালিয়েছি কি না (বন্ধের সময় ফেরানোর জন্য) */
+    var studyDnd: Boolean
+        get() = sp.getBoolean("study_dnd", false)
+        set(value) = sp.edit().putBoolean("study_dnd", value).apply()
+
+    /** গ্রুপ/নোটিফিকেশনের মেসেজ (ঢাকা অবস্থায়) AI-কে সারাংশের জন্য পাঠানো। ডিফল্ট বন্ধ */
+    var notifToAi: Boolean
+        get() = sp.getBoolean("notif_to_ai", false)
+        set(value) = sp.edit().putBoolean("notif_to_ai", value).apply()
+
+    var lastGuardWarn: Long
+        get() = sp.getLong("last_guard_warn", 0L)
+        set(value) = sp.edit().putLong("last_guard_warn", value).apply()
+
     fun clearTasks(onlyDone: Boolean): Int {
         val now = tasks()
         val keep = if (onlyDone) now.filter { !it.done } else emptyList()
@@ -423,46 +554,6 @@ class Prefs(context: Context) {
             strokes, o.getInt("w"), o.getInt("h"),
             (0 until sig.length()).map { sig.getInt(it) }
         )
-    }
-
-    /** Auto mode executes supported commands directly; Ask mode requires confirmation for sensitive actions. */
-    var autoMode: Boolean
-        get() = sp.getBoolean("auto_mode", false)
-        set(value) {
-            sp.edit().putBoolean("auto_mode", value).apply()
-            UiState.autoMode = value
-        }
-
-    var studyMode: Boolean
-        get() = sp.getBoolean("study_mode", false)
-        set(value) {
-            sp.edit().putBoolean("study_mode", value).apply()
-            UiState.studyMode = value
-        }
-
-    var focusUntil: Long
-        get() = sp.getLong("focus_until", 0L)
-        set(value) = sp.edit().putLong("focus_until", value).apply()
-
-    /** Saved phrase-to-routine map for local voice macros. */
-    fun macros(): Map<String, String> {
-        val obj = try { JSONObject(sp.getString("voice_macros", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
-        val result = LinkedHashMap<String, String>()
-        val keys = obj.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            result[key] = obj.optString(key)
-        }
-        return result
-    }
-
-    fun saveMacro(phrase: String, routine: String) {
-        val cleanPhrase = BanglaBrain.norm(phrase).take(80)
-        val cleanRoutine = routine.trim().take(500)
-        if (cleanPhrase.isBlank() || cleanRoutine.isBlank()) return
-        val obj = try { JSONObject(sp.getString("voice_macros", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
-        obj.put(cleanPhrase, cleanRoutine)
-        sp.edit().putString("voice_macros", obj.toString()).apply()
     }
 
     companion object {

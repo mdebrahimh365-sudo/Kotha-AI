@@ -1,5 +1,13 @@
 package com.example.kothaai
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -10,6 +18,13 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.concurrent.atomic.AtomicBoolean
 import android.provider.ContactsContract
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -42,6 +57,103 @@ object PhoneTools {
         val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
         val temp = if (tenths == Int.MIN_VALUE) Float.NaN else tenths / 10f
         return Status(percent, plugged, networkName(context), temp)
+    }
+
+    // ---------------- রিমাইন্ডার, ব্রাইটনেস, DND, ক্লিপবোর্ড ----------------
+
+    private fun reminderIntent(context: Context, id: Int, text: String): PendingIntent =
+        PendingIntent.getBroadcast(
+            context, 7000 + id,
+            Intent(context, ReminderReceiver::class.java).putExtra("id", id).putExtra("text", text),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+    /** সময়মতো ReminderReceiver জাগাতে AlarmManager। সঠিক-সময়ের অনুমতি না থাকলে একটু দেরি হতে পারে */
+    fun scheduleReminder(context: Context, r: Reminder) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pi = reminderIntent(context, r.id, r.text)
+        try {
+            val exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.dueAt, pi)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.dueAt, pi)
+        } catch (e: SecurityException) {
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.dueAt, pi)
+            } catch (e2: Exception) {
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    fun cancelReminder(context: Context, r: Reminder) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        try {
+            am.cancel(reminderIntent(context, r.id, r.text))
+        } catch (e: Exception) {
+        }
+    }
+
+    /** ব্রাইটনেস বদলায়। অনুমতি না থাকলে বা ব্যর্থ হলে বাংলায় কারণ; সফল হলে null */
+    fun setBrightness(context: Context, req: BrightnessRequest): String? {
+        if (!Settings.System.canWrite(context)) {
+            return "ব্রাইটনেস বদলাতে \"সিস্টেম সেটিংস বদলানোর অনুমতি\" লাগবে। সেটিংসের পাতা খুলে দিচ্ছি, সেখানে কথা AI-কে অনুমতি দাও।"
+        }
+        return try {
+            val resolver = context.contentResolver
+            val now = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            val target = if (req.relative) now + req.percent * 255 / 100 else req.percent * 255 / 100
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, target.coerceIn(8, 255))
+            null
+        } catch (e: Exception) {
+            "ব্রাইটনেস বদলাতে পারলাম না।"
+        }
+    }
+
+    fun openWriteSettings(context: Context) {
+        AppLauncher.start(
+            context,
+            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))
+        )
+    }
+
+    fun dndAllowed(context: Context): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return nm.isNotificationPolicyAccessGranted
+    }
+
+    /** ডিস্টার্ব-করো-না চালু/বন্ধ (শুধু জরুরি আসবে)। অনুমতি না থাকলে কারণ; সফল হলে null */
+    fun setDnd(context: Context, on: Boolean): String? {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return "ডিস্টার্ব-করো-না বদলাতে পারলাম না।"
+        if (!nm.isNotificationPolicyAccessGranted) {
+            return "ডিস্টার্ব-করো-না বদলাতে \"ডিস্টার্ব করবে না\" অ্যাক্সেস লাগবে। সেটিংসের পাতা খুলে দিচ্ছি, সেখানে কথা AI-কে অনুমতি দাও।"
+        }
+        return try {
+            nm.setInterruptionFilter(
+                if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
+            )
+            null
+        } catch (e: Exception) {
+            "ডিস্টার্ব-করো-না বদলাতে পারলাম না।"
+        }
+    }
+
+    fun openDndSettings(context: Context) {
+        AppLauncher.start(context, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+    }
+
+    /**
+     * ক্লিপবোর্ডের লেখা। Android ১০+ এ অ্যাপ সামনে না থাকলে সিস্টেম পড়তে দেয় না, তখন null।
+     * শুধু ব্যবহারকারী "কপি করা লেখা…" বললেই ডাকা হয়।
+     */
+    fun readClipboard(context: Context): String? = try {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip
+        if (clip == null || clip.itemCount == 0) null
+        else clip.getItemAt(0).coerceToText(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.take(4000)
+    } catch (e: Exception) {
+        null
     }
 
     /** এখন ইন্টারনেট সংযোগ আছে কি না (সংযোগ থাকলেই true; সার্ভার সচল কি না দেখে না) */
@@ -287,6 +399,80 @@ object PhoneTools {
             if (tm.endCall()) null else "কল কাটা গেল না, হয়তো এখন কোনো কল চলছে না।"
         } catch (e: Exception) {
             "ফোনটা কল কাটতে দিল না।"
+        }
+    }
+}
+
+/**
+ * রিমাইন্ডারের সময় হলে জাগে: নোটিফিকেশন দেয়, আর কথা AI সার্ভিস চললে সেটা দিয়ে, নইলে একটা অল্পক্ষণের TTS দিয়ে বাংলায় বলে।
+ */
+class ReminderReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra("id", 0)
+        val text = intent.getStringExtra("text").orEmpty().ifBlank { "সময় হয়েছে" }
+        val prefs = Prefs(context)
+        prefs.removeReminder(id)
+        val line = BanglaBrain.reminderAlert(text, prefs.personality)
+        notifyUser(context, id, text)
+        val service = VoiceService.instance
+        if (service != null && service.announce(line)) return
+        speakAlone(context, line, prefs.voiceGender == Gender.MALE)
+    }
+
+    private fun notifyUser(context: Context, id: Int, text: String) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                NotificationChannel("kotha_reminder", "কথা AI রিমাইন্ডার", NotificationManager.IMPORTANCE_HIGH)
+            )
+            val open = PendingIntent.getActivity(
+                context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = Notification.Builder(context, "kotha_reminder")
+                .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                .setContentTitle("⏰ রিমাইন্ডার")
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(9000 + id, n)
+        } catch (e: Exception) {
+        }
+    }
+
+    /** সার্ভিস না চললে: ফোনের TTS দিয়ে একবার বলে নিজেকে বন্ধ করে (সর্বোচ্চ ১৫ সেকেন্ড) */
+    private fun speakAlone(context: Context, line: String, male: Boolean) {
+        val pending = goAsync()
+        val main = Handler(Looper.getMainLooper())
+        val finished = AtomicBoolean(false)
+        var tts: TextToSpeech? = null
+        fun finish() {
+            if (!finished.compareAndSet(false, true)) return
+            try {
+                tts?.shutdown()
+            } catch (e: Exception) {
+            }
+            pending.finish()
+        }
+        main.postDelayed({ finish() }, 15_000L)
+        tts = TextToSpeech(context.applicationContext) { status ->
+            val engine = tts
+            if (status != TextToSpeech.SUCCESS || engine == null) {
+                finish()
+                return@TextToSpeech
+            }
+            engine.language = Locale("bn", "BD")
+            engine.setPitch(if (male) 0.92f else 1.22f)
+            engine.setSpeechRate(0.98f)
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) = finish()
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) = finish()
+            })
+            engine.speak(line, TextToSpeech.QUEUE_FLUSH, null, "kotha-reminder")
         }
     }
 }

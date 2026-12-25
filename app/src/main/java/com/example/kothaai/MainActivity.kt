@@ -328,6 +328,15 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     val readNotifications = remember(refresh) { prefs.readNotifications }
     val screenToAi = remember(refresh) { prefs.screenToAi }
     val preferOffline = remember(refresh) { prefs.preferOffline }
+    val writeOk = remember(refresh) { Settings.System.canWrite(context) }
+    val dndOk = remember(refresh) { PhoneTools.dndAllowed(context) }
+
+    // অ্যাপ খুললে বাকি রিমাইন্ডারগুলো আবার অ্যালার্মে বসানো হয় (ফোন রিস্টার্ট বা অ্যাপ বন্ধের পরেও কাজ করবে)
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            prefs.reminders().forEach { PhoneTools.scheduleReminder(context, it) }
+        }
+    }
 
     fun ask(text: String) = commands.handle(text) { r ->
         voice.speak(r)
@@ -363,6 +372,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     fun onStop() {
         voice.stop()
         voice.cancelListening()
+        Commands.stopAll()
         VoiceService.instance?.interrupt()
         UiState.orb = OrbState.READY
     }
@@ -407,6 +417,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     fun onTerminate() {
         voice.stop()
         voice.cancelListening()
+        Commands.stopAll()
         VoiceService.instance?.interrupt()
         context.stopService(Intent(context, VoiceService::class.java))
         CameraVision.stop()
@@ -574,6 +585,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                             contactsOk = contactsOk, callOk = callOk, listenerOk = listenerOk,
                             readNotifications = readNotifications, screenToAi = screenToAi, preferOffline = preferOffline, city = city,
                             phoneOk = granted(context, Manifest.permission.READ_PHONE_STATE) && granted(context, Manifest.permission.ANSWER_PHONE_CALLS),
+                            writeOk = writeOk, dndOk = dndOk,
                             requestPermissions = { permissions.launch(it) },
                             onChanged = onChanged
                         )
@@ -581,7 +593,54 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                 }
             }
         }
+        // সংবেদনশীল কাজের আগে Allow / Deny (মুখে "হ্যাঁ"/"না" বললেও একই কাজ হয়)
+        val confirmReq = UiState.confirm
+        if (confirmReq != null) {
+            LaunchedEffect(confirmReq) {
+                delay(115_000L)
+                if (UiState.confirm === confirmReq) UiState.confirm = null
+            }
+            ConfirmDialog(
+                pal = pal,
+                req = confirmReq,
+                onAllow = {
+                    UiState.confirm = null
+                    ask("হ্যাঁ")
+                },
+                onDeny = {
+                    UiState.confirm = null
+                    ask("না")
+                }
+            )
+        }
     }
+}
+
+/** Allow / Deny ডায়ালগ */
+@Composable
+private fun ConfirmDialog(pal: Pal, req: ConfirmRequest, onAllow: () -> Unit, onDeny: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDeny,
+        containerColor = pal.card,
+        titleContentColor = pal.text,
+        textContentColor = pal.text,
+        title = { Text("🛡 ${req.title}", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(req.detail, fontSize = 15.sp)
+                Text("কথাও বলতে পারো: \"হ্যাঁ\" বা \"না\"", fontSize = 11.sp, color = pal.sub)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onAllow,
+                colors = ButtonDefaults.buttonColors(containerColor = pal.pink, contentColor = Color.White)
+            ) { Text("✔ Allow / হ্যাঁ") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDeny) { Text("✖ Deny / না") }
+        }
+    )
 }
 
 // ---------------- হোম (NOVA-স্টাইল ড্যাশবোর্ড) ----------------
@@ -975,6 +1034,15 @@ private fun CameraPanel(pal: Pal, onAnalyze: () -> Unit) {
 private fun TasksDialog(pal: Pal, prefs: Prefs, onClose: () -> Unit) {
     var text by remember { mutableStateOf("") }
     val tasks = UiState.tasks
+    val context = LocalContext.current
+    val reminders = UiState.reminders
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("📝 আজকের কাজ") },
@@ -996,6 +1064,23 @@ private fun TasksDialog(pal: Pal, prefs: Prefs, onClose: () -> Unit) {
                             color = if (t.done) pal.sub else pal.text
                         )
                     }
+                }
+                if (reminders.isNotEmpty()) {
+                    Text("⏰ রিমাইন্ডার", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.cyan)
+                    reminders.forEach { r ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                BanglaBrain.countdownLabel(r.dueAt - nowMs) + " পরে: " + r.text,
+                                Modifier.weight(1f), fontSize = 14.sp
+                            )
+                            TextButton(onClick = {
+                                PhoneTools.cancelReminder(context, r)
+                                prefs.removeReminder(r.id)
+                            }) { Text("মুছো") }
+                        }
+                    }
+                } else {
+                    Text("⏰ রিমাইন্ডার বসাতে বলো: \"আধা ঘণ্টা পর মনে করিয়ে দিও চা খেতে\"", fontSize = 11.sp, color = pal.sub)
                 }
                 OutlinedTextField(
                     value = text, onValueChange = { text = it },
@@ -1253,6 +1338,7 @@ private fun HomeTab(
                 Badge(statusText, if (UiState.orb == OrbState.READY) Color(0xFF00E676) else color, 9)
                 Badge(if (hasKey) "PRO" else "BASIC", if (hasKey) Color(0xFFFFD740) else pal.sub, 9)
                 if (UiState.pilot) Badge("PILOT", Color(0xFF7C4DFF), 9)
+                Badge(if (UiState.askMode) "ASK" else "AUTO", if (UiState.askMode) Color(0xFF00E676) else Color(0xFFFFB300), 9)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1275,16 +1361,6 @@ private fun HomeTab(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Pill("🧑 AVATAR MODE", pal.cyan, UiState.avatarOn, Modifier.weight(1f)) { onAvatarMode(true) }
         Pill("🔮 ORB MODE", pal.pink, !UiState.avatarOn, Modifier.weight(1f)) { onAvatarMode(false) }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Pill("🎵 MUSIC", pal.pink, false, Modifier.weight(1f)) { onSend("গান চালাও") }
-        Pill("📚 STUDY", pal.cyan, UiState.studyMode, Modifier.weight(1f)) { onSend("স্টাডি মোড চালু করো") }
-        Pill("💗 VENT", Color(0xFF7C4DFF), false, Modifier.weight(1f)) { onSend("আমার মন খারাপ, আমার সাথে কথা বলো") }
-        Pill("📷 PHOTO", Color(0xFFFFB300), CameraVision.running, Modifier.weight(1f), onCamera)
-    }
-    if (UiState.studyMode) {
-        Text("📚 FOCUS MODE • ${BanglaBrain.toBnDigits(((UiState.focusRemainingMs + 999L) / 60000L).toString())} মিনিট বাকি",
-            color = pal.cyan, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
 
     if (CameraVision.running || CameraVision.note.isNotBlank()) {
@@ -1328,6 +1404,33 @@ private fun HomeTab(
             MoodBadge(UiState.emotion, color)
             Text(UiState.persona.label, fontSize = 9.sp, color = pal.sub, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
         }
+    }
+
+    // ---- মোড বোতাম: Music / Study / Vent / Photo ----
+    val studyLeft = UiState.studyEnd - now.timeInMillis
+    val studyActive = UiState.studyEnd > 0L && studyLeft > 0L
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Pill("🎵 MUSIC", pal.pink, false, Modifier.weight(1f)) { onSend("মিউজিক মোড চালু করো") }
+        Pill(
+            if (studyActive) "📚 ${BanglaBrain.countdownLabel(studyLeft)}" else "📚 STUDY",
+            pal.cyan, studyActive, Modifier.weight(1f)
+        ) { onSend(if (studyActive) "স্টাডি মোড বন্ধ করো" else "স্টাডি মোড চালু করো") }
+        Pill("💬 VENT", Color(0xFF7C4DFF), UiState.ventOn, Modifier.weight(1f)) {
+            onSend(if (UiState.ventOn) "ভেন্ট মোড বন্ধ করো" else "ভেন্ট মোড চালু করো")
+        }
+        Pill("📸 PHOTO", Color(0xFFFFB300), false, Modifier.weight(1f)) { CameraActivity.open(context) }
+    }
+    if (studyActive) {
+        Text(
+            "📚 পড়ার সময় চলছে: বেশি বিরক্ত করবো না, উত্তর ছোট হবে। শেষ হলে বলবো।",
+            fontSize = 11.sp, color = pal.sub, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center
+        )
+    }
+    if (UiState.ventOn) {
+        Text(
+            "💬 ভেন্ট মোড: আমি শুধু শুনছি, উপদেশ দেবো না। মন হালকা হলে \"ভেন্ট মোড বন্ধ করো\" বলো।",
+            fontSize = 11.sp, color = pal.sub, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center
+        )
     }
 
     if (!micOk) {
@@ -1446,6 +1549,13 @@ private fun HomeTab(
                     }
                     if (tasks.size > 3) Text("আরও ${BanglaBrain.toBnDigits((tasks.size - 3).toString())}টা…", fontSize = 10.sp, color = pal.sub)
                 }
+                UiState.reminders.firstOrNull()?.let { r ->
+                    val left = r.dueAt - now.timeInMillis
+                    Text(
+                        "⏰ " + (if (left > 0L) "${BanglaBrain.countdownLabel(left)} পরে: " else "এখন: ") + r.text.take(40),
+                        fontSize = 12.sp, color = pal.cyan, maxLines = 2
+                    )
+                }
                 Text(
                     "🗒 নোট (${BanglaBrain.toBnDigits(UiState.noteCount.toString())}) →",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.cyan,
@@ -1506,6 +1616,29 @@ private fun MemoriesTab(pal: Pal, prefs: Prefs, memories: List<Teaching>, onChan
                     prefs.deleteMemory(m.question)
                     onChanged()
                 }) { Text("মুছো") }
+            }
+        }
+    }
+    Section(pal, "🔁 রুটিন (ভয়েস শর্টকাট)") {
+        var routines by remember(memories) { mutableStateOf(prefs.macros()) }
+        Text(
+            "বলে শেখাও: \"ঘুমানোর সময় রুটিন বানাও: ব্রাইটনেস ২০ করো, ডিস্টার্ব করো না চালু করো, শুভ রাত্রি বলো\"। " +
+                "পরে শুধু \"ঘুমানোর সময়\" বললেই সব চলবে। ইন্টারনেট লাগে না।",
+            fontSize = 12.sp, color = pal.sub
+        )
+        if (routines.isEmpty()) Text("এখনো কোনো রুটিন নেই।", color = pal.sub)
+        routines.forEach { m ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🔁 ${m.name}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    TextButton(onClick = {
+                        prefs.deleteMacro(m.name)
+                        routines = prefs.macros()
+                    }) { Text("মুছো") }
+                }
+                m.steps.forEachIndexed { i, step ->
+                    Text("${BanglaBrain.toBnDigits((i + 1).toString())}. $step", fontSize = 12.sp, color = pal.sub)
+                }
             }
         }
     }
@@ -1605,27 +1738,60 @@ private fun SettingsTab(
     preferOffline: Boolean,
     city: String,
     phoneOk: Boolean,
+    writeOk: Boolean,
+    dndOk: Boolean,
     requestPermissions: (Array<String>) -> Unit,
     onChanged: () -> Unit
 ) {
     val context = LocalContext.current
 
-    Section(pal, "🛡️ নিরাপত্তা ও অনুমোদন") {
-        var autoOn by remember { mutableStateOf(prefs.autoMode) }
+    Section(pal, "🛡 অনুমতি-মোড: Ask / Auto") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (autoOn) "AUTO MODE" else "ASK MODE", fontWeight = FontWeight.Bold)
-                Text(if (autoOn) "অনুমোদিত কমান্ড সরাসরি চলবে। সংবেদনশীল কাজের বিদ্যমান নিশ্চিতকরণ বহাল থাকবে।"
-                    else "সংবেদনশীল কাজের আগে আলাদা সম্মতি চাইবে।", fontSize = 12.sp, color = pal.sub)
-            }
-            Switch(checked = autoOn, onCheckedChange = {
-                autoOn = it
-                prefs.autoMode = it
+            Text(
+                if (UiState.askMode) "ASK: সংবেদনশীল কাজের আগে জিজ্ঞেস করবো" else "AUTO: কল ও হোয়াটসঅ্যাপ সরাসরি করবো",
+                Modifier.weight(1f), fontWeight = FontWeight.Bold
+            )
+            Switch(checked = UiState.askMode, onCheckedChange = {
+                prefs.askMode = it
                 onChanged()
             })
         }
-        Text("OTP, পাসওয়ার্ড, PIN ও ব্যাংক তথ্য বাইরের AI-তে পাঠানো এড়িয়ে চলা হয়। অটো মোডেও কল/মেসেজের নিরাপত্তা নিশ্চিতকরণ বন্ধ হয় না।",
-            fontSize = 11.sp, color = pal.sub)
+        Text(
+            "Ask মোডে (ডিফল্ট) হোয়াটসঅ্যাপ পাঠানো, কল করা, স্ক্রিন লক, ডেটা মোছা আর ফেসবুক পোস্টের আগে স্ক্রিনে Allow/Deny আসে আর মুখেও জিজ্ঞেস করি। " +
+                "Auto মোডেও ফেসবুক পোস্ট/স্টোরি আর ডেটা মোছার আগে নিশ্চিত করে নিই। " +
+                "ওটিপি, পাসওয়ার্ড, কার্ড ও অ্যাকাউন্ট নম্বর AI-কে পাঠানোর আগে ঢেকে ফেলি।",
+            fontSize = 12.sp, color = pal.sub
+        )
+        var guardOn by remember { mutableStateOf(prefs.guardian) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("ব্যাটারি ও গরম পাহারা (১৫%-এর নিচে বা ফোন গরম হলে জানাবো)", Modifier.weight(1f), fontSize = 14.sp)
+            Switch(checked = guardOn, onCheckedChange = {
+                guardOn = it
+                prefs.guardian = it
+                onChanged()
+            })
+        }
+        var notifAi by remember { mutableStateOf(prefs.notifToAi) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("গ্রুপ মেসেজের সারাংশ AI দিয়ে বানাও", Modifier.weight(1f), fontSize = 14.sp)
+            Switch(checked = notifAi, onCheckedChange = {
+                notifAi = it
+                prefs.notifToAi = it
+                onChanged()
+            })
+        }
+        Text(
+            "বন্ধ থাকলে (ডিফল্ট) গ্রুপের মেসেজ ফোনের বাইরে যায় না, সারাংশ ফোনেই হয়। চালু করলে মেসেজ থেকে ওটিপি/নম্বর ঢেকে Gemini-কে যায়। " +
+                "নোটিফিকেশনের মেসেজ শুধু অ্যাপ চলা পর্যন্ত মেমোরিতে থাকে, সেভ হয় না।",
+            fontSize = 12.sp, color = pal.sub
+        )
+        OutlinedButton(onClick = { PhoneTools.openWriteSettings(context) }) {
+            Text((if (writeOk) "✔ " else "") + "ব্রাইটনেস বদলানোর অনুমতি")
+        }
+        OutlinedButton(onClick = { PhoneTools.openDndSettings(context) }) {
+            Text((if (dndOk) "✔ " else "") + "ডিস্টার্ব-করো-না অ্যাক্সেস (স্টাডি/রুটিন)")
+        }
+        Text("এই দুই অনুমতি ছাড়া ব্রাইটনেস আর DND-র রুটিন-ধাপ কাজ করবে না; কথা সেটা বলে দেবে।", fontSize = 12.sp, color = pal.sub)
     }
 
     Section(pal, "🎨 থিম ও ভাষা") {
@@ -1802,7 +1968,8 @@ private fun SettingsTab(
         }) { Text((if (listenerOk) "✔ " else "") + "নোটিফিকেশন অ্যাক্সেস দাও") }
         Text(
             "বাবল চালু থাকলে আর কথোপকথন না চললে শুধু তখনই পড়ে। ওটিপি, কোড, গোপন আর চলমান নোটিফিকেশন বাদ। " +
-                "অন্যের সামনে হলে বন্ধ রেখো, কারণ উচ্চস্বরে পড়া হয়। এটা শুধু পড়ে, নিজে উত্তর পাঠায় না।",
+                "অন্যের সামনে হলে বন্ধ রেখো, কারণ উচ্চস্বরে পড়া হয়। এটা শুধু পড়ে, নিজে উত্তর পাঠায় না। " +
+                "গ্রুপ সারাংশ আর কলারের নাম বলার জন্য মেসেজ ও কলারের নাম মেমোরিতে জমা রাখে (সর্বোচ্চ ১২০টা, সেভ হয় না); ব্যাংক ও পাসওয়ার্ড অ্যাপ বাদ।",
             fontSize = 12.sp, color = pal.sub
         )
     }
@@ -1836,7 +2003,7 @@ private fun SettingsTab(
         }
         Text(
             "চালু থাকলে নোটিফিকেশন নিজে থেকে পড়ে, ফোনে কল এলে জানায় (বাবল চালু থাকা লাগবে), আর বাকি কাজের কথা মনে করায়। " +
-                "\"কল ধরো\" বা \"কল কেটে দাও\" বললে কল ধরে বা কাটে। কলারের নাম বলা যায় না। রাত ১১টা থেকে সকাল ৭টা চুপ থাকে।",
+                "\"কল ধরো\" বা \"কল কেটে দাও\" বললে কল ধরে বা কাটে। কলারের নাম নোটিফিকেশন থেকে পেলে বলি (নোটিফিকেশন অ্যাক্সেস লাগে), নইলে শুধু কল আসছে বলি। রাত ১১টা থেকে সকাল ৭টা চুপ থাকে।",
             fontSize = 12.sp, color = pal.sub
         )
         OutlinedButton(onClick = {

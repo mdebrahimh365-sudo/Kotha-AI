@@ -9,9 +9,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.animation.ValueAnimator
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
+import android.graphics.RectF
+import android.view.animation.LinearInterpolator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -51,6 +54,7 @@ class KothaAccessibilityService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var overlay: View? = null
     private var busy = false
+    private var highlight: View? = null
 
     override fun onServiceConnected() {
         instance = this
@@ -63,6 +67,7 @@ class KothaAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        removeHighlight()
         removeOverlay()
         instance = null
         super.onDestroy()
@@ -494,6 +499,132 @@ class KothaAccessibilityService : AccessibilityService() {
     // ---------------- অপেক্ষা করে খোঁজা ----------------
 
     fun isBusy() = busy
+
+    /**
+     * STOP / Take-Over: চলমান সব স্বয়ংক্রিয় ধাপ (হোয়াটসঅ্যাপ, টাইপ, ক্লিক, স্ক্রল, রেকর্ডার, হাইলাইট) এখনই বাতিল।
+     * বাকি থাকা কলব্যাক আর ডাকা হয় না, তাই এই কাজের "শেষ" উত্তর আসবে না।
+     */
+    fun cancelAutomation() {
+        main.removeCallbacksAndMessages(null)
+        busy = false
+        removeHighlight()
+        if (overlay != null) removeOverlay()
+    }
+
+    // ---------------- স্ক্রিন-গাইড: বোতাম হাইলাইট ----------------
+
+    /** স্ক্রিনে ক্লিক-করা-যায় এমন বোতাম/লেখার নাম (পাসওয়ার্ড, টাইপের ঘর বাদ), সর্বোচ্চ ৬০টা। AI-কে দেওয়ার আগে Commands ঢেকে নেয় */
+    fun clickableLabels(limit: Int = 60): List<String> {
+        val out = LinkedHashSet<String>()
+        for (n in walk()) {
+            if (!n.isVisibleToUser || n.isPassword || n.isEditable) continue
+            if (!(n.isClickable || hasClickableAncestor(n))) continue
+            val label = (n.text ?: n.contentDescription)?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+            if (label.length in 2..40) out.add(label)
+            if (out.size >= limit) break
+        }
+        return out.toList()
+    }
+
+    /**
+     * query-র সাথে মেলে এমন বোতাম/লেখার চারপাশে কয়েক সেকেন্ডের জন্য স্পন্দিত রিং আঁকে (ক্লিক করে না)।
+     * ওভারলে ছোঁয়া আটকায় না, তাই ব্যবহারকারী নিজেই চাপতে পারে। পাওয়া গেলে ঠিক লেখাটা ফেরত, নইলে null।
+     */
+    fun highlightTarget(query: String): String? {
+        if (currentPackage() == packageName) return null
+        val hit = findHits(query).firstOrNull() ?: return null
+        val rect = Rect(bounds(clickContainer(hit.node) ?: hit.node))
+        if (rect.isEmpty) return null
+        showRing(rect)
+        return BanglaBrain.shortTitle(hit.text)
+    }
+
+    private fun showRing(r: Rect) {
+        removeHighlight()
+        val view = RingView(this, RectF(r))
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        if (Build.VERSION.SDK_INT >= 28) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= 30) params.fitInsetsTypes = 0
+        try {
+            windowManager.addView(view, params)
+            highlight = view
+            main.postDelayed({ removeHighlight() }, 7000)
+        } catch (e: Exception) {
+            highlight = null
+        }
+    }
+
+    private fun removeHighlight() {
+        val v = highlight ?: return
+        highlight = null
+        (v as? RingView)?.stop()
+        try {
+            windowManager.removeView(v)
+        } catch (e: Exception) {
+        }
+    }
+
+    /** স্পন্দিত গোলাপি রিং; ছোঁয়া নেয় না */
+    private class RingView(context: Context, private val target: RectF) : View(context) {
+        private var phase = 0f
+        private val density = resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f * density
+        }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1100
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            animator.start()
+        }
+
+        fun stop() {
+            animator.cancel()
+        }
+
+        override fun onDetachedFromWindow() {
+            animator.cancel()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val grow = (6f + 14f * phase) * density
+            val alpha = (255 * (1f - phase * 0.7f)).toInt()
+            val rr = RectF(target.left - grow, target.top - grow, target.right + grow, target.bottom + grow)
+            val corner = 18f * density
+            fill.color = Color.argb(40, 233, 30, 140)
+            canvas.drawRoundRect(RectF(target.left - 4 * density, target.top - 4 * density, target.right + 4 * density, target.bottom + 4 * density), corner, corner, fill)
+            paint.color = Color.argb(alpha, 233, 30, 140)
+            canvas.drawRoundRect(rr, corner + grow * 0.5f, corner + grow * 0.5f, paint)
+            paint.color = Color.argb(255, 255, 255, 255)
+            val inner = RectF(target.left - 4 * density, target.top - 4 * density, target.right + 4 * density, target.bottom + 4 * density)
+            paint.strokeWidth = 2f * density
+            canvas.drawRoundRect(inner, corner, corner, paint)
+            paint.strokeWidth = 4f * density
+        }
+    }
 
     fun foregroundPackage(): String? = currentPackage()
 

@@ -188,6 +188,47 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         waiting.clear()
     }
 
+    private val spokenNumbers = listOf(
+        "শূন্য", "এক", "দুই", "তিন", "চার", "পাঁচ", "ছয়", "সাত", "আট", "নয়",
+        "দশ", "এগারো", "বারো", "তেরো", "চৌদ্দ", "পনেরো", "ষোলো", "সতেরো", "আঠারো", "উনিশ",
+        "বিশ", "একুশ", "বাইশ", "তেইশ", "চব্বিশ", "পঁচিশ", "ছাব্বিশ", "সাতাশ", "আটাশ", "ঊনত্রিশ",
+        "ত্রিশ", "একত্রিশ", "বত্রিশ", "তেত্রিশ", "চৌত্রিশ", "পঁয়ত্রিশ", "ছত্রিশ", "সাঁইত্রিশ", "আটত্রিশ", "ঊনচল্লিশ",
+        "চল্লিশ", "একচল্লিশ", "বিয়াল্লিশ", "তেতাল্লিশ", "চুয়াল্লিশ", "পঁয়তাল্লিশ", "ছেচল্লিশ", "সাতচল্লিশ", "আটচল্লিশ", "ঊনপঞ্চাশ",
+        "পঞ্চাশ", "একান্ন", "বায়ান্ন", "তিপ্পান্ন", "চুয়ান্ন", "পঞ্চান্ন", "ছাপ্পান্ন", "সাতান্ন", "আটান্ন", "ঊনষাট",
+        "ষাট", "একষট্টি", "বাষট্টি", "তেষট্টি", "চৌষট্টি", "পঁয়ষট্টি", "ছেষট্টি", "সাতষট্টি", "আটষট্টি", "ঊনসত্তর",
+        "সত্তর", "একাত্তর", "বাহাত্তর", "তিয়াত্তর", "চুয়াত্তর", "পঁচাত্তর", "ছিয়াত্তর", "সাতাত্তর", "আটাত্তর", "ঊনআশি",
+        "আশি", "একাশি", "বিরাশি", "তিরাশি", "চুরাশি", "পঁচাশি", "ছিয়াশি", "সাতাশি", "আটাশি", "ঊননব্বই",
+        "নব্বই", "একানব্বই", "বিরানব্বই", "তিরানব্বই", "চুরানব্বই", "পঁচানব্বই", "ছিয়ানব্বই", "সাতানব্বই", "আটানব্বই", "নিরানব্বই"
+    )
+
+    private fun naturalSpeech(input: String): String {
+        var text = input
+        val time = Regex("(?i)([0-9০-৯]{1,2}):([0-9০-৯]{2})\\s*(AM|PM)")
+        text = time.replace(text) { m ->
+            val h = BanglaBrain.toAsciiDigits(m.groupValues[1]).toIntOrNull() ?: 0
+            val minute = BanglaBrain.toAsciiDigits(m.groupValues[2]).toIntOrNull() ?: 0
+            val isAm = m.groupValues[3].equals("AM", true)
+            val period = when {
+                isAm && h == 12 -> "রাত"
+                isAm -> "সকাল"
+                h == 12 -> "দুপুর"
+                h in 1..4 -> "দুপুর"
+                h in 5..6 -> "বিকেল"
+                else -> "রাত"
+            }
+            val hourText = spokenNumbers.getOrElse((h % 12).let { if (it == 0) 12 else it }) { m.groupValues[1] }
+            val minuteText = if (minute == 0) "" else " " + spokenNumbers.getOrElse(minute) { BanglaBrain.toBnDigits(minute.toString()) }
+            "$period $hourTextটা$minuteText"
+        }
+        val temp = Regex("([0-9০-৯]{1,3})\\s*°\\s*C", RegexOption.IGNORE_CASE)
+        text = temp.replace(text) { m ->
+            val n = BanglaBrain.toAsciiDigits(m.groupValues[1]).toIntOrNull()
+            val spoken = if (n != null && n in spokenNumbers.indices) spokenNumbers[n] else m.groupValues[1]
+            "$spoken ডিগ্রি সেলসিয়াস"
+        }
+        return text
+    }
+
     /** onDone শুধু বলা শেষ হলে চলে; থামানো বা বদলে দেওয়া হলে চলে না */
     fun speak(reply: Reply, onDone: (() -> Unit)? = null) {
         UiState.emotion = reply.emotion
@@ -218,14 +259,14 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             if (gender == Gender.FEMALE) maleNoticeGiven = false
         }
         val persona = prefs.personality
-        var spoken = normalizeForSpeech(reply.text.take(3500))
+        var spoken = naturalSpeech(reply.text.take(3500))
         val male = gender == Gender.MALE
         var basePitch: Float
         var baseRate: Float
         if (male) {
             // আবেগের ওঠানামা ছোট রেখে ছেলের গলার পিচ; আসল পুরুষ কণ্ঠ না থাকলে আরও নিচে
-            val swing = (reply.emotion.pitch - 1.29f) * 0.8f + persona.pitchShift
-            basePitch = if (maleReal) 0.98f + swing else 0.82f + swing
+            val swing = (reply.emotion.pitch - 1.24f) * 0.8f + persona.pitchShift
+            basePitch = 0.93f + swing
             baseRate = reply.emotion.rate + persona.rateShift - 0.02f
             if (!maleReal && !maleNoticeGiven) {
                 maleNoticeGiven = true
@@ -239,42 +280,25 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         // বাক্য ধরে সুর বদল: প্রশ্নে সুর একটু ওঠে, বিস্ময়ে জোর, শেষ বাক্যে সুর নামে, ছোট বাক্য একটু ধীরে। রোবটের মতো একটানা নয়
         val chunks = sentences(spoken)
         var failed = false
+        var lastPitch = -1f
         chunks.forEachIndexed { i, chunk ->
             val (dp, dr) = prosody(chunk, i, chunks.size)
-            if (male) {
-                val p = if (maleReal) (basePitch + dp).coerceIn(0.85f, 1.0f) else (basePitch + dp).coerceIn(0.85f, 1.0f)
-                tts.setPitch(p)
-                tts.setSpeechRate((baseRate + dr).coerceIn(0.92f, 1.08f))
+            // কণ্ঠ স্বাভাবিক রাখতে: মেয়ে ১.১২–১.৩০, ছেলে ০.৮৬–১.০; গতি ০.৯২–১.০৮
+            var p = if (male) {
+                (basePitch + dp).coerceIn(0.86f, 1.0f)
             } else {
-                // নারী কণ্ঠ প্রাকৃতিক সীমা ১.১০–১.৩০ এর ভেতরে
-                tts.setPitch((basePitch + dp).coerceIn(1.10f, 1.30f))
-                tts.setSpeechRate((baseRate + dr).coerceIn(0.92f, 1.08f))
+                (basePitch + dp).coerceIn(1.12f, 1.30f)
             }
+            // পাশাপাশি দুই বাক্যের মাঝে পিচ হঠাৎ লাফায় না: প্রতিবার সর্বোচ্চ ০.০৩ বদল
+            if (lastPitch > 0f) p = (lastPitch + (p - lastPitch).coerceIn(-0.03f, 0.03f))
+            lastPitch = p
+            tts.setPitch(p)
+            tts.setSpeechRate((baseRate + dr).coerceIn(0.92f, 1.08f))
             val cid = if (i == chunks.lastIndex) id else "$id-$i"
             val r = tts.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), cid)
             if (r != TextToSpeech.SUCCESS) failed = true
         }
         if (failed) finished(id, true)
-    }
-
-
-    /** TTS-এর জন্য প্রচলিত সংখ্যা, তাপমাত্রা ও AM/PM-কে স্বাভাবিক বাংলা উচ্চারণে রূপ দেয়। */
-    private fun normalizeForSpeech(source: String): String {
-        var text = source
-        text = text.replace(Regex("(?i)(\\d{1,2}):(\\d{2})\\s*(AM|PM)")) { m ->
-            val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
-            val minute = m.groupValues[2].toIntOrNull() ?: return@replace m.value
-            val period = m.groupValues[3].uppercase(Locale.ROOT)
-            val hourBn = BanglaBrain.spokenNumber(h)
-            val minBn = BanglaBrain.spokenNumber(minute)
-            val periodBn = if (period == "AM") "সকাল" else "বিকেল"
-            "$periodBn $hourBnটা" + if (minute == 0) "" else " $minBn"
-        }
-        text = text.replace(Regex("(?<![\\p{L}\\d])([0-9০-৯]+)\\s*°\\s*C", RegexOption.IGNORE_CASE)) { m ->
-            val n = BanglaBrain.toAsciiDigits(m.groupValues[1]).toIntOrNull()
-            "${if (n != null) BanglaBrain.spokenNumber(n) else m.groupValues[1]} ডিগ্রি সেলসিয়াস"
-        }
-        return text
     }
 
     /** লম্বা উত্তর বাক্যে ভাগ (সর্বোচ্চ ১২ ভাগ); খুব ছোট টুকরো আগেরটার সাথে জোড়া */

@@ -18,12 +18,12 @@ enum class Persona(val label: String, val pitchShift: Float, val rateShift: Floa
 
 /** কথার আবেগ: মুখের ইমোজি, কণ্ঠের পিচ আর গতি */
 enum class Emotion(val emoji: String, val pitch: Float, val rate: Float) {
-    NORMAL("🙂", 1.29f, 1.00f),
-    HAPPY("😄", 1.34f, 1.03f),
-    SAD("😢", 1.26f, 0.96f),
-    ANGRY("😤", 1.27f, 1.02f),
-    AFFECTIONATE("🥰", 1.31f, 0.97f),
-    FAREWELL("👋", 1.28f, 0.96f)
+    NORMAL("🙂", 1.24f, 1.00f),
+    HAPPY("😄", 1.29f, 1.04f),
+    SAD("😢", 1.17f, 0.95f),
+    ANGRY("😤", 1.20f, 1.03f),
+    AFFECTIONATE("🥰", 1.26f, 0.97f),
+    FAREWELL("👋", 1.21f, 0.96f)
 }
 
 /** উত্তর বলা শেষে কী হবে: আবার শোনা, কাজ শেষ হওয়ার অপেক্ষা, নাকি স্ট্যান্ডবাই */
@@ -107,6 +107,48 @@ data class AlarmRequest(
     val assumed: Boolean = false
 )
 
+// ---------------- রাউন্ড ১৪: রিমাইন্ডার, মোড, রুটিন, গাইড, ব্রিফিং ----------------
+
+/** সময় ধরে মনে করানো: seconds সেকেন্ড পর text বলবে */
+sealed class ReminderCommand {
+    data class Add(val seconds: Int, val text: String) : ReminderCommand()
+    object ListAll : ReminderCommand()
+    object ClearAll : ReminderCommand()
+}
+
+data class Reminder(val id: Int, val text: String, val dueAt: Long)
+
+/** ড্যাশবোর্ডের/মুখের মোড */
+enum class ModeCmd { STUDY_ON, STUDY_OFF, VENT_ON, VENT_OFF, MUSIC, PHOTO }
+
+/** একটা কথায় একাধিক ধাপ: name বললে steps একে একে চলে */
+data class Macro(val name: String, val steps: List<String>)
+
+sealed class MacroCommand {
+    data class Teach(val macro: Macro) : MacroCommand()
+    data class Delete(val name: String) : MacroCommand()
+    object ListAll : MacroCommand()
+    /** শেখানোর চেষ্টা কিন্তু ফরম্যাট ঠিক নয় */
+    object Malformed : MacroCommand()
+}
+
+/** স্ক্রিনে কোন বোতাম/লেখা হাইলাইট করবো: target খালি হলে স্ক্রিনের তালিকা দেখে AI বাছবে (goal = কাজের বিবরণ) */
+data class GuideRequest(val target: String, val goal: String)
+
+enum class ClipAction { EXPLAIN, SHORTEN, READ }
+
+data class BrightnessRequest(val percent: Int, val relative: Boolean)
+
+/** নোটিফিকেশনের একটা মেসেজ (শুধু মেমোরিতে, ফোনের বাইরে যায় না) */
+data class NotifMsg(
+    val app: String,
+    val conversation: String,
+    val sender: String,
+    val text: String,
+    val time: Long,
+    val group: Boolean
+)
+
 /** Android ছাড়া চলে এমন সব ভাষা-বোঝার লজিক */
 object BanglaBrain {
 
@@ -120,6 +162,20 @@ object BanglaBrain {
         s = s.replace(Regex("(?<![0-9০-৯])\\.|\\.(?![0-9০-৯])"), " ")
         s = s.replace(Regex("[।,?!\"'“”‘’:;()\\[\\]]"), " ")
         return s.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /**
+     * কথ্য বাংলা/ASR-এর বাড়তি ভরাট শব্দ সরিয়ে intent matching-এর জন্য স্থিতিশীল টেক্সট।
+     * মূল input অপরিবর্তিত থাকে—নাম বা মেসেজের body পার্স করতে এটি ব্যবহার করা যাবে না।
+     */
+    fun intentText(input: String): String {
+        var value = norm(input)
+        val fillers = listOf("দয়া করে", "দয়া করে", "প্লিজ", "please", "হুম", "হুমম",
+            "আরে", "একটু", "তুমি", "এখন", "ওই", "এই", "বস", "কথা", "আমাকে", "আচ্ছা")
+        fillers.forEach { word ->
+            value = Regex("(^| )" + Regex.escape(norm(word)) + "(?= |$)").replace(value) { it.groupValues[1] }
+        }
+        return value.replace(Regex("\\s+"), " ").trim()
     }
 
     /** regex-এর চিহ্ন অক্ষত রেখে শুধু বাংলা অক্ষর NFC করা হয় */
@@ -171,11 +227,6 @@ object BanglaBrain {
         )
         aliases.forEach { (k, v) -> put(norm(k), v) }
     }
-
-    /** TTS-এ ০–৯৯ সংখ্যার স্বাভাবিক বাংলা উচ্চারণ; বড় সংখ্যায় বাংলা অঙ্ক রাখা হয়। */
-    fun spokenNumber(value: Int): String =
-        if (value in 0..99) zeroToNinetyNine.trim().split(Regex("\\s+"))[value]
-        else toBnDigits(value.toString())
 
     private val scales: Map<String, Long> = mapOf(
         "শ" to 100L, "শো" to 100L, "শত" to 100L, "hundred" to 100L,
@@ -931,8 +982,8 @@ object BanglaBrain {
 
     private val farewells = listOf(
         "এখন যেতে পারো", "তুমি যেতে পারো", "আজকের মতো আসি", "আজকের মত আসি", "পরে কথা হবে",
-        "আল্লাহ হাফেজ", "খোদা হাফেজ", "শুভ রাত্রি", "বাই বাই", "থেমে যাও", "বিদায়", "বিদায়", "টাটা",
-        "থামো", "থামুন", "চুপ করো", "চুপ থাকো", "এখন যাও", "পরে কথা হবে", "goodbye", "bye", "stop"
+        "আল্লাহ হাফেজ", "খোদা হাফেজ", "শুভ রাত্রি", "বাই বাই", "থেমে যাও", "বিদায়", "টাটা",
+        "থামো", "থামুন", "বাই", "goodbye", "bye", "stop"
     )
 
     private val farewellFillers = ("কথা আচ্ছা ঠিক আছে এখন তাহলে বস তুমি আমি ওকে ok okay " +
@@ -1025,7 +1076,6 @@ object BanglaBrain {
         val patterns = listOf(
             "^(?:একটা )?(.+?)\\s*(?:নম্বরে|নাম্বারে|নম্বর এ|নাম্বার এ)\\s+(?:একটা )?$CALL_VERB$",
             "^(?:একটা )?(.+?)\\s*কে\\s+(?:একটা )?$CALL_VERB$",
-            "^(?:একটা )?(.+?)\\s*এর সাথে (?:একটু )?(?:কথা বলবো|কথা বলব|কথা বলতে চাই|কথা বলি)$",
             "^$CALL_VERB\\s+(.+)$"
         )
         for (p in patterns) {
@@ -1086,8 +1136,8 @@ object BanglaBrain {
             return contains(
                 t, "দেখতে পাচ্ছ", "দেখতে পারছ", "দেখতে পাও", "দেখতে পারো", "দেখতে পায়", "দেখছ",
                 "দেখা যাচ্ছে", "দেখা যায়", "কী আছে", "কি আছে", "কী কী আছে", "কি কি আছে",
-                "কী দেখ", "কি দেখ", "দেখে বলো", "দেখে বল", "একটু দেখে বল", "স্ক্রিনটা দেখে",
-                "স্ক্রিনে কী", "স্ক্রিনে কি", "পর্দায় কী", "পর্দায় কি", "see", "on the screen", "on my screen", "on screen", "showing"
+                "কী দেখ", "কি দেখ", "স্ক্রিনে কী", "স্ক্রিনে কি", "পর্দায় কী", "পর্দায় কি",
+                "see", "on the screen", "on my screen", "on screen", "showing"
             )
         }
         // স্ক্রিন শব্দ ছাড়া: "কী দেখা যাচ্ছে", "তুমি কি দেখতে পাচ্ছো", "দেখছো"
@@ -1095,7 +1145,7 @@ object BanglaBrain {
         if (contains(t, "স্ক্রিনশট", "স্ক্রীনশট", "screenshot")) return false
         if (contains(
                 t, "কী দেখা যাচ্ছে", "কি দেখা যাচ্ছে", "কী দেখতে পাচ্ছ", "কি দেখতে পাচ্ছ",
-                "কী দেখতে পারছ", "কি দেখতে পারছ", "কী দেখছ", "কি দেখছ", "স্ক্রিনটা দেখে বলো", "পর্দাটা দেখে বলো"
+                "কী দেখতে পারছ", "কি দেখতে পারছ", "কী দেখছ", "কি দেখছ"
             )
         ) return true
         return words.size <= 4 && has(t, *seeingPhrases.toTypedArray())
@@ -2112,15 +2162,19 @@ object BanglaBrain {
 
     /** "এই চ্যাটে শেষ মেসেজে কী লেখা?", "এই পাতার সারাংশ বলো", "স্ক্রিন দেখে বলো এখানে দাম কত" */
     fun isScreenAsk(text: String): Boolean {
-        val t = norm(text)
+        val t = intentText(text)
         if (contains(t, "স্ক্রিনশট", "স্ক্রীনশট", "screenshot")) return false
+        if (contains(t, "স্ক্রিনে কী আছে", "স্ক্রিন দেখতে পাচ্ছো", "পর্দায় কী দেখা যাচ্ছে",
+                "পর্দায় কী দেখা যাচ্ছে", "কোন অ্যাপে আছি", "স্ক্রিনটা দেখে বলো",
+                "স্ক্রিনে কি আছে", "কোন অ্যাপ চালু আছে")) return true
         val words = t.split(" ").filter { it.isNotEmpty() }
-        if (words.size < 3 || words.size > 30) return false
+        if (words.size < 2 || words.size > 30) return false
         val ref = words.any { it.replace('ী', 'ি').replace('ূ', 'ু') in screenWords } ||
             contains(
                 t, "এই পাতা", "এই পেজ", "এই চ্যাট", "এই মেসেজ", "এই লেখা", "এই আর্টিকেল", "এই পোস্ট",
                 "এই খবর", "এই অ্যাপে", "এই ভিডিওর", "এখানে কী", "এখানে কি", "এখানে কত", "এখানে কে",
-                "শেষ মেসেজ", "সর্বশেষ মেসেজ", "সামনে কী", "সামনে কি", "দেখে বলো", "দেখে উত্তর", "দেখে বুঝিয়ে"
+                "শেষ মেসেজ", "সর্বশেষ মেসেজ", "সামনে কী", "সামনে কি", "দেখে বলো", "দেখে উত্তর", "দেখে বুঝিয়ে",
+                "স্ক্রিনটা", "পর্দা", "কোন অ্যাপে", "কী দেখা যাচ্ছে", "কি দেখা যাচ্ছে"
             )
         if (!ref) return false
         return words.any { it in askWords } || contains(t, "দেখে বলো", "দেখে উত্তর", "দেখে বুঝিয়ে")
@@ -2294,18 +2348,18 @@ object BanglaBrain {
 
     /** true = জ্বালাও, false = নেভাও, null = টর্চের কথা নয় */
     fun parseTorch(text: String): Boolean? {
-        val ignored = setOf("হুম", "হুঁ", "আরে", "একটু", "দয়া", "দয়া", "করে", "প্লিজ", "তুমি", "এখন", "ওই", "এই", "বস", "কথা", "আমাকে")
-        val t = intentNorm(text).split(" ").filter { it !in ignored }.joinToString(" ")
-        val torchMention = contains(t, "টর্চ", "ফ্ল্যাশলাইট", "ফ্লাশলাইট", "ফ্ল্যাশ লাইট", "ফ্লাশ লাইট", "flashlight", "torch", "ফ্ল্যাশ")
-        val ambientLightRequest = contains(t, "অন্ধকার লাগছে", "অন্ধকার", "আলো দাও", "একটু আলো", "লাইট অন", "লাইট জ্বালাও", "লাইট চালু", "আলো জ্বালাও")
-        if (!torchMention && !ambientLightRequest) return null
-        if (contains(t, "টর্চার")) return null
-        val off = contains(t, "নিভাও", "নিভিয়ে", "নেভাও", "নিভান", "বন্ধ", "নেভাও") || has(t, "অফ", "off")
-        val on = contains(t, "জ্বালাও", "জ্বালিয়ে", "জ্বালান", "জালাও", "চালু", "চালাও", "লাগাও", "আলো দাও", "দাও") ||
-            has(t, "অন", "on", "ধরো")
+        val t = norm(text)
+        val lightMention = contains(t, "টর্চ", "ফ্ল্যাশলাইট", "ফ্লাশলাইট", "ফ্ল্যাশ লাইট",
+            "ফ্লাশ লাইট", "flashlight", "torch", "লাইট", "আলো")
+        if (!lightMention || contains(t, "টর্চার")) return null
+        val off = contains(t, "নিভাও", "নিভিয়ে", "নেভাও", "নিভান", "বন্ধ", "অন্ধকার করো") ||
+            has(t, "অফ", "off")
+        val on = contains(t, "জ্বালাও", "জ্বালিয়ে", "জ্বালান", "জালাও", "চালু", "চালাও",
+            "লাগাও", "আলো দাও", "আলো জ্বালো", "অন্ধকার লাগছে") ||
+            has(t, "অন", "on", "দাও", "ধরো")
         return when {
             off -> false
-            on || ambientLightRequest -> true
+            on -> true
             else -> null
         }
     }
@@ -2776,7 +2830,8 @@ object BanglaBrain {
         // "তুমি কি ঘুমাও?" ধরনের প্রশ্ন ধরা এড়াতে এই ছোট শব্দগুলো শুধু পুরো কথা হলেই
         return t in setOf(
             "চুপ", "চুপ করো", "চুপ থাকো", "এখন চুপ করো", "এখন চুপ থাকো", "ঘুমাও", "এবার ঘুমাও", "এখন ঘুমাও",
-            "কথা চুপ করো", "কথা চুপ", "কথা ঘুমাও"
+            "কথা চুপ করো", "কথা চুপ", "কথা ঘুমাও", "বিদায়", "বিদায়", "থামো",
+            "চুপ করো", "এখন যাও", "পরে কথা হবে", "আবার কথা হবে", "যাও"
         )
     }
 
@@ -2837,4 +2892,397 @@ object BanglaBrain {
         ).random(),
         Emotion.SAD
     )
+
+    // ---------------- রাউন্ড ১৪ ----------------
+
+    private val reminderVerbs = listOf(
+        "মনে করিয়ে", "মনে করাও", "মনে করাবে", "মনে করিও", "রিমাইন্ডার", "রিমাইণ্ডার", "reminder", "remind"
+    )
+
+    private val reminderUnits = listOf("সেকেন্ড", "মিনিট", "ঘণ্টা", "ঘন্টা").map { norm(it) }
+
+    private val reminderNoise = setOf(
+        "আমাকে", "আমার", "দিও", "দাও", "দিন", "দিবে", "দেবে", "করে", "করো", "করুন", "সেট", "প্লিজ", "একটা", "একটি",
+        "বস", "কথা", "হুম", "আচ্ছা", "মনে", "করিয়ে", "করাও", "করাবে", "করিও", "রিমাইন্ডার", "রিমাইণ্ডার", "reminder", "remind",
+        "পর", "পরে", "বাদে", "যে"
+    ).map { norm(it) }.toSet()
+
+    /**
+     * "আধা ঘণ্টা পর মনে করিয়ে দিও ওষুধ খেতে" → Add(1800, "ওষুধ খেতে"); "রিমাইন্ডার সেট করো ১০ মিনিট পর চা বানানো"।
+     * সময়ের মেয়াদ (পর) না থাকলে null (তখন "…মনে করিয়ে দিও" টাস্কে যায়)। "রিমাইন্ডার দেখাও/মুছো" আলাদা।
+     */
+    fun parseReminder(text: String): ReminderCommand? {
+        val t = norm(text)
+        if (!contains(t, *reminderVerbs.toTypedArray())) return null
+        val remindersWord = contains(t, "রিমাইন্ডার", "রিমাইণ্ডার", "reminder")
+        if (remindersWord) {
+            if (contains(t, "মুছে", "মুছো", "বাতিল", "ক্লিয়ার", "ডিলিট", "clear", "delete", "cancel") && contains(t, "সব", "সবগুলো", "সকল")) return ReminderCommand.ClearAll
+            if (contains(t, "দেখাও", "দেখি", "তালিকা", "লিস্ট", "কী কী", "কি কি", "কয়টা", "শোনাও", "বলো", "আছে") &&
+                !contains(t, "পর মনে", "পরে মনে")) {
+                val tokens0 = t.split(" ")
+                if (durationSeconds(tokens0) <= 0) return ReminderCommand.ListAll
+            }
+        }
+        val tokens = t.split(" ").filter { it.isNotEmpty() }
+        val secs = durationSeconds(tokens)
+        if (secs <= 0) return null
+        // "পর/পরে/বাদে" থাকতে হবে, নইলে ("৫ মিনিট ধরে মনে করিয়ে" ইত্যাদি) মেয়াদ নয়
+        if (!tokens.any { it == norm("পর") || it == norm("পরে") || it == norm("বাদে") || it.startsWith(norm("পরেই")) }) return null
+        val drop = BooleanArray(tokens.size)
+        for (i in tokens.indices) {
+            val w = tokens[i]
+            if (reminderUnits.any { w.startsWith(it) }) {
+                drop[i] = true
+                if (i >= 1) drop[i - 1] = true
+                if (i >= 2 && tokens[i - 2] == norm("সাড়ে")) drop[i - 2] = true
+                var k = i + 1
+                while (k < tokens.size && tokens[k] in setOf(norm("পর"), norm("পরে"), norm("বাদে"), norm("পরেই"))) {
+                    drop[k] = true
+                    k++
+                }
+            }
+        }
+        var rest = tokens.filterIndexed { i, w -> !drop[i] && w !in reminderNoise }
+        while (rest.isNotEmpty() && rest.last() == norm("কথা")) rest = rest.dropLast(1)
+        while (rest.isNotEmpty() && rest.last() == norm("কথাটা")) rest = rest.dropLast(1)
+        val body = rest.joinToString(" ").trim()
+        return ReminderCommand.Add(secs.coerceIn(5, 24 * 3600), body.ifEmpty { "সময় হয়েছে" })
+    }
+
+    /** কত সময় পর, বাংলায়: "আধা ঘণ্টা" ইত্যাদি না, সংখ্যা দিয়ে */
+    fun countdownLabel(ms: Long): String {
+        val s = (ms / 1000L).coerceAtLeast(0L).toInt()
+        return when {
+            s >= 3600 -> {
+                val h = s / 3600
+                val m = (s % 3600) / 60
+                bn(h) + " ঘণ্টা" + if (m > 0) " ${bn(m)} মিনিট" else ""
+            }
+            s >= 60 -> bn((s + 30) / 60) + " মিনিট"
+            else -> bn(s) + " সেকেন্ড"
+        }
+    }
+
+    /** সময় হলে বলার লাইন (ব্যক্তিত্ব অনুযায়ী) */
+    fun reminderAlert(text: String, p: Persona): String = when (p) {
+        Persona.PRO -> "বস, রিমাইন্ডার: $text।"
+        Persona.PLAYFUL -> "এই যে বস! মনে আছে তো? $text। এখনই করে ফেলো, আমি দেখছি কিন্তু!"
+        Persona.CARING -> "বস, সময় হয়েছে! $text। ভুলে যেও না কেমন?"
+    }
+
+    // ---- মোড (স্টাডি / ভেন্ট / মিউজিক / ফটো) ----
+
+    fun parseModeCmd(text: String): ModeCmd? {
+        val t = norm(text)
+        val modeWord = contains(t, "মোড", "mode")
+        val off = contains(t, "বন্ধ", "অফ", "শেষ", "থামাও", "বাদ দাও", "ছাড়ো", "off", "stop")
+        val on = contains(t, "চালু", "চালাও", "শুরু", "অন", "লাগাও", "দাও", "করো", "on", "start") && !off
+        if (contains(t, "স্টাডি", "study", "ফোকাস", "focus", "পোমোডোরো", "pomodoro")) {
+            if (modeWord || contains(t, "পোমোডোরো", "pomodoro", "টাইমার")) return if (off) ModeCmd.STUDY_OFF else ModeCmd.STUDY_ON
+            if (off && contains(t, "স্টাডি", "ফোকাস")) return ModeCmd.STUDY_OFF
+        }
+        if (contains(t, "পড়তে বসছি", "পড়তে বসবো", "পড়তে বসলাম", "পড়াশোনা শুরু", "পড়াশুনা শুরু", "পড়া শুরু করছি")) return ModeCmd.STUDY_ON
+        if (contains(t, "পড়া শেষ", "পড়াশোনা শেষ", "পড়াশুনা শেষ") && !contains(t, "হয়নি")) return ModeCmd.STUDY_OFF
+        if (contains(t, "ভেন্ট", "vent") && (modeWord || on || off)) return if (off) ModeCmd.VENT_OFF else ModeCmd.VENT_ON
+        if (contains(t, "মন খুলে কথা বলতে চাই", "মন খুলে কথা বলবো", "মন খুলে কথা বলি", "মনের কথা বলতে চাই", "কিছু বলার আছে শুনবে", "মন হালকা করতে চাই")) return ModeCmd.VENT_ON
+        if (contains(t, "মিউজিক", "music") && modeWord) return ModeCmd.MUSIC
+        if (contains(t, "ফটো", "photo", "ছবি", "ক্যামেরা", "camera") && modeWord && !off) return ModeCmd.PHOTO
+        return null
+    }
+
+    /** পড়ার সময় (মিনিট) বলা থাকলে, নইলে ২৫ */
+    fun studyMinutes(text: String): Int {
+        val secs = durationSeconds(norm(text).split(" ").filter { it.isNotEmpty() })
+        return if (secs in 300..7200) secs / 60 else 25
+    }
+
+    // ---- রুটিন / ম্যাক্রো ----
+
+    private val macroVerbs = "(?:রুটিন|ম্যাক্রো|ম্যাক্রও|শর্টকাট|রুটীন)"
+
+    fun parseMacro(text: String): MacroCommand? {
+        val c = clean(text)
+        val t = norm(text)
+        if (!contains(t, "রুটিন", "রুটীন", "ম্যাক্রো", "ম্যাক্রও", "শর্টকাট")) return null
+        ci("^(?:আমার )?(?:সব |সবগুলো )?$macroVerbs(?:গুলো|গুলি)?\\s+(?:দেখাও|দেখি|শোনাও|বলো|তালিকা|লিস্ট)$").find(c)?.let { return MacroCommand.ListAll }
+        ci("^(?:আমার )?(?:রুটিনগুলো|রুটিনগুলি|ম্যাক্রোগুলো|শর্টকাটগুলো)\\s*(?:দেখাও|দেখি|শোনাও|বলো)?$").find(c)?.let { return MacroCommand.ListAll }
+        ci("^$macroVerbs\\s+(?:মুছে ফেলো|মুছো|মুছে দাও|ডিলিট করো|বাদ দাও|ভুলে যাও)\\s+(.+)$").find(c)?.let {
+            val n = it.groupValues[1].trim()
+            if (n.isNotEmpty()) return MacroCommand.Delete(n)
+        }
+        ci("^(.+?)\\s+$macroVerbs\\s+(?:মুছে ফেলো|মুছো|মুছে দাও|ডিলিট করো|বাদ দাও|ভুলে যাও)$").find(c)?.let {
+            val n = it.groupValues[1].trim()
+            if (n.isNotEmpty()) return MacroCommand.Delete(n)
+        }
+        val teachVerb = "(?:শেখাও|শেখো|শিখে নাও|বানাও|তৈরি করো|সেট করো|যোগ করো|বানিয়ে দাও|শেখাচ্ছি)"
+        ci("^$macroVerbs\\s+$teachVerb\\s+(.+?)\\s*(?::|-|মানে|হলে|বললে|বলতেই|বললেই)\\s*(.+)$").find(c)?.let {
+            return teachMacro(it.groupValues[1], it.groupValues[2])
+        }
+        // "ঘুমানোর সময় রুটিন বানাও: ..." 
+        ci("^(.+?)\\s+$macroVerbs\\s+$teachVerb\\s*(?::|-|মানে|হলে|বললে)\\s*(.+)$").find(c)?.let {
+            return teachMacro(it.groupValues[1], it.groupValues[2])
+        }
+        if (ci("^$macroVerbs\\s+$teachVerb").find(c) != null) return MacroCommand.Malformed
+        return null
+    }
+
+    private fun teachMacro(rawName: String, rawSteps: String): MacroCommand {
+        val name = rawName.trim().trim(':', '-', ',')
+        val steps = splitMacroSteps(rawSteps)
+        if (name.length < 2 || steps.isEmpty()) return MacroCommand.Malformed
+        return MacroCommand.Teach(Macro(name, steps))
+    }
+
+    /** "সকাল ৬টায় অ্যালার্ম দাও, টর্চ বন্ধ করো, শুভরাত্রি বস বলো" → ৩ ধাপ (সর্বোচ্চ ৮) */
+    fun splitMacroSteps(raw: String): List<String> =
+        nfc(raw).split(Regex("\\s*(?:,|،|;|তারপর|এরপর|অতঃপর|এবং|আর তারপর)\\s*"))
+            .map { it.trim().trim('।', '.', '!', '?') }
+            .filter { it.isNotEmpty() }
+            .take(8)
+
+    private val macroFiller = setOf(
+        "রুটিন", "ম্যাক্রো", "শর্টকাট", "চালু", "করো", "চালাও", "শুরু", "কথা", "বস", "এখন", "হেই", "প্লিজ", "একটু", "দাও", "রান"
+    ).map { norm(it) }.toSet()
+
+    /** বলা কথা কোনো রুটিনের নাম হলে সেটা; নামের সাথে "রুটিন চালাও" জাতীয় বাড়তি শব্দ চলে */
+    fun matchMacro(text: String, macros: List<Macro>): Macro? {
+        val t = norm(text)
+        if (t.isEmpty() || macros.isEmpty()) return null
+        val core = t.split(" ").filter { it.isNotEmpty() && it !in macroFiller }.joinToString(" ")
+        if (core.isEmpty()) return null
+        return macros.firstOrNull { norm(it.name).let { n -> n == t || n == core } }
+    }
+
+    /** ধাপটা "শুধু বলে দাও" ধরনের হলে লেখাটা: "বলো: শুভরাত্রি বস" / "শুভরাত্রি বস বলো" */
+    fun macroSayText(step: String): String? {
+        val c = clean(step)
+        ci("^(?:বলো|বলবে|বলে দাও|বলো যে)\\s*[:,-]?\\s*(.+)$").find(c)?.let { return it.groupValues[1].trim().ifEmpty { null } }
+        ci("^(.+?)\\s+(?:বলো|বলবে|বলে দাও|বলে দিও)$").find(c)?.let {
+            val x = it.groupValues[1].trim()
+            if (contains(norm(x), "শুভ", "গুড", "ধন্যবাদ", "ভালো থেকো", "সুন্দর", "মিষ্টি", "নমস্কার", "সালাম", "স্বাগত", "বাই", "good")) return x
+        }
+        return null
+    }
+
+    // ---- ব্রাইটনেস, ডিস্টার্ব-করো-না ----
+
+    fun parseBrightness(text: String): BrightnessRequest? {
+        val t = norm(text)
+        if (!contains(t, "ব্রাইটনেস", "ব্রাইট নেস", "brightness", "আলো কমাও", "আলো বাড়াও", "স্ক্রিনের আলো", "পর্দার আলো", "ডিম করো", "ডিম", "ঝলমলে", "মিটমিটে")) return null
+        if (contains(t, "টর্চ", "ফ্ল্যাশ")) return null
+        if (contains(t, "সর্বোচ্চ", "ফুল", "পুরো", "সবচেয়ে বেশি", "ম্যাক্স", "max")) return BrightnessRequest(100, false)
+        if (contains(t, "সর্বনিম্ন", "সবচেয়ে কম", "মিন", "ডিম", "মিটমিটে")) return BrightnessRequest(10, false)
+        val digits = Regex("[0-9]{1,3}").find(toAsciiDigits(t))?.value?.toIntOrNull()
+        if (digits != null && digits in 1..100) return BrightnessRequest(digits, false)
+        if (contains(t, "কমাও", "কমান", "কমিয়ে", "কম করো", "নামাও")) return BrightnessRequest(-25, true)
+        if (contains(t, "বাড়াও", "বাড়ান", "বাড়িয়ে", "বেশি করো", "বেশী করো", "উঠাও")) return BrightnessRequest(25, true)
+        return null
+    }
+
+    /** true = ডিস্টার্ব-করো-না চালু, false = বন্ধ, null = এই কথা নয় */
+    fun parseDnd(text: String): Boolean? {
+        val t = norm(text)
+        val dnd = contains(t, "ডিএনডি", "ডি এন ডি", "dnd", "do not disturb", "ডু নট ডিস্টার্ব", "ডিস্টার্ব করো না", "ডিস্টার্ব করবে না", "ডিস্টার্ব মোড", "বিরক্ত করো না মোড", "বিরক্ত না করার মোড")
+        if (!dnd) return null
+        val off = contains(t, "বন্ধ", "অফ", "off", "সরাও", "তুলে নাও", "বাতিল")
+        val on = contains(t, "চালু", "অন", "on", "দাও", "করো", "লাগাও", "অ্যাক্টিভ")
+        return when {
+            off -> false
+            on -> true
+            else -> null
+        }
+    }
+
+    // ---- Auto / Ask মোড ----
+
+    /** true = Ask (জিজ্ঞেস করে করো), false = Auto, null = এই কথা নয় */
+    fun parseAskMode(text: String): Boolean? {
+        val t = norm(text)
+        if (!contains(t, "মোড", "mode")) return null
+        if (contains(t, "অটো পাইলট", "autopilot", "auto pilot")) return null
+        val ask = contains(t, "আস্ক মোড", "ask mode", "জিজ্ঞেস মোড", "জিজ্ঞাসা মোড", "নিরাপদ মোড", "সেফ মোড")
+        val auto = contains(t, "অটো মোড", "auto mode", "অটোমেটিক মোড")
+        return when {
+            ask -> true
+            auto -> false
+            else -> null
+        }
+    }
+
+    // ---- কলার, গ্রুপ সারাংশ, ব্রিফিং ----
+
+    fun isCallerAsk(text: String): Boolean {
+        val t = norm(text)
+        return contains(t, "কে কল করছে", "কে কল করেছে", "কে ফোন করছে", "কে ফোন করেছে", "কে কল দিচ্ছে", "কে কল দিয়েছে", "কার কল", "কার ফোন",
+            "কল কে করছে", "ফোন কে করছে", "কে ডাকছে ফোনে", "কে কল করলো", "কে ফোন করলো", "কল কার", "who is calling")
+    }
+
+    fun isGroupSummaryAsk(text: String): Boolean {
+        val t = norm(text)
+        val sum = contains(t, "সারাংশ", "সারসংক্ষেপ", "সামারি", "সামারী", "summary", "সংক্ষেপে", "মোটামুটি কী")
+        val about = contains(t, "গ্রুপ", "group", "মেসেজ", "মেসেজগুলো", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপের", "নোটিফিকেশন", "নোটিফিকেশনগুলো", "চ্যাট")
+        if (sum && about) return true
+        return contains(t, "গ্রুপে কী কী হলো", "গ্রুপে কি কি হলো", "গ্রুপে কী হচ্ছে", "গ্রুপে কি হচ্ছে", "গ্রুপে কী লিখেছে", "গ্রুপের মেসেজ পড়ো", "গ্রুপ মেসেজ পড়ো")
+    }
+
+    fun isBriefingAsk(text: String): Boolean {
+        val t = norm(text)
+        return contains(t, "ব্রিফিং", "ব্রিফ দাও", "ব্রিফ করো", "briefing", "ডেইলি ব্রিফ", "daily brief", "মর্নিং ব্রিফ", "morning brief",
+            "আজকের সারাংশ দাও", "আজকের রিপোর্ট দাও", "আজকের আপডেট দাও", "আজকের আপডেট বলো")
+    }
+
+    // ---- স্ক্রিন গাইড (হাইলাইট) ----
+
+    private val uiWords = "(?:বাটনটা|বোতামটা|অপশনটা|আইকনটা|মেনুটা|ট্যাবটা|বাটন|বোতাম|অপশন|আইকন|মেনু|ট্যাব|লিংকটা|লিংক)"
+
+    private fun guessSafeTarget(x: String): String =
+        x.trim().replace(bnRegex("^(?:এই|ওই|এখানে|স্ক্রিনে|পাতায়|এই পাতায়|আমার)\\s+"), "").trim()
+
+    /**
+     * "সেন্ড বাটন কোথায়?", "সার্চ আইকনটা দেখিয়ে দাও", "সেটিংস অপশন কোথায় আছে" → target।
+     * "কোথায় ক্লিক করতে হবে?", "এটা কীভাবে করবো?", "মেসেজ পাঠানো কীভাবে করবো" → target খালি, goal সহ (AI স্ক্রিন দেখে বাছবে)।
+     */
+    fun parseGuide(text: String): GuideRequest? {
+        val c = clean(text)
+        ci("^(.+?)\\s+$uiWords\\s+(?:কোথায়|কোথায় আছে|কোথায় পাবো|কোথায় পাব|কোনটা|কোনটি)$").find(c)?.let {
+            val x = guessSafeTarget(it.groupValues[1])
+            if (x.isNotEmpty()) return GuideRequest(x, c)
+        }
+        ci("^(.+?)\\s+$uiWords\\s+(?:দেখিয়ে দাও|দেখাও|হাইলাইট করো|চিহ্নিত করো|ধরিয়ে দাও|খুঁজে দাও|খুঁজে দেখাও)$").find(c)?.let {
+            val x = guessSafeTarget(it.groupValues[1])
+            if (x.isNotEmpty()) return GuideRequest(x, c)
+        }
+        ci("^(?:স্ক্রিনে|এখানে|এই পাতায়|এই স্ক্রিনে)\\s+(.+?)\\s+(?:কোথায়|কোথায় আছে|কোনটা)$").find(c)?.let {
+            val x = guessSafeTarget(it.groupValues[1])
+            if (x.isNotEmpty()) return GuideRequest(x, c)
+        }
+        ci("^$uiWords\\s+(.+?)\\s+(?:কোথায়|কোথায় আছে|কোনটা)$").find(c)?.let {
+            val x = guessSafeTarget(it.groupValues[1])
+            if (x.isNotEmpty()) return GuideRequest(x, c)
+        }
+        val t = norm(text)
+        if (contains(t, "কোথায় ক্লিক করতে হবে", "কোথায় ক্লিক করবো", "কোথায় ক্লিক করব", "কোথায় চাপতে হবে", "কোথায় চাপবো", "কোথায় চাপব",
+                "কোথায় ট্যাপ করবো", "কোথায় ট্যাপ করতে হবে", "কোথায় টাচ করবো", "কোন বাটনে চাপবো", "কোন বাটনে ক্লিক করবো", "কোন বোতামে চাপবো",
+                "কোন বাটনে চাপতে হবে", "কোন বোতামে চাপতে হবে")) return GuideRequest("", c)
+        if (contains(t, "এটা কীভাবে করবো", "এটা কিভাবে করবো", "এটা কীভাবে করব", "এটা কিভাবে করব", "এটা কীভাবে করতে হবে", "এটা কিভাবে করতে হবে",
+                "এখানে কী করবো", "এখানে কি করবো", "এখানে কী করতে হবে", "এখন কী করবো", "এখন কি করবো", "এখন কী করতে হবে")) return GuideRequest("", c)
+        ci("^(.+?)\\s+(?:কীভাবে|কিভাবে)\\s+(?:করবো|করব|করতে হবে|করা যায়|করি)$").find(c)?.let {
+            val g = it.groupValues[1].trim()
+            if (g.length >= 3 && g.split(" ").size <= 8) return GuideRequest("", g)
+        }
+        return null
+    }
+
+    // ---- ক্লিপবোর্ড ----
+
+    fun parseClipboard(text: String): ClipAction? {
+        val t = norm(text)
+        val clip = contains(t, "কপি করা", "ক্লিপবোর্ড", "clipboard", "কপি করেছি", "কপি করলাম")
+        val here = contains(t, "এটা", "এইটা", "এই লেখাটা", "এই লেখা", "ওটা")
+        if (contains(t, "বাংলায় বুঝিয়ে", "বাংলায় অনুবাদ", "বাংলায় বলো", "বাংলায় ব্যাখ্যা", "বুঝিয়ে বলো", "বাংলা করো", "ট্রান্সলেট", "অর্থ কী", "মানে কী") && (clip || (here && contains(t, "বাংলায় বুঝিয়ে", "বাংলায় অনুবাদ", "বাংলায় ব্যাখ্যা")))) return ClipAction.EXPLAIN
+        if (clip && contains(t, "ছোট করো", "ছোট কর", "সংক্ষেপ", "সারাংশ", "সামারি", "সংক্ষিপ্ত", "summary", "শর্ট করো")) return ClipAction.SHORTEN
+        if (clip && contains(t, "পড়ো", "পড়ে শোনাও", "শোনাও", "পড়ে শুনাও", "বলো")) return ClipAction.READ
+        return null
+    }
+
+    /** অফলাইনে ছোট করা: প্রথম ২টা বাক্য, সর্বোচ্চ ২৫০ অক্ষর */
+    fun shortenOffline(text: String): String {
+        val c = nfc(text).replace(Regex("\\s+"), " ").trim()
+        val parts = c.split(Regex("(?<=[।.?!])\\s+")).filter { it.isNotBlank() }
+        val two = parts.take(2).joinToString(" ")
+        return (if (two.length > 250) two.take(250).trimEnd() + "…" else two).ifEmpty { c.take(250) }
+    }
+
+    // ---- সংবেদনশীল লেখা ঢাকা (AI-তে পাঠানোর আগে) ----
+
+    private val secretKeys = "(?:otp|ওটিপি|ও টি পি|verification code|ভেরিফিকেশন কোড|কোড|code|pin|পিন|পাসকোড|passcode|পাসওয়ার্ড|password|cvv|সিভিভি|পাসওয়ার্ড)"
+    private val maskDigits = Regex("[0-9০-৯](?:[ -]?[0-9০-৯]){3,}")
+
+    /**
+     * OTP/কোড/পিন, পাসওয়ার্ড, কার্ড-অ্যাকাউন্ট-মোবাইল-ব্যাংকিং নম্বর (৯+ অঙ্ক) AI-কে পাঠানোর আগে "[গোপন]" করে দেয়।
+     * ফোনে যা আছে তা বদলায় না; শুধু বাইরে যাওয়া কপিতে লাগে।
+     */
+    fun maskSensitive(text: String): String {
+        var s = nfc(text)
+        // "পাসওয়ার্ড: abc123", "password is abc123"
+        s = Regex("(?i)(পাসওয়ার্ড|password|passcode|পাসকোড|pin|পিন)\\s*(?:is|হলো|হল|হচ্ছে|:|=|-)?\\s*\\S+").replace(s) { "${it.groupValues[1]} [গোপন]" }
+        // কোড-জাতীয় শব্দের কাছের সংখ্যা
+        s = Regex("(?i)($secretKeys)\\s*(?:is|হলো|হল|হচ্ছে|:|=|-|নম্বর|number)?\\s*[0-9০-৯](?:[ -]?[0-9০-৯]){2,}").replace(s) { "${it.groupValues[1]} [গোপন]" }
+        // ব্যাংক/কার্ড/মোবাইল-ব্যাংকিং শব্দের কাছের নম্বর
+        s = Regex("(?i)(account|অ্যাকাউন্ট|একাউন্ট|a/c|এ/সি|card|কার্ড|bkash|বিকাশ|নগদ|nagad|rocket|রকেট)\\s*(?:নম্বর|নাম্বার|number|no\\.?|নং)?\\s*[:=-]?\\s*[0-9০-৯](?:[ -]?[0-9০-৯]){4,}")
+            .replace(s) { "${it.groupValues[1]} [গোপন]" }
+        // কোড-শব্দ আছে এমন মেসেজে ৪+ অঙ্কের সব সংখ্যা
+        if (Regex("(?i)$secretKeys").containsMatchIn(s)) s = maskDigits.replace(s) { "[গোপন]" }
+        // বাকি ৯+ অঙ্কের লম্বা সংখ্যা (কার্ড, অ্যাকাউন্ট, ফোন নম্বর)
+        s = Regex("(?:[0-9০-৯][ -]?){9,}").replace(s) { "[গোপন]" }
+        return s
+    }
+
+    // ---- নোটিফিকেশন সারাংশ (অফলাইন) ----
+
+    private val importantWords = listOf(
+        "জরুরি", "জরুরী", "আজ", "আজকে", "কাল", "আগামীকাল", "মিটিং", "মিটিঙ", "সময়", "টাকা", "দিতে হবে", "জমা", "পরীক্ষা", "ডেডলাইন",
+        "deadline", "urgent", "meeting", "অবশ্যই", "অবশ্য", "রেডি", "প্রস্তুত", "ক্লাস", "দাওয়াত", "নিমন্ত্রণ", "পেমেন্ট", "বিল", "কখন", "কোথায়", "?"
+    ).map { norm(it) }
+
+    fun isImportantMessage(text: String): Boolean {
+        val t = norm(text)
+        return importantWords.any { it.isNotEmpty() && t.contains(it) } || text.contains('?') || text.contains('৷')
+    }
+
+    /** গ্রুপ-ধরে অফলাইন সারাংশ: কতগুলো মেসেজ, কারা বেশি লিখেছে, জরুরি মনে হওয়া ২টা। বাইরে কিছু যায় না */
+    fun groupDigest(msgs: List<NotifMsg>, maxGroups: Int = 3): String {
+        if (msgs.isEmpty()) return "এখন জমে থাকা কোনো মেসেজ নেই।"
+        val byConv = msgs.groupBy { it.conversation.ifBlank { it.app } }
+            .entries.sortedByDescending { it.value.size }.take(maxGroups)
+        val sb = StringBuilder()
+        for ((name, list) in byConv) {
+            val senders = list.groupingBy { it.sender.ifBlank { "কেউ" } }.eachCount().entries.sortedByDescending { it.value }.take(2).map { it.key }
+            sb.append(name).append(" থেকে ").append(bn(list.size)).append("টা মেসেজ")
+            if (senders.isNotEmpty()) sb.append(", বেশি লিখেছে ").append(senders.joinToString(" আর "))
+            sb.append("। ")
+            val key = list.filter { isImportantMessage(it.text) }.takeLast(2)
+            if (key.isNotEmpty()) {
+                sb.append("জরুরি মনে হলো: ")
+                sb.append(key.joinToString("; ") { (if (it.sender.isNotBlank()) it.sender + ": " else "") + it.text.take(90) })
+                sb.append("। ")
+            } else {
+                list.lastOrNull()?.let { sb.append("সর্বশেষ: ").append((if (it.sender.isNotBlank()) it.sender + ": " else "") + it.text.take(90)).append("। ") }
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    /** AI-কে সারাংশ করতে দেওয়ার লেখা (প্রতিটা লাইন আগেই ঢাকা, সর্বোচ্চ ৩০ লাইন) */
+    fun digestInput(msgs: List<NotifMsg>): String =
+        msgs.takeLast(30).joinToString("\n") {
+            maskSensitive("[${it.conversation.ifBlank { it.app }}] ${it.sender.ifBlank { "?" }}: ${it.text}").take(200)
+        }
+
+    /** আত্মক্ষতির ইঙ্গিত আছে কি না; থাকলে ভেন্ট মোড নয়, নিরাপত্তার নিয়মেই যায় */
+    fun hasCrisisWords(text: String): Boolean = has(norm(text), *CRISIS.split("|").toTypedArray()) ||
+        contains(norm(text), "আত্মহত্যা", "নিজেকে শেষ করে", "নিজের ক্ষতি করতে")
+
+    /** ভেন্ট মোডে ইন্টারনেট ছাড়া শোনার মতো সহানুভূতির উত্তর (ঘুরে ঘুরে) */
+    fun ventReply(turn: Int, p: Persona): Reply {
+        val soft = listOf(
+            "আমি শুনছি বস। যা মনে আছে সব বলে ফেলো, আমি কোথাও যাচ্ছি না।",
+            "উফ, শুনেই বোঝা যাচ্ছে মনটা ভারী হয়ে আছে। তারপর কী হলো?",
+            "তোমার এভাবে লাগাটা একদম স্বাভাবিক বস। আরও বলো, আমি আছি।",
+            "বুঝতে পারছি। একটা লম্বা শ্বাস নাও, তারপর যেটুকু বলতে ইচ্ছে করে বলো।",
+            "তুমি একা না বস, আমি পাশেই আছি। আর কী কষ্ট হচ্ছে?",
+            "মন খুলে বলাটাই অনেক সাহসের কাজ। আমি বিচার করছি না, শুধু শুনছি।",
+            "এত কিছু একা বইতে কষ্ট হয় জানি। আর কিছু বলার আছে?",
+            "শুনছি বস, থেমো না। চাইলে পরে একসাথে ভেবে দেখবো কী করা যায়।"
+        )
+        val pro = listOf(
+            "আমি শুনছি বস। আপনি নিশ্চিন্তে বলুন।",
+            "বুঝতে পারছি। আপনার কথা পুরোটা শুনতে চাই, বলুন।",
+            "এটা সত্যিই কঠিন সময় মনে হচ্ছে। আরও বলুন, আমি আছি।",
+            "আপনার অনুভূতিটা গুরুত্বপূর্ণ বস। আর কী বলতে চান?",
+            "ধীরে ধীরে বলুন, কোনো তাড়া নেই।"
+        )
+        val list = if (p == Persona.PRO) pro else soft
+        return Reply(list[turn % list.size], Emotion.AFFECTIONATE)
+    }
 }

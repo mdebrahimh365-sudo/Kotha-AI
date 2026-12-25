@@ -17,6 +17,9 @@ enum class OrbState(val label: String) {
 /** গবেষণা/শপিং প্যানেল: সারাংশ আর ক্লিক-করা-যায় এমন লিংকের সারি */
 data class ResearchPanel(val title: String, val summary: String, val items: List<ResearchItem>)
 
+/** Ask মোডে সংবেদনশীল কাজের আগে Allow/Deny ডায়ালগ */
+data class ConfirmRequest(val title: String, val detail: String)
+
 /** কথোপকথনের এক লাইন: you = ব্যবহারকারী, নইলে কথা AI */
 data class TranscriptLine(val you: Boolean, val text: String)
 
@@ -47,18 +50,30 @@ object UiState {
 
     /** অটো পাইলট চালু কি না (হেডারে PILOT ব্যাজ) */
     var pilot by mutableStateOf(false)
-    /** Privacy mode: false = Ask, true = Auto. */
-    var autoMode by mutableStateOf(false)
-    var studyMode by mutableStateOf(false)
-    var focusRemainingMs by mutableStateOf(0L)
-    var ownerVoiceId by mutableStateOf("LOCAL DEVICE VOICE")
-
 
     /** true = অবতার মুখ, false = অরব */
     var avatarOn by mutableStateOf(true)
 
     /** সর্বশেষ DEEP RESEARCH / শপিং ফল */
     var research by mutableStateOf<ResearchPanel?>(null)
+
+    /** Allow/Deny ডায়ালগের অনুরোধ; null = কিছু জিজ্ঞেস করা হচ্ছে না */
+    var confirm by mutableStateOf<ConfirmRequest?>(null)
+
+    var reminders by mutableStateOf<List<Reminder>>(emptyList())
+
+    /** স্টাডি মোডের শেষ সময় (মিলিসেকেন্ড); ০ = বন্ধ */
+    var studyEnd by mutableStateOf(0L)
+
+    /** ভেন্ট মোড: কথা শুধু সহানুভূতি নিয়ে শোনে */
+    var ventOn by mutableStateOf(false)
+
+    /** true = Ask মোড (সংবেদনশীল কাজের আগে জিজ্ঞেস), false = Auto */
+    var askMode by mutableStateOf(true)
+
+    /** শেষ কলারের নাম/নম্বর (নোটিফিকেশন থেকে; শুধু মেমোরিতে) */
+    var lastCaller by mutableStateOf("")
+    var lastCallerAt by mutableStateOf(0L)
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -82,10 +97,11 @@ object UiState {
         tasks = prefs.tasks()
         noteCount = prefs.notes().size
         pilot = prefs.autopilot
-        autoMode = prefs.autoMode
-        studyMode = prefs.studyMode
-        focusRemainingMs = (prefs.focusUntil - System.currentTimeMillis()).coerceAtLeast(0L)
         avatarOn = prefs.avatarMode
+        reminders = prefs.reminders()
+        askMode = prefs.askMode
+        ventOn = prefs.ventMode
+        studyEnd = prefs.studyEnd
         if (prefs.apiKey.isBlank()) modelBadge = "OFFLINE"
     }
 }
