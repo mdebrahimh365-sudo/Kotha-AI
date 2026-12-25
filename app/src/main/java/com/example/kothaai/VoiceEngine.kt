@@ -218,7 +218,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             }
             val hourText = spokenNumbers.getOrElse((h % 12).let { if (it == 0) 12 else it }) { m.groupValues[1] }
             val minuteText = if (minute == 0) "" else " " + spokenNumbers.getOrElse(minute) { BanglaBrain.toBnDigits(minute.toString()) }
-            "$period $hourTextটা$minuteText"
+            "$period ${hourText}টা$minuteText"
         }
         val temp = Regex("([0-9০-৯]{1,3})\\s*°\\s*C", RegexOption.IGNORE_CASE)
         text = temp.replace(text) { m ->
