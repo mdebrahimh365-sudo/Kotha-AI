@@ -261,6 +261,27 @@ object PhoneTools {
     // ---------------- টর্চ ----------------
 
     /** ব্যাক ক্যামেরার ফ্ল্যাশ জ্বালায়/নেভায় (CAMERA অনুমতি লাগে না)। সফল হলে null, নইলে কারণ */
+    /** একবারের SOS ফ্ল্যাশ প্যাটার্ন; ব্যবহারকারী চাইলে পরে বন্ধ করতে পারবেন। */
+    fun startSosFlash(context: Context) {
+        val handler = Handler(Looper.getMainLooper())
+        val pattern = listOf(180L, 180L, 180L, 180L, 180L, 180L, 540L, 540L, 540L, 540L, 540L, 540L, 180L, 180L, 180L, 180L, 180L, 180L)
+        var on = false
+        var index = 0
+        val step = object : Runnable {
+            override fun run() {
+                if (index >= pattern.size) {
+                    setTorch(context, false)
+                    return
+                }
+                on = !on
+                setTorch(context, on)
+                val delay = pattern[index++]
+                handler.postDelayed(this, delay)
+            }
+        }
+        handler.post(step)
+    }
+
     fun setTorch(context: Context, on: Boolean): String? = try {
         val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val id = cm.cameraIdList.firstOrNull {

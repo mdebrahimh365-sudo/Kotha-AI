@@ -1433,6 +1433,17 @@ private fun HomeTab(
         )
     }
 
+    Card(
+        Modifier.fillMaxWidth().clickable { onSend("আজকে কত খরচ হলো?") },
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("💸 TODAY'S EXPENSE", color = pal.cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("${BanglaBrain.toBnDigits(prefs.todayExpenseTotal().toString())} টাকা", color = pal.pink, fontWeight = FontWeight.Bold)
+        }
+    }
+
     if (!micOk) {
         Button(onClick = onAskMic, modifier = Modifier.fillMaxWidth()) { Text("🎤 মাইক্রোফোনের অনুমতি দাও") }
     }
@@ -1910,6 +1921,23 @@ private fun SettingsTab(
                 context.stopService(Intent(context, VoiceService::class.java))
             }) { Text("বন্ধ") }
         }
+    }
+
+    Section(pal, "🆘 জরুরি যোগাযোগ") {
+        var emergency by remember { mutableStateOf(prefs.emergencyNumber) }
+        OutlinedTextField(
+            value = emergency,
+            onValueChange = { emergency = it.filter { ch -> ch.isDigit() || ch == '+' }.take(20) },
+            label = { Text("জরুরি যোগাযোগের ফোন নম্বর") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(onClick = {
+            prefs.emergencyNumber = emergency
+            toast(context, if (emergency.length >= 7) "জরুরি নম্বর সেভ হয়েছে" else "একটি সঠিক নম্বর দাও")
+            onChanged()
+        }) { Text("জরুরি নম্বর সেভ করো") }
+        Text("‘ইমার্জেন্সি’ বললে SOS আলো জ্বলবে এবং এই নম্বরে কলের আগে নিশ্চিত করা হবে। জরুরি সেবা ৯৯৯-এ কলের বিকল্পও আছে।", fontSize = 12.sp, color = pal.sub)
     }
 
     Section(pal, "🎙 ভয়েস চেনা: অনলাইন ও অফলাইন") {

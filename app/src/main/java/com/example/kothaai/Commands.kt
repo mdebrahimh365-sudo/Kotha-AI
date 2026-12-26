@@ -196,6 +196,65 @@ class Commands(context: Context) {
         // ৪. বিদায়
         if (BanglaBrain.isFarewell(t)) return done(BanglaBrain.farewellReply(persona))
 
+        // ৪ক. আগের ধাঁধার উত্তর যাচাই
+        activeRiddleAnswer?.let { answer ->
+            val likelyGuess = t.length <= 45 && t.split(Regex("\\s+")).size <= 3 &&
+                !BanglaBrain.has(t, "ধাঁধা", "আরেকটা", "বাদ দাও", "থাক", "গুড", "সকাল", "রাত", "খরচ", "টাকা",
+                    "স্ক্রিন", "টর্চ", "লাইট", "কল", "ফোন", "মেসেজ", "খুল", "চালু", "বন্ধ", "কত", "সময়", "সময়",
+                    "হিসাব", "ব্রিফিং", "অনুবাদ", "ইংরেজি", "বাংলা", "আবহাওয়া", "আবহাওয়া")
+            if (likelyGuess) {
+                activeRiddleAnswer = null
+                return done(if (BanglaBrain.norm(t).contains(BanglaBrain.norm(answer)))
+                    Reply("ইয়েস বস! একদম ঠিক ধরেছো—উত্তর ${answer}। 😄", Emotion.HAPPY)
+                else Reply("ভালো চেষ্টা! উত্তরটা ছিল ${answer}। আরেকটা ধাঁধা দেবো?", Emotion.AFFECTIONATE))
+            }
+        }
+
+        // ৪খ. অভ্যাস, খরচ, অনুবাদ, খেলা ও SOS — সবই লোকাল কমান্ড আগে
+        parseRoutineUpdate(input)?.let { (kind, hour) ->
+            when (kind) {
+                "morning" -> prefs.morningBriefingHour = hour
+                "study" -> prefs.studyRoutineHour = hour
+                else -> prefs.sleepRoutineHour = hour
+            }
+            val label = when (kind) { "morning" -> "সকালের ব্রিফিং"; "study" -> "পড়াশোনা"; else -> "ঘুমানোর" }
+            return done(Reply("$label-এর সময় ${BanglaBrain.toBnDigits(hour.toString())}টা হিসেবে মনে রাখলাম বস।", Emotion.HAPPY))
+        }
+        if (isMorningGreeting(t)) return morningBriefing(done)
+        if (BanglaBrain.has(t, "গুড নাইট", "গুডনাইট", "ঘুমাতে যাচ্ছি", "ঘুমাতে যাই", "শুভ রাত্রি", "শুভরাত্রি")) return goodNight(done)
+        if (isExpenseQuery(t)) return expenseSummary(done)
+        parseExpense(input)?.let { (amount, category, note) ->
+            prefs.addExpense(amount, category, note)
+            return done(Reply("হয়ে গেছে বস! ${BanglaBrain.toBnDigits(amount.toString())} টাকা ${category} খরচ হিসেবে লিখে রাখলাম।", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "জরুরি নম্বর", "ইমার্জেন্সি নম্বর", "emergency number")) {
+            val number = input.filter { it.isDigit() || it == '+' }
+            if (number.length >= 7) {
+                prefs.emergencyNumber = number
+                return done(Reply("জরুরি যোগাযোগের নম্বর সেভ করে রাখলাম বস।", Emotion.HAPPY))
+            }
+            return done(Reply("নম্বরটা এভাবে বলো: জরুরি নম্বর ০১XXXXXXXXX।"))
+        }
+        if (isEmergency(t)) return emergency(done)
+        parseTranslation(input)?.let { (direction, phrase) -> return translate(direction, phrase, done) }
+        if (BanglaBrain.has(t, "একটা ধাঁধা", "ধাঁধা ধরো", "ধাঁধা বলো", "ধাঁধা দাও")) {
+            val riddles = listOf(
+                Triple("যত কাটবে, ততই বড় হবে—বল তো কী?", "গর্ত", "মাটি"),
+                Triple("দাঁত আছে, কিন্তু কামড়ায় না—সেটা কী?", "চিরুনি", "চুল"),
+                Triple("পা নেই, তবু চলে; মুখ নেই, তবু কথা বলে—কী?", "ঘড়ি", "সময়")
+            )
+            val r = riddles[(System.currentTimeMillis() % riddles.size).toInt()]
+            activeRiddleAnswer = r.second
+            return done(Reply("চলো বস, ধাঁধা: ${r.first}", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "বোরিং লাগছে", "বোর লাগছে", "একটা গল্প বলো", "গল্প শোনাও", "জোক বলো", "কৌতুক বলো")) {
+            val stories = listOf(
+                "একদিন এক ছাত্র বলল, স্যার, আমি স্বপ্নে অঙ্ক করি। স্যার বললেন, বাহ! ছাত্র বলল, কিন্তু ঘুম ভাঙলে দেখি সব ভুল। 😄",
+                "ছোট্ট একটা কথা মনে রেখো বস—ধীরে এগোলেও সমস্যা নেই, থেমে না গেলেই তুমি এগোচ্ছো। আজ নিজের জন্য ছোট্ট একটা জয় রাখো।"
+            )
+            return done(Reply(stories[(System.currentTimeMillis() % stories.size).toInt()], Emotion.HAPPY))
+        }
+
         // ৫. ফোনের কাজ
         if (act(input, t, done)) return
 
@@ -226,6 +285,146 @@ class Commands(context: Context) {
 
         // ৭. AI (Key থাকলে), না থাকলে সৎভাবে "জানি না"
         askAi(input, t, done)
+    }
+
+
+
+    private fun parseRoutineUpdate(raw: String): Pair<String, Int>? {
+        val t = BanglaBrain.norm(raw)
+        val kind = when {
+            BanglaBrain.has(t, "সকালের ব্রিফিং", "গুড মর্নিং", "সকালে উঠি", "সকালের সময়", "সকালের সময়") -> "morning"
+            BanglaBrain.has(t, "পড়ার সময়", "পড়ার সময়", "স্টাডি টাইম", "পড়াশোনার সময়", "পড়াশোনার সময়") -> "study"
+            BanglaBrain.has(t, "ঘুমানোর সময়", "ঘুমানোর সময়", "ঘুমের সময়", "ঘুমের সময়", "শোবার সময়", "শোবার সময়") -> "sleep"
+            else -> return null
+        }
+        val ascii = raw.map { ch -> if (ch in '০'..'৯') ('0'.code + ch.code - '০'.code).toChar() else ch }.joinToString("")
+        val match = Regex("(?:সকাল|দুপুর|বিকেল|রাত)?\\s*([0-2]?[0-9])\\s*(?:টা|টায়|টায়|am|pm)?", RegexOption.IGNORE_CASE)
+            .find(ascii) ?: return null
+        val hour = match.groupValues[1].toIntOrNull() ?: return null
+        if (hour !in 0..23) return null
+        return kind to hour
+    }
+
+    private fun isMorningGreeting(t: String): Boolean =
+        BanglaBrain.has(t, "গুড মর্নিং", "গুডমর্নিং", "শুভ সকাল", "সুপ্রভাত", "সকালবেলার ব্রিফিং")
+
+    private fun morningBriefing(done: (Reply) -> Unit) {
+        val now = Calendar.getInstance()
+        val status = PhoneTools.status(app)
+        val date = java.text.SimpleDateFormat("EEEE, d MMMM", java.util.Locale("bn", "BD")).format(now.time)
+        val tasks = prefs.tasks().filter { !it.done }.take(4)
+        val taskLine = if (tasks.isEmpty()) "আজকের জন্য বাকি কাজ নেই।" else
+            "আজকের কাজ: " + tasks.joinToString("। ") { it.text } + "।"
+        val battery = if (status.percent >= 0) "ব্যাটারি ${BanglaBrain.toBnDigits(status.percent.toString())} শতাংশ।" else ""
+        val quotes = listOf("আজ ছোট্ট একটা পদক্ষেপই তোমাকে অনেকটা এগিয়ে দেবে।", "নিজের ওপর ভরসা রাখো বস, তুমি পারবে।", "নতুন সকাল, নতুন সুযোগ—চলো শুরু করি!")
+        done(Reply("শুভ সকাল বস! আজ ${date}। $battery $taskLine ${quotes[(now.get(Calendar.DAY_OF_YEAR) % quotes.size)]}", Emotion.HAPPY))
+    }
+
+    private fun goodNight(done: (Reply) -> Unit) {
+        val tasks = prefs.tasks().filter { !it.done }.take(3)
+        val line = if (tasks.isEmpty()) "আগামীকালের জন্য কোনো বাকি কাজ দেখছি না।" else
+            "আগামীকালের আগে মনে রেখো: " + tasks.joinToString("। ") { it.text } + "।"
+        val dnd = if (PhoneTools.dndAllowed(app)) "চাইলে এখন ডু নট ডিস্টার্ব চালু করে নিতে পারো।" else "নীরব মোড চালু করতে চাইলে ফোনের সাউন্ড সেটিংস ব্যবহার করো।"
+        done(Reply("আচ্ছা বস, এবার আরাম করে ঘুমাও। $line $dnd শুভরাত্রি, মিষ্টি স্বপ্ন দেখো।", Emotion.AFFECTIONATE, Next.STANDBY))
+    }
+
+    private fun isExpenseQuery(t: String): Boolean =
+        BanglaBrain.has(t, "আজকে কত খরচ", "আজ কত খরচ", "আজকের খরচ", "মোট খরচ দেখাও", "খরচ কত হলো", "খরচের হিসাব")
+
+    private fun parseExpense(raw: String): Triple<Int, String, String>? {
+        val t = BanglaBrain.norm(raw)
+        if (!BanglaBrain.has(t, "টাকা", "খরচ", "খেয়েছি", "খেয়েছি", "কিনেছি", "দিলাম", "ব্যয়", "ব্যয়")) return null
+        val digits = raw.map { ch -> when (ch) {
+            in '০'..'৯' -> ('0'.code + (ch.code - '০'.code)).toChar()
+            else -> ch
+        } }.joinToString("")
+        val amount = Regex("(?<![0-9])[0-9]{1,7}(?![0-9])").find(digits)?.value?.toIntOrNull() ?: return null
+        val category = when {
+            BanglaBrain.has(t, "চা", "কফি", "নাস্তা", "খাবার", "লাঞ্চ", "ডিনার", "খেয়েছি", "খেয়েছি") -> "খাবার"
+            BanglaBrain.has(t, "বাস", "রিকশা", "সিএনজি", "ভাড়া", "ভাড়া", "যাতায়াত", "যাতায়াত") -> "যাতায়াত"
+            BanglaBrain.has(t, "বাজার", "কিনেছি", "কাপড়", "কাপড়") -> "কেনাকাটা"
+            else -> "অন্যান্য"
+        }
+        return Triple(amount, category, raw.take(100))
+    }
+
+    private fun expenseSummary(done: (Reply) -> Unit) {
+        val total = prefs.todayExpenseTotal()
+        val count = prefs.expenses().count {
+            val c = Calendar.getInstance().apply { timeInMillis = it.at }
+            val n = Calendar.getInstance()
+            c.get(Calendar.YEAR) == n.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == n.get(Calendar.DAY_OF_YEAR)
+        }
+        done(Reply(if (count == 0) "আজকের খরচের কোনো হিসাব এখনো রাখিনি বস।"
+            else "আজ এখন পর্যন্ত ${BanglaBrain.toBnDigits(total.toString())} টাকা খরচ হয়েছে। মোট ${count}টা খরচের হিসাব আছে।", Emotion.NORMAL))
+    }
+
+    private fun isEmergency(t: String) =
+        BanglaBrain.has(t, "ইমার্জেন্সি", "ইমারজেন্সি", "হেল্প করো", "হেল্প", "এসওএস", "sos", "জরুরি সাহায্য")
+
+    private fun emergency(done: (Reply) -> Unit) {
+        PhoneTools.startSosFlash(app)
+        val number = prefs.emergencyNumber
+        if (number.isBlank()) {
+            done(Reply("SOS ফ্ল্যাশ চালু করেছি বস। আগে সেটিংসে জরুরি যোগাযোগের নম্বর সেভ করতে হবে। আপাতত জরুরি বিপদে বাংলাদেশে ৯৯৯-এ কল করো।", Emotion.SAD, Next.STANDBY))
+            return
+        }
+        setPending(Pending.Call("জরুরি যোগাযোগ", number), "জরুরি কল দেবো?", "সংরক্ষিত জরুরি নম্বর: $number")
+        done(Reply("SOS ফ্ল্যাশ চালু করেছি। জরুরি যোগাযোগে কল দিতে বলো ‘হ্যাঁ’, না চাইলে ‘না’।", Emotion.ANGRY, Next.WAIT))
+    }
+
+    private fun parseTranslation(raw: String): Pair<String, String>? {
+        val t = raw.trim()
+        val patterns = listOf(
+            "^(?:ইংরেজিতে বলো|ইংরেজিতে অনুবাদ করো|ইংরেজি করে দাও)\\s+(.+)$" to "en",
+            "^(?:বাংলায় মানে কী|বাংলায় মানে কী|বাংলায় বলো|বাংলায় বলো|বাংলা অনুবাদ করো)\\s+(.+)$" to "bn"
+        )
+        for ((pattern, direction) in patterns) {
+            val m = Regex(pattern, RegexOption.IGNORE_CASE).find(t) ?: continue
+            return direction to m.groupValues[1].trim()
+        }
+        return null
+    }
+
+    private fun translate(direction: String, phrase: String, done: (Reply) -> Unit) {
+        val dictionary = mapOf(
+            "hello" to "হ্যালো / নমস্কার", "how are you" to "কেমন আছো", "thank you" to "ধন্যবাদ",
+            "good morning" to "শুভ সকাল", "good night" to "শুভরাত্রি", "i love you" to "আমি তোমাকে ভালোবাসি",
+            "sorry" to "দুঃখিত", "please" to "দয়া করে", "welcome" to "স্বাগতম", "goodbye" to "বিদায়",
+            "আমি ভালো আছি" to "I am fine", "তুমি কেমন আছো" to "How are you", "আমি তোমাকে ভালোবাসি" to "I love you",
+            "আমার নাম" to "My name is", "শুভ সকাল" to "Good morning", "শুভরাত্রি" to "Good night",
+            "অনেক ধন্যবাদ" to "Thank you very much", "আমি বুঝতে পারছি না" to "I do not understand",
+            "একটু অপেক্ষা করো" to "Please wait a moment", "তুমি কোথায় যাচ্ছ" to "Where are you going",
+            "আমি বাড়ি যাচ্ছি" to "I am going home", "আজ আবহাওয়া সুন্দর" to "The weather is beautiful today",
+            "সাহায্য করো" to "Please help me", "আমার ক্ষুধা লেগেছে" to "I am hungry",
+            "আমি ক্লান্ত" to "I am tired", "আবার দেখা হবে" to "See you again", "কোনো সমস্যা নেই" to "No problem",
+            "তোমার দিন ভালো কাটুক" to "Have a nice day", "আমি শিখতে চাই" to "I want to learn",
+            "আমি বাংলাদেশ থেকে এসেছি" to "I am from Bangladesh", "তুমি কি আমাকে শুনতে পাচ্ছ" to "Can you hear me",
+            "দরজা বন্ধ করো" to "Close the door", "পানি দাও" to "Give me some water", "চলো যাই" to "Let's go",
+            "আমি ব্যস্ত" to "I am busy", "আমি পরে ফোন করব" to "I will call later", "তুমি ঠিক বলেছ" to "You are right",
+            "আমি দুঃখিত" to "I am sorry", "এটা কত দাম" to "How much does this cost", "বাথরুম কোথায়" to "Where is the bathroom",
+            "আমি তোমাকে মিস করি" to "I miss you", "সাবধানে থেকো" to "Take care", "শুভ জন্মদিন" to "Happy birthday",
+            "অভিনন্দন" to "Congratulations", "আমি রাজি" to "I agree", "আমি রাজি নই" to "I disagree",
+            "আমি জানি না" to "I don't know", "এখন সময় কত" to "What time is it", "তাড়াতাড়ি এসো" to "Come quickly"
+        )
+        val key = BanglaBrain.norm(phrase)
+        val offline = if (direction == "bn") dictionary[key] ?: dictionary.entries.firstOrNull { BanglaBrain.norm(it.value) == key }?.key else
+            dictionary.entries.firstOrNull { BanglaBrain.norm(it.key) == key }?.value
+        if (offline != null) {
+            val result = if (direction == "bn") offline else offline
+            done(Reply(result, Emotion.HAPPY))
+            return
+        }
+        if (prefs.apiKey.isBlank()) {
+            done(Reply("এই কথাটার অফলাইন অনুবাদ আমার অভিধানে নেই বস। ইন্টারনেট আর AI Key থাকলে অনুবাদ করে দিতে পারবো।", Emotion.SAD))
+            return
+        }
+        val prompt = if (direction == "en") "Translate this Bengali text into natural conversational English. Return only the translation: $phrase"
+            else "Translate this English text into simple, natural Bangladeshi Bengali. Return only the translation: $phrase"
+        Thread {
+            val reply = AiClient.ask(prefs.apiUrl, prefs.apiKey, prefs.apiModel, prompt, null, prefs.personality, false)
+            main.post { done(reply) }
+        }.start()
     }
 
     /** "আবার বলো", "আরেকটা", "তারপর কী হলো", "ওটা সম্পর্কে আরও বলো"। জের ধরার কিছু না থাকলে false */
@@ -688,7 +887,7 @@ class Commands(context: Context) {
                 }.joinToString("। ")
                 done(
                     Reply(
-                        "তোমার ${BanglaBrain.toBnDigits(list.size.toString())}টা কাজ, বাকি ${BanglaBrain.toBnDigits(pending.toString())}টা। $spoken।"
+                        "তোমার ${BanglaBrain.toBnDigits(list.size.toString())}টা কাজ, বাকি ${BanglaBrain.toBnDigits(pending.toString())}টা। ${spoken}।"
                     )
                 )
             }
@@ -773,7 +972,7 @@ class Commands(context: Context) {
                     done(Reply("এখন শিরোনাম আনতে পারলাম না বস। একটু পরে আবার বলো।", Emotion.SAD))
                 } else {
                     val spoken = list.mapIndexed { i, h -> "${BanglaBrain.ordinalWord(i + 1)}, $h" }.joinToString("। ")
-                    done(Reply("আজকের শিরোনাম, গুগল নিউজ থেকে। $spoken।"))
+                    done(Reply("আজকের শিরোনাম, গুগল নিউজ থেকে। ${spoken}।"))
                 }
             }
         }.start()
@@ -858,7 +1057,7 @@ class Commands(context: Context) {
                 if (cmd.text.isBlank()) return done(Reply("কী নোট রাখবো? বলো: নোট রাখো, দুধ কিনতে হবে।"))
                 val tag = cmd.tag ?: BanglaBrain.guessTag(cmd.text)
                 done(
-                    if (prefs.addNote(cmd.text, tag)) Reply("নোটে রাখলাম, ট্যাগ: $tag।", Emotion.HAPPY)
+                    if (prefs.addNote(cmd.text, tag)) Reply("নোটে রাখলাম, ট্যাগ: ${tag}।", Emotion.HAPPY)
                     else Reply("এই নোট তো আগেই আছে বস।")
                 )
             }
@@ -867,7 +1066,7 @@ class Commands(context: Context) {
                 if (content.isNullOrBlank()) return done(Reply("সেভ করার মতো কিছু এখন নেই বস। আগে কিছু খুঁজতে বলো।", Emotion.SAD))
                 val tag = lastDetailsTag ?: "নোট"
                 done(
-                    if (prefs.addNote(content, tag)) Reply("ডিটেইলসগুলো নোটে সেভ করলাম, ট্যাগ: $tag।", Emotion.HAPPY)
+                    if (prefs.addNote(content, tag)) Reply("ডিটেইলসগুলো নোটে সেভ করলাম, ট্যাগ: ${tag}।", Emotion.HAPPY)
                     else Reply("এটা তো আগেই নোটে আছে।")
                 )
             }
@@ -875,7 +1074,7 @@ class Commands(context: Context) {
                 val list = prefs.notes()
                 if (list.isEmpty()) return done(Reply("এখনো কোনো নোট নেই। বলো: নোট রাখো, দুধ কিনতে হবে।"))
                 val spoken = list.takeLast(4).reversed().joinToString("। ") { "${it.tag}: ${it.text.take(80)}" }
-                done(Reply("তোমার ${BanglaBrain.toBnDigits(list.size.toString())}টা নোট আছে। সর্বশেষগুলো: $spoken।"))
+                done(Reply("তোমার ${BanglaBrain.toBnDigits(list.size.toString())}টা নোট আছে। সর্বশেষগুলো: ${spoken}।"))
             }
             NoteCommand.ClearAll -> {
                 if (prefs.notes().isEmpty()) return done(Reply("নোট তো আগেই খালি।"))
@@ -1037,7 +1236,7 @@ class Commands(context: Context) {
     private fun askToDelete(kind: String, title: String, detail: String, done: (Reply) -> Unit): Boolean {
         if (!prefs.askMode) return false
         setPending(Pending.ClearData(kind), title, detail)
-        done(Reply("বস, $title $detail। হ্যাঁ বা না বলো।", Emotion.NORMAL))
+        done(Reply("বস, $title ${detail}। হ্যাঁ বা না বলো।", Emotion.NORMAL))
         return true
     }
 
@@ -1143,7 +1342,7 @@ class Commands(context: Context) {
                 if (list.isEmpty()) return done(Reply("কোনো রিমাইন্ডার সেট করা নেই। বলো: আধা ঘণ্টা পর মনে করিয়ে দিও চা বানাতে।"))
                 val now = System.currentTimeMillis()
                 val spoken = list.take(4).joinToString("। ") { "${BanglaBrain.countdownLabel(it.dueAt - now)} পর: ${it.text}" }
-                done(Reply("${BanglaBrain.toBnDigits(list.size.toString())}টা রিমাইন্ডার আছে। $spoken।"))
+                done(Reply("${BanglaBrain.toBnDigits(list.size.toString())}টা রিমাইন্ডার আছে। ${spoken}।"))
             }
             ReminderCommand.ClearAll -> {
                 val list = prefs.reminders()
@@ -1725,9 +1924,9 @@ class Commands(context: Context) {
         done(
             Reply(
                 when {
-                    snap.videos -> "$hello এখন ${snap.appName}-এ এই ভিডিওগুলো দেখা যাচ্ছে: $list। কোনটা ওপেন করবো বলো?"
-                    snap.home -> "$hello এখন হোম স্ক্রিনে আছো, আর স্ক্রিনে এগুলো দেখা যাচ্ছে: $list। কোনটা ওপেন করবো বলো?"
-                    else -> "$hello এখন ${snap.appName} অ্যাপে আছো, আর স্ক্রিনে এগুলো দেখা যাচ্ছে: $list। কোনটা ওপেন করবো বলো?"
+                    snap.videos -> "$hello এখন ${snap.appName}-এ এই ভিডিওগুলো দেখা যাচ্ছে: ${list}। কোনটা ওপেন করবো বলো?"
+                    snap.home -> "$hello এখন হোম স্ক্রিনে আছো, আর স্ক্রিনে এগুলো দেখা যাচ্ছে: ${list}। কোনটা ওপেন করবো বলো?"
+                    else -> "$hello এখন ${snap.appName} অ্যাপে আছো, আর স্ক্রিনে এগুলো দেখা যাচ্ছে: ${list}। কোনটা ওপেন করবো বলো?"
                 },
                 Emotion.HAPPY
             )
@@ -2050,7 +2249,7 @@ private object AiClient {
                         400, 401, 403 -> "API Key বা সেটিংস ঠিক নেই মনে হচ্ছে।"
                         404 -> "API ঠিকানা বা মডেলের নাম ভুল আছে।"
                         429 -> "এই মুহূর্তে API-র লিমিট শেষ। একটু পরে আবার বলো।"
-                        else -> "AI সার্ভারে সমস্যা হচ্ছে, কোড $code।"
+                        else -> "AI সার্ভারে সমস্যা হচ্ছে, কোড ${code}।"
                     },
                     Emotion.SAD
                 )

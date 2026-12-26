@@ -442,7 +442,7 @@ object BanglaBrain {
             }
             val h12 = if (h % 12 == 0) 12 else h % 12
             val minute = if (m == 0) "" else " ${toBnDigits(m.toString())} মিনিট"
-            return Reply("এখন $period ${toBnDigits(h12.toString())}টা$minute।")
+            return Reply("এখন $period ${toBnDigits(h12.toString())}টা${minute}।")
         }
 
         val asksDay = has(t, "কি বার", "কী বার", "কোন বার", "বার কি", "বার কী", "what day")
@@ -469,7 +469,7 @@ object BanglaBrain {
             val day = days[c.get(Calendar.DAY_OF_WEEK) - 1]
             val date = "${toBnDigits(c.get(Calendar.DAY_OF_MONTH).toString())} " +
                 "${months[c.get(Calendar.MONTH)]} ${toBnDigits(c.get(Calendar.YEAR).toString())}"
-            return Reply(if (asksDate) "$label $date, $day।" else "$label $day।")
+            return Reply(if (asksDate) "$label $date, ${day}।" else "$label ${day}।")
         }
 
         if (has(t, "কি মাস চলছে", "কোন মাস চলছে", "এটা কোন মাস", "এখন কোন মাস", "এখন কি মাস")) {
@@ -2150,7 +2150,7 @@ object BanglaBrain {
     fun commentsReply(list: List<String>): String {
         val names = listOf("প্রথম", "দ্বিতীয়", "তৃতীয়")
         return "কমেন্টে এগুলো দেখছি। " +
-            list.withIndex().joinToString(" ") { (i, c) -> "${names.getOrElse(i) { "পরের" }} কমেন্টে লেখা: $c।" }
+            list.withIndex().joinToString(" ") { (i, c) -> "${names.getOrElse(i) { "পরের" }} কমেন্টে লেখা: ${c}।" }
     }
 
     // ---------------- স্ক্রিনের লেখা নিয়ে প্রশ্ন (AI-কে পাঠানোর আগের যাচাই) ----------------
@@ -2965,9 +2965,9 @@ object BanglaBrain {
 
     /** সময় হলে বলার লাইন (ব্যক্তিত্ব অনুযায়ী) */
     fun reminderAlert(text: String, p: Persona): String = when (p) {
-        Persona.PRO -> "বস, রিমাইন্ডার: $text।"
-        Persona.PLAYFUL -> "এই যে বস! মনে আছে তো? $text। এখনই করে ফেলো, আমি দেখছি কিন্তু!"
-        Persona.CARING -> "বস, সময় হয়েছে! $text। ভুলে যেও না কেমন?"
+        Persona.PRO -> "বস, রিমাইন্ডার: ${text}।"
+        Persona.PLAYFUL -> "এই যে বস! মনে আছে তো? ${text}। এখনই করে ফেলো, আমি দেখছি কিন্তু!"
+        Persona.CARING -> "বস, সময় হয়েছে! ${text}। ভুলে যেও না কেমন?"
     }
 
     // ---- মোড (স্টাডি / ভেন্ট / মিউজিক / ফটো) ----

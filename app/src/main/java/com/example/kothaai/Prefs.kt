@@ -12,6 +12,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** অফলাইন খরচের রেকর্ড */
+data class ExpenseItem(val amount: Int, val category: String, val note: String, val at: Long)
+
 /** আজকের কাজের একটা লাইন */
 data class TaskItem(val text: String, val done: Boolean)
 
@@ -555,6 +558,60 @@ class Prefs(context: Context) {
             (0 until sig.length()).map { sig.getInt(it) }
         )
     }
+
+
+    // ---------------- দৈনন্দিন রুটিন, জরুরি নম্বর ও খরচ ----------------
+    var emergencyNumber: String
+        get() = sp.getString("emergency_number", "") ?: ""
+        set(value) = sp.edit().putString("emergency_number", value.filter { it.isDigit() || it == '+' }.take(20)).apply()
+
+    var morningBriefingHour: Int
+        get() = sp.getInt("morning_briefing_hour", 8)
+        set(value) = sp.edit().putInt("morning_briefing_hour", value.coerceIn(0, 23)).apply()
+
+    var studyRoutineHour: Int
+        get() = sp.getInt("study_routine_hour", 17)
+        set(value) = sp.edit().putInt("study_routine_hour", value.coerceIn(0, 23)).apply()
+
+    var sleepRoutineHour: Int
+        get() = sp.getInt("sleep_routine_hour", 23)
+        set(value) = sp.edit().putInt("sleep_routine_hour", value.coerceIn(0, 23)).apply()
+
+    fun routineAlreadyAnnounced(kind: String, dayKey: String): Boolean =
+        sp.getString("routine_done_$kind", "") == dayKey
+
+    fun markRoutineAnnounced(kind: String, dayKey: String) {
+        sp.edit().putString("routine_done_$kind", dayKey).apply()
+    }
+
+    fun expenses(): List<ExpenseItem> {
+        val a = try { JSONArray(sp.getString("expenses", "[]")) } catch (_: Exception) { JSONArray() }
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            val amount = o.optInt("a", 0)
+            if (amount <= 0) null else ExpenseItem(amount, o.optString("c", "অন্যান্য"), o.optString("n", ""), o.optLong("at"))
+        }.sortedBy { it.at }
+    }
+
+    fun addExpense(amount: Int, category: String, note: String = "", at: Long = System.currentTimeMillis()) {
+        if (amount <= 0) return
+        val all = (expenses() + ExpenseItem(amount, category.take(30), note.take(100), at)).takeLast(500)
+        val a = JSONArray()
+        all.forEach { a.put(JSONObject().put("a", it.amount).put("c", it.category).put("n", it.note).put("at", it.at)) }
+        sp.edit().putString("expenses", a.toString()).apply()
+    }
+
+    fun todayExpenseTotal(now: Long = System.currentTimeMillis()): Int {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = now }
+        val year = cal.get(java.util.Calendar.YEAR)
+        val day = cal.get(java.util.Calendar.DAY_OF_YEAR)
+        return expenses().filter {
+            val c = java.util.Calendar.getInstance().apply { timeInMillis = it.at }
+            c.get(java.util.Calendar.YEAR) == year && c.get(java.util.Calendar.DAY_OF_YEAR) == day
+        }.sumOf { it.amount }
+    }
+
+    fun expenseTotal(): Int = expenses().sumOf { it.amount }
 
     companion object {
         const val DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"

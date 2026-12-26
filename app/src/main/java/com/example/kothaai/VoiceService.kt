@@ -29,7 +29,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.TextView
+import android.widget.TextView\nimport android.widget.PopupMenu
 import android.widget.Toast
 import kotlin.math.abs
 
@@ -115,6 +115,39 @@ class VoiceService : Service() {
             }
         }
         if (mode != Mode.STANDBY || UiState.orb != OrbState.READY) return
+
+        // শেখানো দৈনিক রুটিন: শুধু বাবল স্ট্যান্ডবাইয়ে থাকলে, প্রতিদিন একবার বলে।
+        val routineCal = Calendar.getInstance()
+        val routineHour = routineCal.get(Calendar.HOUR_OF_DAY)
+        val routineMinute = routineCal.get(Calendar.MINUTE)
+        val dayKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(routineCal.time)
+        if (routineMinute <= 1 && routineHour == prefs.morningBriefingHour &&
+            !prefs.routineAlreadyAnnounced("morning", dayKey)) {
+            val status = PhoneTools.status(this)
+            val openTasks = prefs.tasks().filter { !it.done }.take(3)
+            val battery = if (status.percent >= 0) "ব্যাটারি ${BanglaBrain.toBnDigits(status.percent.toString())} শতাংশ। " else ""
+            val taskText = if (openTasks.isEmpty()) "আজকের কোনো বাকি কাজ নেই।" else
+                "আজকের কাজ: " + openTasks.joinToString("। ") { it.text } + "।"
+            if (announce("শুভ সকাল বস! $battery $taskText আজ নিজের ওপর ভরসা রাখো, তুমি পারবে।")) {
+                prefs.markRoutineAnnounced("morning", dayKey)
+                return
+            }
+        }
+        if (routineMinute <= 1 && routineHour == prefs.studyRoutineHour &&
+            !prefs.routineAlreadyAnnounced("study", dayKey)) {
+            if (announce("বস, তোমার পড়ার সময় হয়েছে। ফোনটা একটু পাশে রেখে মন দিয়ে পড়তে বসো।")) {
+                prefs.markRoutineAnnounced("study", dayKey)
+                return
+            }
+        }
+        if (routineMinute <= 1 && routineHour == prefs.sleepRoutineHour &&
+            !prefs.routineAlreadyAnnounced("sleep", dayKey)) {
+            if (announce("বস, এবার ঘুমানোর সময়। কালকের জন্য মনটা হালকা রাখো, শুভরাত্রি।")) {
+                prefs.markRoutineAnnounced("sleep", dayKey)
+                return
+            }
+        }
+
         // রিমাইন্ডার: AlarmManager দেরি করলে বা ফোন রিস্টার্ট হলে এখান থেকে ধরা হয় (রাতেও বলে, কারণ নিজে সেট করা)
         prefs.reminders().firstOrNull { it.dueAt <= now }?.let { due ->
             if (announce(BanglaBrain.reminderAlert(due.text, prefs.personality))) {
@@ -159,7 +192,7 @@ class VoiceService : Service() {
             val open = prefs.tasks().filter { !it.done }
             if (open.isNotEmpty()) {
                 val first = open.take(2).joinToString(", ") { it.text }
-                val line = "বস, আজকের ${BanglaBrain.toBnDigits(open.size.toString())}টা কাজ এখনো বাকি। যেমন: $first।"
+                val line = "বস, আজকের ${BanglaBrain.toBnDigits(open.size.toString())}টা কাজ এখনো বাকি। যেমন: ${first}।"
                 if (announce(line)) prefs.lastTaskNag = now
             } else {
                 prefs.lastTaskNag = now
@@ -289,9 +322,20 @@ class VoiceService : Service() {
         var longPressed = false
         val longPress = Runnable {
             longPressed = true
-            startActivity(
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            val menu = PopupMenu(this, view)
+            menu.menu.add("🎙 শুনুন").setOnMenuItemClickListener { onBubbleTap(); true }
+            menu.menu.add("👁 স্ক্রিন পড়ুন").setOnMenuItemClickListener {
+                val g = gen
+                commands.handle("স্ক্রিনে কী আছে") { deliver(it, g) }
+                true
+            }
+            menu.menu.add("⏹ থামান").setOnMenuItemClickListener { interrupt(); true }
+            menu.menu.add("🙈 বাবল লুকান").setOnMenuItemClickListener { setBubbleVisible(false); true }
+            menu.menu.add("⚙️ ড্যাশবোর্ড").setOnMenuItemClickListener {
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }
+            menu.show()
         }
         view.setOnTouchListener { _, e ->
             when (e.actionMasked) {
