@@ -29,7 +29,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.TextView\nimport android.widget.PopupMenu
+import android.widget.TextView
+import android.widget.PopupMenu
 import android.widget.Toast
 import kotlin.math.abs
 

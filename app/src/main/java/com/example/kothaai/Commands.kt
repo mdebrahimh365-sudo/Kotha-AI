@@ -69,6 +69,7 @@ class Commands(context: Context) {
     private var guessAttempts = 0
     private var quizIndex = 0
     private var activeQuizAnswer: String? = null
+    private var activeRiddleAnswer: String? = null
     private var storyChoicePending = false
     private var lastWordEnding = ""
     private var wordChainActive = false
