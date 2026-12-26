@@ -623,6 +623,28 @@ class Prefs(context: Context) {
         set(value) { sp.edit().putInt("total_xp", value.coerceAtLeast(0)).apply(); UiState.totalXp = totalXp; UiState.playerLevel = playerLevel }
 
     fun awardXp(points: Int) { totalXp = (totalXp + points.coerceAtLeast(0)).coerceAtMost(1_000_000) }
+    var gameWinStreak: Int
+        get() = sp.getInt("game_win_streak", 0)
+        set(value) = sp.edit().putInt("game_win_streak", value.coerceAtLeast(0)).apply()
+    var gameCombo: Int
+        get() = sp.getInt("game_combo", 0)
+        set(value) = sp.edit().putInt("game_combo", value.coerceIn(0, 99)).apply()
+    var ticTacToeDifficulty: String
+        get() = sp.getString("ttt_difficulty", "NORMAL") ?: "NORMAL"
+        set(value) = sp.edit().putString("ttt_difficulty", value.takeIf { it in listOf("EASY", "NORMAL", "PRO") } ?: "NORMAL").apply()
+    var quizDifficulty: String
+        get() = sp.getString("quiz_difficulty", "NORMAL") ?: "NORMAL"
+        set(value) = sp.edit().putString("quiz_difficulty", value.takeIf { it in listOf("EASY", "NORMAL", "PRO") } ?: "NORMAL").apply()
+    fun recordGameWin(baseXp: Int = 20): Int {
+        gameWinStreak++
+        gameCombo = (gameCombo + 1).coerceAtMost(99)
+        val bonus = (gameCombo.coerceAtMost(10) - 1).coerceAtLeast(0) * 2
+        awardXp(baseXp + bonus)
+        recordPlay()
+        return bonus
+    }
+    fun recordGameLoss() { gameWinStreak = 0; gameCombo = 0 }
+    fun recordGameDraw() { gameCombo = 0 }
     val playerLevel: Int get() = (totalXp / 100) + 1
     val currentStreak: Int
         get() = sp.getInt("play_streak", 0)

@@ -946,6 +946,7 @@ private fun MoodBadge(emotion: Emotion, color: Color) {
 
 @Composable
 private fun TranscriptPanel(pal: Pal) {
+    val context = LocalContext.current
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -979,15 +980,30 @@ private fun TranscriptPanel(pal: Pal) {
                     )
                 } else {
                     lines.forEach { line ->
-                        Text(
-                            buildAnnotatedString {
-                                withStyle(SpanStyle(color = if (line.you) pal.cyan else pal.pink, fontWeight = FontWeight.Bold)) {
-                                    append(if (line.you) "YOU  " else "কথা AI  ")
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                buildAnnotatedString {
+                                    withStyle(SpanStyle(color = if (line.you) pal.cyan else pal.pink, fontWeight = FontWeight.Bold)) {
+                                        append(if (line.you) "YOU  " else "কথা AI  ")
+                                    }
+                                    append(line.text)
+                                },
+                                fontSize = 14.sp
+                            )
+                            if (!line.you && line.text.isNotBlank()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextButton(onClick = {
+                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kotha AI", line.text))
+                                        Toast.makeText(context, "উত্তর কপি হয়েছে", Toast.LENGTH_SHORT).show()
+                                    }) { Text("📋 কপি", fontSize = 10.sp) }
+                                    TextButton(onClick = {
+                                        val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, line.text) }
+                                        context.startActivity(Intent.createChooser(share, "উত্তর শেয়ার করো"))
+                                    }) { Text("↗ শেয়ার", fontSize = 10.sp) }
                                 }
-                                append(line.text)
-                            },
-                            fontSize = 14.sp
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -1187,6 +1203,7 @@ private fun NotesDialog(pal: Pal, prefs: Prefs, onClose: () -> Unit) {
 
 @Composable
 private fun ChatDialog(pal: Pal, onClose: () -> Unit) {
+    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("💬 কথোপকথন") },
@@ -1194,15 +1211,30 @@ private fun ChatDialog(pal: Pal, onClose: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (UiState.transcript.isEmpty()) Text("এখনো কোনো কথা হয়নি। এই তালিকা শুধু ফোনের মেমোরিতে থাকে, অ্যাপ বন্ধ করলে মুছে যায়।", fontSize = 13.sp)
                 UiState.transcript.forEach { line ->
-                    Text(
-                        buildAnnotatedString {
-                            withStyle(SpanStyle(color = if (line.you) pal.cyan else pal.pink, fontWeight = FontWeight.Bold)) {
-                                append(if (line.you) "YOU  " else "কথা AI  ")
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = if (line.you) pal.cyan else pal.pink, fontWeight = FontWeight.Bold)) {
+                                    append(if (line.you) "YOU  " else "কথা AI  ")
+                                }
+                                append(line.text)
+                            },
+                            fontSize = 14.sp
+                        )
+                        if (!line.you && line.text.isNotBlank()) {
+                            Row {
+                                TextButton(onClick = {
+                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kotha AI", line.text))
+                                    Toast.makeText(context, "উত্তর কপি হয়েছে", Toast.LENGTH_SHORT).show()
+                                }) { Text("📋 কপি", fontSize = 10.sp) }
+                                TextButton(onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, line.text) }
+                                    context.startActivity(Intent.createChooser(share, "উত্তর শেয়ার করো"))
+                                }) { Text("↗ শেয়ার", fontSize = 10.sp) }
                             }
-                            append(line.text)
-                        },
-                        fontSize = 14.sp
-                    )
+                        }
+                    }
                 }
             }
         },
@@ -1467,6 +1499,18 @@ private fun HomeTab(
 
     if (!micOk) {
         Button(onClick = onAskMic, modifier = Modifier.fillMaxWidth()) { Text("🎤 মাইক্রোফোনের অনুমতি দাও") }
+    }
+
+    // ---- Super-AI Quick Tools ----
+    Section(pal, "✨ SUPER AI TOOLS") {
+        Text("যে কাজটি চাও, বোতাম চাপো; এরপর বিষয়টি লিখে SEND করো।", fontSize = 11.sp, color = pal.sub)
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf("✍️ লেখালেখি" to "লেখালেখি: ", "💻 কোডিং" to "কোডিং: ", "📚 টিউটর" to "পড়াশোনা: ", "📝 সারাংশ" to "সারাংশ: ", "💡 প্ল্যান" to "প্ল্যান: ").forEach { (label, prefix) ->
+                OutlinedButton(onClick = { input = prefix }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 5.dp)) {
+                    Text(label, fontSize = 9.sp, maxLines = 1)
+                }
+            }
+        }
     }
 
     // ---- লেখার ঘর আর নিচের কন্ট্রোল বার ----
@@ -1758,6 +1802,7 @@ private fun LockTab(pal: Pal, prefs: Prefs, locks: List<AppLock>, onChanged: () 
 private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChanged: () -> Unit) {
     var board by remember { mutableStateOf(List(9) { "" }) }
     var boardMessage by remember { mutableStateOf("তুমি X, কথা AI O। ঘর বেছে নাও!") }
+    var difficulty by rememberSaveable { mutableStateOf(prefs.ticTacToeDifficulty) }
     val winLines = listOf(listOf(0,1,2), listOf(3,4,5), listOf(6,7,8), listOf(0,3,6), listOf(1,4,7), listOf(2,5,8), listOf(0,4,8), listOf(2,4,6))
     fun winner(b: List<String>): String? {
         for (line in winLines) {
@@ -1773,13 +1818,34 @@ private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChange
                 winner(trial) == mark
             }
         }
-        return winningMove("O") ?: winningMove("X") ?: listOf(4, 0, 2, 6, 8, 1, 3, 5, 7).firstOrNull { b[it].isEmpty() }
+        if (difficulty == "EASY") return b.indices.filter { b[it].isEmpty() }.randomOrNull()
+        if (difficulty == "PRO") {
+            fun score(state: List<String>, aiTurn: Boolean, depth: Int): Int {
+                return when (winner(state)) {
+                    "O" -> 10 - depth
+                    "X" -> depth - 10
+                    else -> if (state.all { it.isNotEmpty() }) 0 else {
+                        val scores = state.indices.filter { state[it].isEmpty() }.map { cell ->
+                            val next = state.toMutableList()
+                            next[cell] = if (aiTurn) "O" else "X"
+                            score(next, !aiTurn, depth + 1)
+                        }
+                        if (aiTurn) scores.maxOrNull() ?: 0 else scores.minOrNull() ?: 0
+                    }
+                }
+            }
+            return b.indices.filter { b[it].isEmpty() }.maxByOrNull { cell ->
+                val next = b.toMutableList(); next[cell] = "O"
+                score(next, false, 0)
+            }
+        }
+        return winningMove("O") ?: winningMove("X") ?: listOf(4, 0, 2, 6, 8, 1, 3, 5, 7).filter { b[it].isEmpty() }.randomOrNull()
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Section(pal, "🎮 NEON GAMING MODE") {
             Text(if (UiState.gamingMode) "গেমিং মোড চালু — ব্যাকগ্রাউন্ড উত্তর সংক্ষিপ্ত থাকবে" else "গেমিং মোড বন্ধ", color = pal.sub)
             Button(onClick = { onSend(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো") }, modifier = Modifier.fillMaxWidth()) { Text(if (UiState.gamingMode) "গেমিং মোড বন্ধ" else "গেমিং মোড চালু") }
-            Text("Level ${prefs.playerLevel}  •  ${prefs.totalXp} XP  •  Streak ${prefs.currentStreak}", color = pal.cyan, fontWeight = FontWeight.Bold)
+            Text("Level ${prefs.playerLevel}  •  ${prefs.totalXp} XP  •  Daily ${prefs.currentStreak}  •  Win streak ${prefs.gameWinStreak}  •  Combo ${prefs.gameCombo}", color = pal.cyan, fontWeight = FontWeight.Bold)
             Text("RPS ${prefs.rpsWins}W/${prefs.rpsLosses}L • Quiz ${prefs.quizCorrect}/${prefs.quizPlayed} • Tic-Tac-Toe ${prefs.ticTacToeWins}W/${prefs.ticTacToeLosses}L • Best Guess ${if (prefs.bestGuessAttempts == 0) "—" else prefs.bestGuessAttempts}", color = pal.sub, fontSize = 11.sp)
         }
         Section(pal, "🕹️ QUICK MINI-GAMES") {
@@ -1789,11 +1855,27 @@ private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChange
                     OutlinedButton(onClick = { onSend("পাথর কাগজ কাঁচি $choice") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(choice) }
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Quiz", color = pal.sub, fontSize = 11.sp)
+                listOf("EASY", "NORMAL", "PRO").forEach { level ->
+                    TextButton(onClick = { prefs.quizDifficulty = level; onChanged() }) { Text(if (prefs.quizDifficulty == level) "[$level]" else level, fontSize = 10.sp) }
+                }
+            }
             Button(onClick = { onSend("কুইজ খেলবো") }, modifier = Modifier.fillMaxWidth()) { Text("🧠 বাংলা কুইজ শুরু") }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { onSend("হিন্ট দাও") }, modifier = Modifier.weight(1f)) { Text("💡 কুইজ হিন্ট") }
+                OutlinedButton(onClick = { onSend("হিন্ট দাও") }, modifier = Modifier.weight(1f)) { Text("🔢 নাম্বার হিন্ট") }
+            }
             Button(onClick = { onSend("শব্দ খেলা শুরু করো") }, modifier = Modifier.fillMaxWidth()) { Text("🔤 শব্দ খেলা") }
             Button(onClick = { onSend("অ্যাডভেঞ্চার গল্প খেলবো") }, modifier = Modifier.fillMaxWidth()) { Text("🗺️ অ্যাডভেঞ্চার গল্প") }
         }
         Section(pal, "⭕ TIC-TAC-TOE • তুমি X") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Difficulty", color = pal.sub, modifier = Modifier.weight(1f))
+                listOf("EASY", "NORMAL", "PRO").forEach { level ->
+                    TextButton(onClick = { difficulty = level; prefs.ticTacToeDifficulty = level; onChanged() }) { Text(if (difficulty == level) "[$level]" else level, fontSize = 10.sp) }
+                }
+            }
             Text(boardMessage, color = pal.sub)
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 (0..2).forEach { row ->
@@ -1806,9 +1888,11 @@ private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChange
                                 if (winner(next) == null) aiMove(next)?.let { next[it] = "O" }
                                 board = next
                                 val w = winner(next)
+                                val event = when (w) { "X" -> "জয়"; "O" -> "পরাজয়"; else -> if (next.all { it.isNotEmpty() }) "ড্র" else "চাল" }
                                 boardMessage = when (w) { "X" -> "তুমি জিতেছো! দারুণ!"; "O" -> "কথা AI জিতেছে—আবার খেলো!"; else -> if (next.all { it.isNotEmpty() }) "ড্র হয়েছে!" else "চাল দাও বস!" }
-                                if (w == "X") { prefs.ticTacToeWins++; prefs.recordPlay(); onChanged() }
+                                if (w == "X") { prefs.ticTacToeWins++; onChanged() }
                                 else if (w == "O") { prefs.ticTacToeLosses++; onChanged() }
+                                onSend("গেম ইভেন্ট: $event")
                             }, shape = RoundedCornerShape(12.dp), color = pal.card, tonalElevation = 2.dp) {
                                 Box(contentAlignment = Alignment.Center) { Text(board[i].ifEmpty { "·" }, fontSize = 30.sp, color = if (board[i] == "X") pal.cyan else pal.pink, fontWeight = FontWeight.Bold) }
                             }
@@ -1816,7 +1900,7 @@ private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChange
                     }
                 }
             }
-            OutlinedButton(onClick = { board = List(9) { "" }; boardMessage = "নতুন রাউন্ড! তুমি X, কথা AI O।" }, modifier = Modifier.fillMaxWidth()) { Text("আবার খেলি") }
+            OutlinedButton(onClick = { board = List(9) { "" }; boardMessage = "নতুন রাউন্ড! তুমি X, কথা AI O।"; onSend("গেম ইভেন্ট: চাল") }, modifier = Modifier.fillMaxWidth()) { Text("আবার খেলি") }
         }
         Section(pal, "💧 WELLNESS & MOOD") {
             Text("আজকের পানি: ${prefs.waterGlasses} গ্লাস • মুড: ${prefs.moodToday}", color = pal.sub)

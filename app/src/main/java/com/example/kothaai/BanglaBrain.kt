@@ -23,7 +23,8 @@ enum class Emotion(val emoji: String, val pitch: Float, val rate: Float) {
     SAD("😢", 1.17f, 0.95f),
     ANGRY("😤", 1.20f, 1.03f),
     AFFECTIONATE("🥰", 1.26f, 0.97f),
-    FAREWELL("👋", 1.21f, 0.96f)
+    FAREWELL("👋", 1.21f, 0.96f),
+    PLAYFUL("😜", 1.30f, 1.07f)
 }
 
 /** উত্তর বলা শেষে কী হবে: আবার শোনা, কাজ শেষ হওয়ার অপেক্ষা, নাকি স্ট্যান্ডবাই */

@@ -293,7 +293,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             if (lastPitch > 0f) p = (lastPitch + (p - lastPitch).coerceIn(-0.03f, 0.03f))
             lastPitch = p
             tts.setPitch(p)
-            tts.setSpeechRate((baseRate + dr).coerceIn(0.92f, 1.08f))
+            val gamingLift = if (prefs.gamingMode && reply.emotion == Emotion.PLAYFUL) 0.025f else 0f
+            tts.setSpeechRate((baseRate + dr + gamingLift).coerceIn(0.92f, 1.08f))
             val cid = if (i == chunks.lastIndex) id else "$id-$i"
             val r = tts.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), cid)
             if (r != TextToSpeech.SUCCESS) failed = true

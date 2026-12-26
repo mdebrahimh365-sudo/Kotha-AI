@@ -56,7 +56,7 @@ class Commands(context: Context) {
 
     private fun remember(user: String, reply: String, chat: Boolean) {
         history.add(Turn(user.take(300), reply.take(400), chat))
-        while (history.size > 8) history.removeAt(0)
+        while (history.size > 10) history.removeAt(0)
     }
 
     /** Gemini-কে দেওয়ার মতো আগের আলাপ: ফোনের কাজ (মেসেজ, কল ইত্যাদি) বাদ */
@@ -168,6 +168,32 @@ class Commands(context: Context) {
         }
         UiState.orb = OrbState.THINKING
 
+        if (t.startsWith("গেম ইভেন্ট ")) {
+            val event = t.removePrefix("গেম ইভেন্ট ").trim()
+            val reply = when (event) {
+                "জয়", "জয়", "win" -> { val bonus = prefs.recordGameWin(25); Reply("ওহ নো! তুমি আমাকে হারিয়ে দিলে! বস, তুমি তো আসল প্রো প্লেয়ার! কম্বো বোনাস ${bonus} XP!", Emotion.PLAYFUL) }
+                "পরাজয়", "হার", "loss" -> { prefs.recordGameLoss(); Reply("হা হা! হেরে গেলা তো বস! আর একটা ম্যাচ খেলো নাকি ভয় পেলে? 😜", Emotion.PLAYFUL) }
+                "ড্র", "draw" -> { prefs.recordGameDraw(); Reply("উফ! একটুর জন্য বাঁচলে বস, ম্যাচটা ড্র হলো!", Emotion.PLAYFUL) }
+                else -> Reply(listOf("হুম, ভালো চাল দিয়েছো বস!", "এইবার আমি কী করি দেখো!", "সাবধান, আমি কিন্তু জিতে যাচ্ছি! 😜").random(), Emotion.PLAYFUL)
+            }
+            return done(reply)
+        }
+
+        // Super-AI tools: অনলাইন Gemini, Key না থাকলে স্মার্ট অফলাইন fallback।
+        val toolPrompt = when {
+            t.startsWith("লেখালেখি ") -> "বাংলাদেশি প্রেক্ষাপটে প্রাঞ্জল বাংলায় লেখাটি তৈরি করো: ${input.substringAfter(':', input).trim()}"
+            t.startsWith("কোডিং ") -> "কোডিং সহায়তা দাও। ব্যাখ্যা, সঠিক কোড ব্লক ও প্রয়োজনীয় ব্যবহার দেখাও: ${input.substringAfter(':', input).trim()}"
+            t.startsWith("পড়াশোনা ") || t.startsWith("স্টাডি ") -> "শিক্ষকের মতো সহজ বাংলায় ধাপে ধাপে বুঝিয়ে দাও: ${input.substringAfter(':', input).trim()}"
+            t.startsWith("সারাংশ ") || BanglaBrain.has(t, "এটার মূল কথা বলো", "এটার সারাংশ বলো") -> "নিচের লেখার মূল কথা ৫টি সংক্ষিপ্ত বুলেটে দাও: ${if (t.startsWith("সারাংশ ")) input.substringAfter(':', input).trim() else lastOfflineReply ?: lastOfflineQuestion ?: input}"
+            t.startsWith("প্ল্যান ") || t.startsWith("আইডিয়া ") || t.startsWith("আইডিয়া ") -> "বাস্তবসম্মত পরিকল্পনা ও চেকলিস্ট তৈরি করো: ${input.substringAfter(':', input).trim()}"
+            else -> null
+        }
+        if (toolPrompt != null) {
+            chatTurn = true
+            if (prefs.apiKey.isBlank()) return done(offlineSuperTool(input, t))
+            return askAi(toolPrompt, BanglaBrain.norm(toolPrompt), done)
+        }
+
         // ০. হোয়াটসঅ্যাপ বা কলের অনুমতির উত্তর
         if (answerPending(t, done)) return
 
@@ -220,25 +246,30 @@ class Commands(context: Context) {
             }
         }
 
-        // গেমের চলমান রাউন্ড: উত্তর/চাল আগে যাচাই
+        // গেমের চলমান রাউন্ড: হিন্ট ও উত্তর/চাল আগে যাচাই
+        if (guessSecret in 1..100 && BanglaBrain.has(t, "হিন্ট", "ইঙ্গিত")) {
+            val hint = if (guessSecret % 2 == 0) "সংখ্যাটা জোড়" else "সংখ্যাটা বিজোড়"
+            return done(Reply("হিন্ট: $hint, আর সংখ্যাটা ${if (guessSecret > 50) "৫০-এর বেশি" else "৫০ বা তার কম"}। এবার ধরো বস!", Emotion.PLAYFUL))
+        }
         if (guessSecret in 1..100) {
             val n = BanglaBrain.toAsciiDigits(t).filter { it.isDigit() }.toIntOrNull()
             if (n != null && n in 1..100) {
                 guessAttempts++
                 return done(when {
-                    n == guessSecret -> { prefs.recordPlay(); if (prefs.bestGuessAttempts == 0 || guessAttempts < prefs.bestGuessAttempts) prefs.bestGuessAttempts = guessAttempts; guessSecret = 0; Reply("ইয়াহু! ${BanglaBrain.toBnDigits(n.toString())} একদম ঠিক! মাত্র ${BanglaBrain.toBnDigits(guessAttempts.toString())} চেষ্টায় জিতেছো।", Emotion.HAPPY) }
-                    n < guessSecret -> Reply("আরও বড় বলো বস! 😄", Emotion.ANGRY)
-                    else -> Reply("আরও ছোট বলো! একটু কমাও।", Emotion.ANGRY)
+                    n == guessSecret -> { val bonus = prefs.recordGameWin(15); if (prefs.bestGuessAttempts == 0 || guessAttempts < prefs.bestGuessAttempts) prefs.bestGuessAttempts = guessAttempts; guessSecret = 0; Reply("ওয়াও বস! একদম ধরে ফেলেছো! ${BanglaBrain.toBnDigits(n.toString())} ঠিক উত্তর। কম্বো বোনাস ${bonus} XP!", Emotion.PLAYFUL) }
+                    n < guessSecret -> Reply("হুম, কাছাকাছি যাচ্ছো! আরেকটু বড় বলো বস! 😜", Emotion.PLAYFUL)
+                    else -> Reply("আহা, বেশি হয়ে গেছে! একটু কমাও, আমি কিন্তু মজা পাচ্ছি! 😜", Emotion.PLAYFUL)
                 })
             }
         }
         activeQuizAnswer?.let { answer ->
+            if (BanglaBrain.has(t, "হিন্ট", "ইঙ্গিত")) return done(Reply("একটা হিন্ট: উত্তরটা ‘${answer.firstOrNull() ?: 'অ'}’ অক্ষর দিয়ে শুরু। পারবে বস!", Emotion.PLAYFUL))
             if (t.length < 80 && !BanglaBrain.has(t, "কুইজ", "আরেকটা", "বন্ধ", "গেম", "হেল্প", "এসওএস", "ইমার্জেন্সি", "জরুরি", "কল", "ফোন", "মেসেজ", "স্ক্রিন", "টর্চ", "পানি", "মুড", "খরচ", "টাকা", "ডলার", "কিলোমিটার", "মিটার", "কেজি", "অনুবাদ", "ইংরেজি", "বাংলা")) {
                 activeQuizAnswer = null
                 val ok = BanglaBrain.norm(t).contains(BanglaBrain.norm(answer)) || BanglaBrain.norm(answer).contains(BanglaBrain.norm(t))
                 prefs.recordQuizResult(ok)
-                if (ok) prefs.recordPlay()
-                return done(if (ok) Reply("দারুণ! একদম সঠিক উত্তর! XP পেলে বস!", Emotion.HAPPY) else Reply("ভালো চেষ্টা! সঠিক উত্তর ছিল ${answer}। আরেকটা খেলবে?", Emotion.AFFECTIONATE))
+                if (ok) prefs.recordGameWin(15) else prefs.recordGameLoss()
+                return done(if (ok) Reply("ওয়াও বস! একদম সঠিক! ${prefs.gameWinStreak} ম্যাচের জয়-ধারা! 😄", Emotion.PLAYFUL) else Reply("আহারে বস! এবার মিস! উত্তর ছিল ${answer}। আরেকটা দাও, এবার কিন্তু ছাড়বো না!", Emotion.PLAYFUL))
             }
         }
         if (rpsAwaitingChoice && BanglaBrain.has(t, "পাথর", "কাগজ", "কাঁচি", "কাচি")) {
@@ -246,21 +277,20 @@ class Commands(context: Context) {
             val userChoice = when { BanglaBrain.has(t, "পাথর") -> "পাথর"; BanglaBrain.has(t, "কাগজ") -> "কাগজ"; else -> "কাঁচি" }
             val aiChoice = listOf("পাথর", "কাগজ", "কাঁচি").random()
             val userWon = (userChoice == "পাথর" && aiChoice == "কাঁচি") || (userChoice == "কাগজ" && aiChoice == "পাথর") || (userChoice == "কাঁচি" && aiChoice == "কাগজ")
-            if (userWon) prefs.rpsWins++ else if (userChoice != aiChoice) prefs.rpsLosses++
-            prefs.recordPlay()
-            return done(Reply(if (userChoice == aiChoice) "আমিও $aiChoice! ড্র হয়েছে বস।" else if (userWon) "আহা! তুমি $userChoice, আমি ${aiChoice}—তুমি জিতেছো! 😄" else "হা হা! তুমি $userChoice, আমি ${aiChoice}—এবার আমি জিতলাম!", if (userWon) Emotion.HAPPY else Emotion.ANGRY))
+            if (userWon) { prefs.rpsWins++; prefs.recordGameWin(20) } else if (userChoice != aiChoice) { prefs.rpsLosses++; prefs.recordGameLoss() } else prefs.recordGameDraw()
+            return done(Reply(if (userChoice == aiChoice) "উফ! একটুর জন্য বাঁচলে বস, ড্র হলো!" else if (userWon) "ওহ নো! তুমি আমাকে হারিয়ে দিলে! বস, তুমি তো আসল প্রো প্লেয়ার!" else "হা হা! হেরে গেলা তো বস! আমি $aiChoice দিয়েই তোমার $userChoice হারালাম! আরেকটা খেলো নাকি ভয় পেলে?", Emotion.PLAYFUL))
         }
         if (wordChainActive && t.length <= 30 && t.all { it.isLetter() } && !BanglaBrain.has(t, "হেল্প", "এসওএস", "জরুরি", "ইমার্জেন্সি")) {
             if (t.firstOrNull()?.toString() != lastWordEnding) return done(Reply("শব্দটা ‘${lastWordEnding}’ দিয়ে শুরু করো বস।", Emotion.NORMAL))
             lastWordEnding = t.lastOrNull()?.toString() ?: "ক"
-            prefs.recordPlay()
-            return done(Reply("বাহ! ${input}। এবার ‘${lastWordEnding}’ দিয়ে আরেকটা শব্দ বলো।", Emotion.HAPPY))
+            prefs.recordGameWin(5)
+            return done(Reply("হুম, ভালো চাল দিয়েছো বস! ${input}। এবার ‘${lastWordEnding}’ দিয়ে আরেকটা শব্দ বলো!", Emotion.PLAYFUL))
         }
         if (BanglaBrain.has(t, "শব্দ খেলা বন্ধ", "শব্দ চেইন বন্ধ")) { wordChainActive = false; lastWordEnding = ""; return done(Reply("শব্দ খেলা থামালাম বস।", Emotion.NORMAL)) }
         if (storyChoicePending && BanglaBrain.has(t, "a", "এ", "এক", "বাম", "১", "এক নম্বর", "b", "বি", "দুই", "ডান", "২", "দুই নম্বর")) {
             storyChoicePending = false
-            prefs.recordPlay()
-            return done(if (BanglaBrain.has(t, "a", "এ", "এক", "বাম", "১", "এক নম্বর")) Reply("তুমি বাঁ দিকের গুহায় ঢুকলে। ভেতরে পুরোনো মানচিত্র আর ঝলমলে চাবি! গল্পের এই পর্বে তুমি জিতে গেলে।", Emotion.HAPPY) else Reply("তুমি ডান দিকের সেতু পেরোলে। ওপারে বন্ধুসুলভ ড্রাগন তোমাকে গুপ্তধনের পথ দেখাল! দারুণ অভিযান।", Emotion.HAPPY))
+            prefs.recordGameWin(10)
+            return done(if (BanglaBrain.has(t, "a", "এ", "এক", "বাম", "১", "এক নম্বর")) Reply("দারুণ চাল বস! গুহায় ঢুকে গুপ্তধনের মানচিত্র পেয়ে গেলে! পরের পর্বে আরও চমক আছে!", Emotion.PLAYFUL) else Reply("বাহ, সাহসী সিদ্ধান্ত! ড্রাগন তোমার বন্ধু হয়ে গেল। তুমি তো গল্পের হিরো বস!", Emotion.PLAYFUL))
         }
 
         if (BanglaBrain.has(t, "গেমিং মোড চালু", "গেম মোড চালু", "গেমিং মোড অন", "গেম মোড অন")) {
@@ -273,23 +303,28 @@ class Commands(context: Context) {
         }
         if (BanglaBrain.has(t, "নাম্বার গেম", "সংখ্যা অনুমান", "নাম্বার গেম খেল")) {
             guessSecret = (1..100).random(); guessAttempts = 0; prefs.recordPlay()
-            return done(Reply("চলো সংখ্যা অনুমান খেলি! ১ থেকে ১০০-এর মধ্যে একটা সংখ্যা ভেবেছি। তোমার প্রথম অনুমান বলো।", Emotion.HAPPY))
+            return done(Reply("চলো বস, সংখ্যা অনুমান খেলি! ১ থেকে ১০০-এর মধ্যে একটা সংখ্যা ভেবেছি। দেখি তোমার মাথা কত শার্প! হিন্ট চাইলে বলো।", Emotion.PLAYFUL))
         }
         if (BanglaBrain.has(t, "পাথর কাগজ কাঁচি", "পাথর-কাগজ-কাঁচি", "রক পেপার সিজর")) {
             val user = if (BanglaBrain.has(t, "খেলি", "খেলবো", "খেলব", "খেলতে চাই")) "" else when { BanglaBrain.has(t, "পাথর") -> "পাথর"; BanglaBrain.has(t, "কাগজ") -> "কাগজ"; BanglaBrain.has(t, "কাঁচি", "কাচি") -> "কাঁচি"; else -> "" }
-            if (user.isBlank()) { rpsAwaitingChoice = true; return done(Reply("চলো খেলি! পাথর, কাগজ, না কাঁচি—একটা বলো।", Emotion.HAPPY)) }
+            if (user.isBlank()) { rpsAwaitingChoice = true; return done(Reply("চলো বস! পাথর, কাগজ, না কাঁচি—একটা বেছে নাও। দেখি কে জেতে! 😜", Emotion.PLAYFUL)) }
             val ai = listOf("পাথর", "কাগজ", "কাঁচি").random()
             val win = (user == "পাথর" && ai == "কাঁচি") || (user == "কাগজ" && ai == "পাথর") || (user == "কাঁচি" && ai == "কাগজ")
-            if (win) prefs.rpsWins++ else if (user != ai) prefs.rpsLosses++
-            prefs.recordPlay()
-            return done(Reply(if (user == ai) "আমিও $ai! ড্র হয়েছে বস।" else if (win) "আহা! তুমি $user, আমি ${ai}—তুমি জিতেছো! 😄" else "হা হা! তুমি $user, আমি ${ai}—এবার আমি জিতলাম!", if (win) Emotion.HAPPY else Emotion.ANGRY))
+            if (win) { prefs.rpsWins++; prefs.recordGameWin(20) } else if (user != ai) { prefs.rpsLosses++; prefs.recordGameLoss() } else prefs.recordGameDraw()
+            return done(Reply(if (user == ai) "উফ! একটুর জন্য বাঁচলে বস, ম্যাচটা ড্র হলো!" else if (win) "ওহ নো! তুমি আমাকে হারিয়ে দিলে! বস, তুমি তো আসল প্রো প্লেয়ার!" else "হা হা! হেরে গেলা তো বস! আর একটা ম্যাচ খেলো নাকি ভয় পেলে?", Emotion.PLAYFUL))
         }
         if (BanglaBrain.has(t, "কুইজ খেল", "বাংলা কুইজ", "সাধারণ জ্ঞান কুইজ")) {
-            val qa = offlineQuiz().random(); activeQuizAnswer = qa.second; prefs.recordPlay()
-            return done(Reply("কুইজ টাইম! ${qa.first} উত্তর বলো।", Emotion.HAPPY))
+            val pool = offlineQuiz()
+            val qa = when (prefs.quizDifficulty) {
+                "EASY" -> pool.take(18).random()
+                "PRO" -> pool.drop(25).random()
+                else -> pool.random()
+            }
+            activeQuizAnswer = qa.second; prefs.recordPlay()
+            return done(Reply("${prefs.quizDifficulty} কুইজ! ${qa.first} উত্তর বলো। হিন্ট চাইলে বলো ‘হিন্ট দাও’।", Emotion.PLAYFUL))
         }
         if (BanglaBrain.has(t, "শব্দ খেলা", "শব্দ চেইন", "শেষ অক্ষর দিয়ে শব্দ", "শেষ অক্ষর দিয়ে শব্দ")) {
-            if (lastWordEnding.isBlank()) { wordChainActive = true; lastWordEnding = "ক"; return done(Reply("শব্দ খেলা শুরু! ‘ক’ দিয়ে একটা বাংলা শব্দ বলো।", Emotion.HAPPY)) }
+            if (lastWordEnding.isBlank()) { wordChainActive = true; lastWordEnding = "ক"; return done(Reply("শব্দ চেইন শুরু বস! ‘ক’ দিয়ে একটা বাংলা শব্দ বলো। দেখি কতদূর যাও! 😜", Emotion.PLAYFUL)) }
             val word = input.trim().split(Regex("\\s+")).lastOrNull().orEmpty()
             val first = word.firstOrNull()?.toString().orEmpty()
             if (first != lastWordEnding) return done(Reply("শব্দটা ‘${lastWordEnding}’ দিয়ে শুরু করো বস।", Emotion.NORMAL))
@@ -298,7 +333,7 @@ class Commands(context: Context) {
         }
         if (BanglaBrain.has(t, "অ্যাডভেঞ্চার গল্প", "গল্পের নায়ক", "গল্পের নায়ক")) {
             storyChoicePending = true; prefs.recordPlay()
-            return done(Reply("তুমি গল্পের নায়ক! সামনে দুই রাস্তা—A: বাঁ পাশের রহস্যময় গুহা, B: ডান পাশের পুরোনো সেতু। কোনটা বেছে নেবে? A না B বলো।", Emotion.HAPPY))
+            return done(Reply("চলো হিরো বস! সামনে দুই রাস্তা—A: বাঁ পাশের রহস্যময় গুহা, B: ডান পাশের পুরোনো সেতু। কোনটা নেবে? 😜", Emotion.PLAYFUL))
         }
         if (BanglaBrain.has(t, "মুড খুশি", "আজ খুশি", "মুড সাধারণ", "মুড চিন্তিত", "মুড ক্লান্ত")) {
             val mood = when { BanglaBrain.has(t, "চিন্তিত") -> "চিন্তিত"; BanglaBrain.has(t, "ক্লান্ত") -> "ক্লান্ত"; BanglaBrain.has(t, "খুশি") -> "খুশি"; else -> "সাধারণ" }
@@ -383,6 +418,21 @@ class Commands(context: Context) {
             return done(Reply(stories[(System.currentTimeMillis() % stories.size).toInt()], Emotion.HAPPY))
         }
 
+        // সাধারণ ভাষার AI tool request-গুলোকে একই Super-AI pipeline-এ পাঠাও।
+        if (BanglaBrain.has(t, "জন্মদিনের উইশ লিখে দাও", "জন্মদিনের শুভেচ্ছা লিখে দাও", "পাইথনে হ্যালো ওয়ার্ল্ড কোড দাও")) {
+            chatTurn = true
+            val prompt = when {
+                BanglaBrain.has(t, "পাইথনে") -> "পাইথনে Hello World-এর কোড দাও এবং প্রতিটি লাইনের কাজ বাংলায় বুঝিয়ে দাও।"
+                else -> "একটি আন্তরিক, সুন্দর জন্মদিনের শুভেচ্ছা বার্তা বাংলায় লিখে দাও।"
+            }
+            if (prefs.apiKey.isBlank()) {
+                val offline = if (BanglaBrain.has(t, "পাইথনে")) offlineSuperTool("কোডিং: Python Hello World", "কোডিং পাইথন হ্যালো hello")
+                    else offlineSuperTool("লেখালেখি: জন্মদিনের শুভেচ্ছা", "লেখালেখি জন্মদিন শুভেচ্ছা")
+                return done(offline)
+            }
+            return askAi(prompt, BanglaBrain.norm(prompt), done)
+        }
+
         // ৫. ফোনের কাজ
         if (act(input, t, done)) return
 
@@ -416,6 +466,63 @@ class Commands(context: Context) {
     }
 
 
+
+    /** Gemini Key না থাকলেও লেখালেখি/কোডিং/স্টাডি/সারাংশ/প্ল্যানের ছোট অফলাইন টেমপ্লেট। */
+    private fun offlineSuperTool(input: String, normalized: String): Reply {
+        val body = when {
+            normalized.startsWith("সারাংশ ") && !input.contains(':') -> (lastOfflineReply ?: lastOfflineQuestion ?: "").trim()
+            else -> input.substringAfter(':', "").trim().ifBlank { input.trim() }
+        }
+        val answer = when {
+            normalized.startsWith("কোডিং ") && BanglaBrain.has(normalized, "পাইথন", "python") && BanglaBrain.has(normalized, "হ্যালো", "hello") ->
+                """Python কোড:
+```python
+print("Hello, World!")
+```
+`print()` স্ক্রিনে লেখাটি দেখায়।"""
+            normalized.startsWith("কোডিং ") && BanglaBrain.has(normalized, "কোটলিন", "kotlin") ->
+                """Kotlin কোড:
+```kotlin
+fun main() {
+    println("Hello, World!")
+}
+```
+`main()` থেকেই প্রোগ্রাম শুরু হয়।"""
+            normalized.startsWith("কোডিং ") && BanglaBrain.has(normalized, "html", "ওয়েব পেজ", "ওয়েব পেজ") ->
+                """HTML নমুনা:
+```html
+<!doctype html>
+<html lang="bn"><meta charset="utf-8"><title>আমার পেজ</title><body><h1>হ্যালো!</h1></body></html>
+```"""
+            normalized.startsWith("কোডিং ") -> "অফলাইনে কোডের অনুরোধটি পুরো বুঝতে পারিনি। ভাষা (Python/Kotlin/HTML), প্রত্যাশিত কাজ ও error message একসাথে লিখে দাও।"
+            normalized.startsWith("লেখালেখি ") && BanglaBrain.has(normalized, "জন্মদিন", "উইশ", "শুভেচ্ছা") ->
+                "শুভ জন্মদিন! 🎉 তোমার নতুন বছরটা আনন্দ, সুস্থতা আর সুন্দর সব অর্জনে ভরে উঠুক। সব স্বপ্ন ধীরে ধীরে সত্যি হোক—অনেক ভালোবাসা ও শুভকামনা! 💖"
+            normalized.startsWith("লেখালেখি ") ->
+                """নিচের খসড়াটি নিজের তথ্য দিয়ে পূরণ করো:
+
+বিষয়: [বিষয়]
+
+প্রিয় [নাম/স্যার/ম্যাডাম],
+[মূল বক্তব্য ২–৩ বাক্যে লিখুন।]
+
+ধন্যবাদান্তে,
+[তোমার নাম]
+
+বিষয় বা উপলক্ষ দিলে আরও নির্দিষ্ট করে লিখতে পারবো।"""
+            normalized.startsWith("পড়াশোনা ") || normalized.startsWith("স্টাডি ") ->
+                "চলো বিষয়টা সহজভাবে বুঝি: ‘${body.take(180)}’।\n১) আগে মূল ধারণাটা চিহ্নিত করো।\n২) সেটাকে ছোট ছোট ধাপে ভাগ করো।\n৩) একটি বাস্তব উদাহরণ দিয়ে মিলিয়ে নাও।\n\nনির্দিষ্ট অধ্যায়/প্রশ্ন দিলে ধাপে ধাপে সমাধান সাজিয়ে দেবো।"
+            normalized.startsWith("সারাংশ ") -> {
+                val sentences = body.split(Regex("(?<=[।.!?])\\s+|\\n+")).map { it.trim() }.filter { it.length > 12 }
+                val chosen = (sentences.take(2) + sentences.sortedByDescending { it.length }.take(3)).distinct().take(5)
+                if (chosen.isEmpty()) "সারাংশ করার মতো লেখা পাইনি। ‘সারাংশ:’ লিখে এরপর লেখাটি পেস্ট করো।"
+                else "মূল কথা:\n" + chosen.joinToString("\n") { "• " + it.take(180) }
+            }
+            normalized.startsWith("প্ল্যান ") || normalized.startsWith("আইডিয়া ") || normalized.startsWith("আইডিয়া ") ->
+                "একটি সহজ পরিকল্পনা:\n১) লক্ষ্য ঠিক করো: ${body.take(100)}।\n২) কাজটিকে ২৫ মিনিটের ছোট সেশনে ভাগ করো।\n৩) প্রতিটি সেশনের পর ৫ মিনিট বিরতি নাও।\n৪) রাতে অগ্রগতি দেখে পরের দিনের ৩টি অগ্রাধিকার লিখে রাখো।"
+            else -> "এই কাজটি অফলাইনে সীমিতভাবে করতে পারি। ইন্টারনেট ও Gemini API Key চালু করলে বিস্তারিত উত্তর দেবো।"
+        }
+        return Reply(answer, Emotion.HAPPY)
+    }
 
     private fun offlineQuiz(): List<Pair<String, String>> = listOf(
         "বাংলাদেশের রাজধানী কী?" to "ঢাকা", "বাংলাদেশের জাতীয় ফুল কী?" to "শাপলা", "জাতীয় ফল কী?" to "কাঁঠাল", "জাতীয় মাছ কী?" to "ইলিশ", "জাতীয় পশু কী?" to "রয়েল বেঙ্গল টাইগার",
