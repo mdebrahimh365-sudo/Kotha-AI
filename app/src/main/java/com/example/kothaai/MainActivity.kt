@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         UiState.load(Prefs(this))
         setContent {
-            val pal = Pal(UiState.dark)
+            val pal = Pal(UiState.dark, UiState.gamingMode)
             MaterialTheme(colorScheme = scheme(pal)) {
                 KothaApp(pal, refresh) { refresh++ }
             }
@@ -150,17 +150,17 @@ class MainActivity : ComponentActivity() {
 
 // ---------------- রং ও থিম ----------------
 
-private class Pal(val dark: Boolean) {
-    val bgTop = if (dark) Color(0xFF0A0A0F) else Color(0xFFFFD6EC)
-    val bgBottom = if (dark) Color(0xFF161224) else Color(0xFFE5DBFF)
-    val card = if (dark) Color(0xFF1B1B24) else Color.White
-    val text = if (dark) Color.White else Color(0xFF1E1E2A)
+private class Pal(val dark: Boolean, val gaming: Boolean = false) {
+    val bgTop = if (gaming) Color(0xFF050A18) else if (dark) Color(0xFF0A0A0F) else Color(0xFFFFD6EC)
+    val bgBottom = if (gaming) Color(0xFF10103A) else if (dark) Color(0xFF161224) else Color(0xFFE5DBFF)
+    val card = if (gaming) Color(0xFF101A2D) else if (dark) Color(0xFF1B1B24) else Color.White
+    val text = if (dark || gaming) Color.White else Color(0xFF1E1E2A)
     val sub = text.copy(alpha = 0.7f)
     val pink = Color(0xFFFF2E93)
     val cyan = if (dark) Color(0xFF00E5FF) else Color(0xFF00A8C0)
 }
 
-private fun scheme(p: Pal) = if (p.dark) {
+private fun scheme(p: Pal) = if (p.dark || p.gaming) {
     darkColorScheme(
         primary = p.pink, onPrimary = Color.White, secondary = p.cyan,
         background = p.bgTop, onBackground = p.text, surface = p.card, onSurface = p.text,
@@ -493,7 +493,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
         })
     }
 
-    val tabs = listOf("🏠" to "হোম", "📌" to "স্মৃতি", "🔐" to "অ্যাপ লক", "⚙️" to "সেটিংস")
+    val tabs = listOf("🏠" to "হোম", "🎮" to "গেম", "📌" to "স্মৃতি", "🔐" to "অ্যাপ লক", "⚙️" to "সেটিংস")
 
     Box(
         Modifier
@@ -577,8 +577,9 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                             },
                             onAskMic = { permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }
                         )
-                        1 -> MemoriesTab(pal, prefs, memories, onChanged)
-                        2 -> LockTab(pal, prefs, locks, onChanged)
+                        1 -> GamingTab(pal, prefs, onSend = { ask(it) }, onChanged = onChanged)
+                        2 -> MemoriesTab(pal, prefs, memories, onChanged)
+                        3 -> LockTab(pal, prefs, locks, onChanged)
                         else -> SettingsTab(
                             pal = pal, prefs = prefs, voice = voice,
                             micOk = micOk, overlayOk = overlayOk, accessOk = accessOk,
@@ -1287,8 +1288,13 @@ private fun HomeTab(
         }
     }
     LaunchedEffect(Unit) {
+        var lastLowWarning = 0L
         while (true) {
             status = PhoneTools.status(context)
+            if (UiState.gamingMode && status.percent in 0..19 && System.currentTimeMillis() - lastLowWarning > 10 * 60_000L) {
+                lastLowWarning = System.currentTimeMillis()
+                toast(context, "বস, চার্জ কমে যাচ্ছে! চার্জার লাগাও!")
+            }
             delay(15_000)
         }
     }
@@ -1410,6 +1416,7 @@ private fun HomeTab(
     val studyLeft = UiState.studyEnd - now.timeInMillis
     val studyActive = UiState.studyEnd > 0L && studyLeft > 0L
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Pill("🎮 GAMING", Color(0xFF7C4DFF), UiState.gamingMode, Modifier.weight(1f)) { onSend(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো") }
         Pill("🎵 MUSIC", pal.pink, false, Modifier.weight(1f)) { onSend("মিউজিক মোড চালু করো") }
         Pill(
             if (studyActive) "📚 ${BanglaBrain.countdownLabel(studyLeft)}" else "📚 STUDY",
@@ -1441,6 +1448,20 @@ private fun HomeTab(
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("💸 TODAY'S EXPENSE", color = pal.cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text("${BanglaBrain.toBnDigits(prefs.todayExpenseTotal().toString())} টাকা", color = pal.pink, fontWeight = FontWeight.Bold)
+        }
+    }
+
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = pal.card)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🏆 LEVEL ${prefs.playerLevel} • ${if (prefs.playerLevel >= 20) "MASTER" else if (prefs.playerLevel >= 5) "PRO" else "NOVICE"} • ${BanglaBrain.toBnDigits(prefs.totalXp.toString())} XP", color = pal.cyan, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("🔥 ${BanglaBrain.toBnDigits(prefs.currentStreak.toString())} দিন", color = pal.pink, fontWeight = FontWeight.Bold)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🙂 মুড: ${prefs.moodToday}", color = pal.text, modifier = Modifier.weight(1f))
+                Text("💧 ${BanglaBrain.toBnDigits(prefs.waterGlasses.toString())} গ্লাস", color = pal.cyan)
+            }
+            Text("সাপ্তাহিক মুড: ${prefs.moodWeek().joinToString("  ·  ")}", fontSize = 10.sp, color = pal.sub)
         }
     }
 
@@ -1732,6 +1753,85 @@ private fun LockTab(pal: Pal, prefs: Prefs, locks: List<AppLock>, onChanged: () 
 }
 
 // ---------------- সেটিংস ----------------
+
+@Composable
+private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChanged: () -> Unit) {
+    var board by remember { mutableStateOf(List(9) { "" }) }
+    var boardMessage by remember { mutableStateOf("তুমি X, কথা AI O। ঘর বেছে নাও!") }
+    val winLines = listOf(listOf(0,1,2), listOf(3,4,5), listOf(6,7,8), listOf(0,3,6), listOf(1,4,7), listOf(2,5,8), listOf(0,4,8), listOf(2,4,6))
+    fun winner(b: List<String>): String? {
+        for (line in winLines) {
+            val mark = b[line[0]]
+            if (mark.isNotEmpty() && line.all { i -> b[i] == mark }) return mark
+        }
+        return null
+    }
+    fun aiMove(b: List<String>): Int? {
+        fun winningMove(mark: String): Int? = b.indices.firstOrNull { i ->
+            if (b[i].isNotEmpty()) false else {
+                val trial = b.toMutableList(); trial[i] = mark
+                winner(trial) == mark
+            }
+        }
+        return winningMove("O") ?: winningMove("X") ?: listOf(4, 0, 2, 6, 8, 1, 3, 5, 7).firstOrNull { b[it].isEmpty() }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Section(pal, "🎮 NEON GAMING MODE") {
+            Text(if (UiState.gamingMode) "গেমিং মোড চালু — ব্যাকগ্রাউন্ড উত্তর সংক্ষিপ্ত থাকবে" else "গেমিং মোড বন্ধ", color = pal.sub)
+            Button(onClick = { onSend(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো") }, modifier = Modifier.fillMaxWidth()) { Text(if (UiState.gamingMode) "গেমিং মোড বন্ধ" else "গেমিং মোড চালু") }
+            Text("Level ${prefs.playerLevel}  •  ${prefs.totalXp} XP  •  Streak ${prefs.currentStreak}", color = pal.cyan, fontWeight = FontWeight.Bold)
+            Text("RPS ${prefs.rpsWins}W/${prefs.rpsLosses}L • Quiz ${prefs.quizCorrect}/${prefs.quizPlayed} • Tic-Tac-Toe ${prefs.ticTacToeWins}W/${prefs.ticTacToeLosses}L • Best Guess ${if (prefs.bestGuessAttempts == 0) "—" else prefs.bestGuessAttempts}", color = pal.sub, fontSize = 11.sp)
+        }
+        Section(pal, "🕹️ QUICK MINI-GAMES") {
+            Button(onClick = { onSend("নাম্বার গেম খেলবো") }, modifier = Modifier.fillMaxWidth()) { Text("🔢 সংখ্যা অনুমান খেলি") }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("পাথর", "কাগজ", "কাঁচি").forEach { choice ->
+                    OutlinedButton(onClick = { onSend("পাথর কাগজ কাঁচি $choice") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(choice) }
+                }
+            }
+            Button(onClick = { onSend("কুইজ খেলবো") }, modifier = Modifier.fillMaxWidth()) { Text("🧠 বাংলা কুইজ শুরু") }
+            Button(onClick = { onSend("শব্দ খেলা শুরু করো") }, modifier = Modifier.fillMaxWidth()) { Text("🔤 শব্দ খেলা") }
+            Button(onClick = { onSend("অ্যাডভেঞ্চার গল্প খেলবো") }, modifier = Modifier.fillMaxWidth()) { Text("🗺️ অ্যাডভেঞ্চার গল্প") }
+        }
+        Section(pal, "⭕ TIC-TAC-TOE • তুমি X") {
+            Text(boardMessage, color = pal.sub)
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                (0..2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        (0..2).forEach { col ->
+                            val i = row * 3 + col
+                            Surface(Modifier.weight(1f).aspectRatio(1f).clickable {
+                                if (board[i].isNotEmpty() || winner(board) != null) return@clickable
+                                var next = board.toMutableList(); next[i] = "X"
+                                if (winner(next) == null) aiMove(next)?.let { next[it] = "O" }
+                                board = next
+                                val w = winner(next)
+                                boardMessage = when (w) { "X" -> "তুমি জিতেছো! দারুণ!"; "O" -> "কথা AI জিতেছে—আবার খেলো!"; else -> if (next.all { it.isNotEmpty() }) "ড্র হয়েছে!" else "চাল দাও বস!" }
+                                if (w == "X") { prefs.ticTacToeWins++; prefs.recordPlay(); onChanged() }
+                                else if (w == "O") { prefs.ticTacToeLosses++; onChanged() }
+                            }, shape = RoundedCornerShape(12.dp), color = pal.card, tonalElevation = 2.dp) {
+                                Box(contentAlignment = Alignment.Center) { Text(board[i].ifEmpty { "·" }, fontSize = 30.sp, color = if (board[i] == "X") pal.cyan else pal.pink, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+            }
+            OutlinedButton(onClick = { board = List(9) { "" }; boardMessage = "নতুন রাউন্ড! তুমি X, কথা AI O।" }, modifier = Modifier.fillMaxWidth()) { Text("আবার খেলি") }
+        }
+        Section(pal, "💧 WELLNESS & MOOD") {
+            Text("আজকের পানি: ${prefs.waterGlasses} গ্লাস • মুড: ${prefs.moodToday}", color = pal.sub)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { onSend("এক গ্লাস পানি খেলাম") }, modifier = Modifier.weight(1f)) { Text("+ পানি") }
+                OutlinedButton(onClick = { onSend("আজ খুশি") }, modifier = Modifier.weight(1f)) { Text("😊 খুশি") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("সাধারণ", "চিন্তিত", "ক্লান্ত").forEach { mood ->
+                    OutlinedButton(onClick = { onSend("মুড $mood") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) { Text(mood, fontSize = 11.sp) }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun SettingsTab(

@@ -613,6 +613,71 @@ class Prefs(context: Context) {
 
     fun expenseTotal(): Int = expenses().sumOf { it.amount }
 
+    // ---------------- গেম, XP, মুড ও পানি ট্র্যাকার ----------------
+    var gamingMode: Boolean
+        get() = sp.getBoolean("gaming_mode", false)
+        set(value) { sp.edit().putBoolean("gaming_mode", value).apply(); UiState.gamingMode = value }
+
+    var totalXp: Int
+        get() = sp.getInt("total_xp", 0)
+        set(value) { sp.edit().putInt("total_xp", value.coerceAtLeast(0)).apply(); UiState.totalXp = totalXp; UiState.playerLevel = playerLevel }
+
+    fun awardXp(points: Int) { totalXp = (totalXp + points.coerceAtLeast(0)).coerceAtMost(1_000_000) }
+    val playerLevel: Int get() = (totalXp / 100) + 1
+    val currentStreak: Int
+        get() = sp.getInt("play_streak", 0)
+    fun recordPlay() {
+        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+        val previous = sp.getString("last_play_day", "") ?: ""
+        if (previous != today) {
+            val yesterday = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date(System.currentTimeMillis() - 86_400_000L))
+            sp.edit().putInt("play_streak", if (previous == yesterday) currentStreak + 1 else 1).putString("last_play_day", today).apply()
+        }
+        awardXp(10)
+    }
+    var rpsWins: Int
+        get() = sp.getInt("rps_wins", 0)
+        set(value) = sp.edit().putInt("rps_wins", value.coerceAtLeast(0)).apply()
+    var rpsLosses: Int
+        get() = sp.getInt("rps_losses", 0)
+        set(value) = sp.edit().putInt("rps_losses", value.coerceAtLeast(0)).apply()
+    var bestGuessAttempts: Int
+        get() = sp.getInt("best_guess_attempts", 0)
+        set(value) = sp.edit().putInt("best_guess_attempts", value.coerceAtLeast(0)).apply()
+    var quizCorrect: Int
+        get() = sp.getInt("quiz_correct", 0)
+        set(value) = sp.edit().putInt("quiz_correct", value.coerceAtLeast(0)).apply()
+    var quizPlayed: Int
+        get() = sp.getInt("quiz_played", 0)
+        set(value) = sp.edit().putInt("quiz_played", value.coerceAtLeast(0)).apply()
+    var ticTacToeWins: Int
+        get() = sp.getInt("ttt_wins", 0)
+        set(value) = sp.edit().putInt("ttt_wins", value.coerceAtLeast(0)).apply()
+    var ticTacToeLosses: Int
+        get() = sp.getInt("ttt_losses", 0)
+        set(value) = sp.edit().putInt("ttt_losses", value.coerceAtLeast(0)).apply()
+    fun recordQuizResult(correct: Boolean) { quizPlayed++; if (correct) { quizCorrect++; awardXp(10) } }
+    var moodToday: String
+        get() = sp.getString("mood_" + java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date()), "সাধারণ") ?: "সাধারণ"
+        set(value) { sp.edit().putString("mood_" + java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date()), value.take(20)).apply() }
+    fun moodWeek(): List<String> = (0..6).map { i ->
+        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date(System.currentTimeMillis() - i * 86_400_000L))
+        sp.getString("mood_$day", "—") ?: "—"
+    }.reversed()
+    var cachedUsdBdt: Double
+        get() = sp.getFloat("usd_bdt_rate", 122.0f).toDouble()
+        set(value) { if (value in 50.0..300.0) sp.edit().putFloat("usd_bdt_rate", value.toFloat()).apply() }
+
+    var waterGlasses: Int
+        get() {
+            val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+            return sp.getInt("water_$day", 0)
+        }
+        set(value) {
+            val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+            sp.edit().putInt("water_$day", value.coerceIn(0, 100)).apply()
+        }
+
     companion object {
         const val DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
         const val DEFAULT_MODEL = "gemini-3-flash-preview"

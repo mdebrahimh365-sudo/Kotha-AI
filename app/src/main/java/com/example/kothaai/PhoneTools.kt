@@ -59,6 +59,21 @@ object PhoneTools {
         return Status(percent, plugged, networkName(context), temp)
     }
 
+    /** USD/BDT live rate; failure হলে caller-এর cached rate ব্যবহার করবে। */
+    fun fetchUsdBdt(): Double? {
+        return try {
+            val connection = (URL("https://open.er-api.com/v6/latest/USD").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000; readTimeout = 5000; requestMethod = "GET"
+            }
+            try {
+                if (connection.responseCode !in 200..299) null else {
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    JSONObject(body).optJSONObject("rates")?.optDouble("BDT")?.takeIf { it in 50.0..300.0 }
+                }
+            } finally { connection.disconnect() }
+        } catch (_: Exception) { null }
+    }
+
     // ---------------- রিমাইন্ডার, ব্রাইটনেস, DND, ক্লিপবোর্ড ----------------
 
     private fun reminderIntent(context: Context, id: Int, text: String): PendingIntent =
@@ -434,6 +449,14 @@ class ReminderReceiver : BroadcastReceiver() {
         val text = intent.getStringExtra("text").orEmpty().ifBlank { "সময় হয়েছে" }
         val prefs = Prefs(context)
         prefs.removeReminder(id)
+        if (text.contains("ফোকাস সময় শেষ") || text.contains("ফোকাস সময় শেষ")) {
+            prefs.awardXp(15)
+            prefs.studyEnd = 0L
+            if (prefs.studyDnd) {
+                PhoneTools.setDnd(context, false)
+                prefs.studyDnd = false
+            }
+        }
         val line = BanglaBrain.reminderAlert(text, prefs.personality)
         notifyUser(context, id, text)
         val service = VoiceService.instance

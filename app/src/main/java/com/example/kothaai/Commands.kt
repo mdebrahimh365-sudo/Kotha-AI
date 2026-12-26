@@ -65,6 +65,14 @@ class Commands(context: Context) {
 
     /** এই উত্তরে AI ব্যবহার হয়েছে কি না (ড্যাশবোর্ডের মডেল-ব্যাজের জন্য) */
     private var usedAi = false
+    private var guessSecret = 0
+    private var guessAttempts = 0
+    private var quizIndex = 0
+    private var activeQuizAnswer: String? = null
+    private var storyChoicePending = false
+    private var lastWordEnding = ""
+    private var wordChainActive = false
+    private var rpsAwaitingChoice = false
 
     /**
      * বাবল-সার্ভিস আর ড্যাশবোর্ডের আলাদা Commands আছে; কিন্তু "হ্যাঁ/না"-র অপেক্ষা একটাই, তাই Allow/Deny বোতাম
@@ -151,6 +159,7 @@ class Commands(context: Context) {
                 r0.copy(text = "$line ${r0.text}", emotion = Emotion.AFFECTIONATE)
             } else r0
             if (r.text.isNotBlank()) remember(input, r.text, chatTurn)
+            if (chatTurn && r.text.isNotBlank()) prefs.awardXp(1)
             UiState.modelBadge = if (usedAi) prefs.apiModel else "OFFLINE"
             usedAi = false
             UiState.addLine(false, r.text)
@@ -210,6 +219,123 @@ class Commands(context: Context) {
             }
         }
 
+        // গেমের চলমান রাউন্ড: উত্তর/চাল আগে যাচাই
+        if (guessSecret in 1..100) {
+            val n = BanglaBrain.toAsciiDigits(t).filter { it.isDigit() }.toIntOrNull()
+            if (n != null && n in 1..100) {
+                guessAttempts++
+                return done(when {
+                    n == guessSecret -> { prefs.recordPlay(); if (prefs.bestGuessAttempts == 0 || guessAttempts < prefs.bestGuessAttempts) prefs.bestGuessAttempts = guessAttempts; guessSecret = 0; Reply("ইয়াহু! ${BanglaBrain.toBnDigits(n.toString())} একদম ঠিক! মাত্র ${BanglaBrain.toBnDigits(guessAttempts.toString())} চেষ্টায় জিতেছো।", Emotion.HAPPY) }
+                    n < guessSecret -> Reply("আরও বড় বলো বস! 😄", Emotion.ANGRY)
+                    else -> Reply("আরও ছোট বলো! একটু কমাও।", Emotion.ANGRY)
+                })
+            }
+        }
+        activeQuizAnswer?.let { answer ->
+            if (t.length < 80 && !BanglaBrain.has(t, "কুইজ", "আরেকটা", "বন্ধ", "গেম", "হেল্প", "এসওএস", "ইমার্জেন্সি", "জরুরি", "কল", "ফোন", "মেসেজ", "স্ক্রিন", "টর্চ", "পানি", "মুড", "খরচ", "টাকা", "ডলার", "কিলোমিটার", "মিটার", "কেজি", "অনুবাদ", "ইংরেজি", "বাংলা")) {
+                activeQuizAnswer = null
+                val ok = BanglaBrain.norm(t).contains(BanglaBrain.norm(answer)) || BanglaBrain.norm(answer).contains(BanglaBrain.norm(t))
+                prefs.recordQuizResult(ok)
+                if (ok) prefs.recordPlay()
+                return done(if (ok) Reply("দারুণ! একদম সঠিক উত্তর! XP পেলে বস!", Emotion.HAPPY) else Reply("ভালো চেষ্টা! সঠিক উত্তর ছিল ${answer}। আরেকটা খেলবে?", Emotion.AFFECTIONATE))
+            }
+        }
+        if (rpsAwaitingChoice && BanglaBrain.has(t, "পাথর", "কাগজ", "কাঁচি", "কাচি")) {
+            rpsAwaitingChoice = false
+            val userChoice = when { BanglaBrain.has(t, "পাথর") -> "পাথর"; BanglaBrain.has(t, "কাগজ") -> "কাগজ"; else -> "কাঁচি" }
+            val aiChoice = listOf("পাথর", "কাগজ", "কাঁচি").random()
+            val userWon = (userChoice == "পাথর" && aiChoice == "কাঁচি") || (userChoice == "কাগজ" && aiChoice == "পাথর") || (userChoice == "কাঁচি" && aiChoice == "কাগজ")
+            if (userWon) prefs.rpsWins++ else if (userChoice != aiChoice) prefs.rpsLosses++
+            prefs.recordPlay()
+            return done(Reply(if (userChoice == aiChoice) "আমিও $aiChoice! ড্র হয়েছে বস।" else if (userWon) "আহা! তুমি $userChoice, আমি ${aiChoice}—তুমি জিতেছো! 😄" else "হা হা! তুমি $userChoice, আমি ${aiChoice}—এবার আমি জিতলাম!", if (userWon) Emotion.HAPPY else Emotion.ANGRY))
+        }
+        if (wordChainActive && t.length <= 30 && t.all { it.isLetter() } && !BanglaBrain.has(t, "হেল্প", "এসওএস", "জরুরি", "ইমার্জেন্সি")) {
+            if (t.firstOrNull()?.toString() != lastWordEnding) return done(Reply("শব্দটা ‘${lastWordEnding}’ দিয়ে শুরু করো বস।", Emotion.NORMAL))
+            lastWordEnding = t.lastOrNull()?.toString() ?: "ক"
+            prefs.recordPlay()
+            return done(Reply("বাহ! ${input}। এবার ‘${lastWordEnding}’ দিয়ে আরেকটা শব্দ বলো।", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "শব্দ খেলা বন্ধ", "শব্দ চেইন বন্ধ")) { wordChainActive = false; lastWordEnding = ""; return done(Reply("শব্দ খেলা থামালাম বস।", Emotion.NORMAL)) }
+        if (storyChoicePending && BanglaBrain.has(t, "a", "এ", "এক", "বাম", "১", "এক নম্বর", "b", "বি", "দুই", "ডান", "২", "দুই নম্বর")) {
+            storyChoicePending = false
+            prefs.recordPlay()
+            return done(if (BanglaBrain.has(t, "a", "এ", "এক", "বাম", "১", "এক নম্বর")) Reply("তুমি বাঁ দিকের গুহায় ঢুকলে। ভেতরে পুরোনো মানচিত্র আর ঝলমলে চাবি! গল্পের এই পর্বে তুমি জিতে গেলে।", Emotion.HAPPY) else Reply("তুমি ডান দিকের সেতু পেরোলে। ওপারে বন্ধুসুলভ ড্রাগন তোমাকে গুপ্তধনের পথ দেখাল! দারুণ অভিযান।", Emotion.HAPPY))
+        }
+
+        if (BanglaBrain.has(t, "গেমিং মোড চালু", "গেম মোড চালু", "গেমিং মোড অন", "গেম মোড অন")) {
+            prefs.gamingMode = true; UiState.gamingMode = true
+            return done(Reply("নিওন গেমিং মোড অন বস! এখন উত্তর ছোট রাখবো, অপ্রয়োজনীয় কথা কম বলবো। সাম্প্রতিক অ্যাপ নিজে থেকে বন্ধ করা Android অনুমতি ছাড়া সম্ভব নয়।", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "গেমিং মোড বন্ধ", "গেম মোড বন্ধ", "গেমিং মোড অফ")) {
+            prefs.gamingMode = false; UiState.gamingMode = false
+            return done(Reply("গেমিং মোড বন্ধ করলাম। আবার স্বাভাবিক কথায় ফিরলাম বস।", Emotion.NORMAL))
+        }
+        if (BanglaBrain.has(t, "নাম্বার গেম", "সংখ্যা অনুমান", "নাম্বার গেম খেল")) {
+            guessSecret = (1..100).random(); guessAttempts = 0; prefs.recordPlay()
+            return done(Reply("চলো সংখ্যা অনুমান খেলি! ১ থেকে ১০০-এর মধ্যে একটা সংখ্যা ভেবেছি। তোমার প্রথম অনুমান বলো।", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "পাথর কাগজ কাঁচি", "পাথর-কাগজ-কাঁচি", "রক পেপার সিজর")) {
+            val user = if (BanglaBrain.has(t, "খেলি", "খেলবো", "খেলব", "খেলতে চাই")) "" else when { BanglaBrain.has(t, "পাথর") -> "পাথর"; BanglaBrain.has(t, "কাগজ") -> "কাগজ"; BanglaBrain.has(t, "কাঁচি", "কাচি") -> "কাঁচি"; else -> "" }
+            if (user.isBlank()) { rpsAwaitingChoice = true; return done(Reply("চলো খেলি! পাথর, কাগজ, না কাঁচি—একটা বলো।", Emotion.HAPPY)) }
+            val ai = listOf("পাথর", "কাগজ", "কাঁচি").random()
+            val win = (user == "পাথর" && ai == "কাঁচি") || (user == "কাগজ" && ai == "পাথর") || (user == "কাঁচি" && ai == "কাগজ")
+            if (win) prefs.rpsWins++ else if (user != ai) prefs.rpsLosses++
+            prefs.recordPlay()
+            return done(Reply(if (user == ai) "আমিও $ai! ড্র হয়েছে বস।" else if (win) "আহা! তুমি $user, আমি ${ai}—তুমি জিতেছো! 😄" else "হা হা! তুমি $user, আমি ${ai}—এবার আমি জিতলাম!", if (win) Emotion.HAPPY else Emotion.ANGRY))
+        }
+        if (BanglaBrain.has(t, "কুইজ খেল", "বাংলা কুইজ", "সাধারণ জ্ঞান কুইজ")) {
+            val qa = offlineQuiz().random(); activeQuizAnswer = qa.second; prefs.recordPlay()
+            return done(Reply("কুইজ টাইম! ${qa.first} উত্তর বলো।", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "শব্দ খেলা", "শব্দ চেইন", "শেষ অক্ষর দিয়ে শব্দ", "শেষ অক্ষর দিয়ে শব্দ")) {
+            if (lastWordEnding.isBlank()) { wordChainActive = true; lastWordEnding = "ক"; return done(Reply("শব্দ খেলা শুরু! ‘ক’ দিয়ে একটা বাংলা শব্দ বলো।", Emotion.HAPPY)) }
+            val word = input.trim().split(Regex("\\s+")).lastOrNull().orEmpty()
+            val first = word.firstOrNull()?.toString().orEmpty()
+            if (first != lastWordEnding) return done(Reply("শব্দটা ‘${lastWordEnding}’ দিয়ে শুরু করো বস।", Emotion.NORMAL))
+            lastWordEnding = word.lastOrNull()?.toString() ?: "ক"; prefs.recordPlay()
+            return done(Reply("বাহ! ${word}। এবার ‘${lastWordEnding}’ দিয়ে আরেকটা শব্দ বলো।", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "অ্যাডভেঞ্চার গল্প", "গল্পের নায়ক", "গল্পের নায়ক")) {
+            storyChoicePending = true; prefs.recordPlay()
+            return done(Reply("তুমি গল্পের নায়ক! সামনে দুই রাস্তা—A: বাঁ পাশের রহস্যময় গুহা, B: ডান পাশের পুরোনো সেতু। কোনটা বেছে নেবে? A না B বলো।", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "মুড খুশি", "আজ খুশি", "মুড সাধারণ", "মুড চিন্তিত", "মুড ক্লান্ত")) {
+            val mood = when { BanglaBrain.has(t, "চিন্তিত") -> "চিন্তিত"; BanglaBrain.has(t, "ক্লান্ত") -> "ক্লান্ত"; BanglaBrain.has(t, "খুশি") -> "খুশি"; else -> "সাধারণ" }
+            prefs.moodToday = mood; prefs.awardXp(2)
+            return done(Reply("আজকের মুড ‘${mood}’ হিসেবে লিখে রাখলাম বস।", Emotion.AFFECTIONATE))
+        }
+        if (BanglaBrain.has(t, "এক গ্লাস পানি খেলাম", "পানি খেলাম", "এক গ্লাস জল খেলাম")) {
+            prefs.waterGlasses = prefs.waterGlasses + 1; prefs.awardXp(2)
+            return done(Reply("বাহ! আজ ${BanglaBrain.toBnDigits(prefs.waterGlasses.toString())} গ্লাস পানি হয়েছে। এভাবেই নিজের যত্ন নিও।", Emotion.HAPPY))
+        }
+        if (BanglaBrain.has(t, "কত গ্লাস পানি", "পানি কত গ্লাস", "পানির হিসাব"))
+            return done(Reply("আজ ${BanglaBrain.toBnDigits(prefs.waterGlasses.toString())} গ্লাস পানি খেয়েছো বস।", Emotion.NORMAL))
+        if (BanglaBrain.has(t, "পানি খাওয়ার রিমাইন্ডার", "পানি খাওয়ার রিমাইন্ডার", "পানি মনে করিয়ে দিও", "পানি মনে করিয়ে দিও")) {
+            val r = prefs.addReminder("বস, এক গ্লাস পানি খেয়ে নাও! 💧", System.currentTimeMillis() + 60 * 60_000L)
+            PhoneTools.scheduleReminder(app, r)
+            return done(Reply("এক ঘণ্টা পর পানি খাওয়ার কথা মনে করিয়ে দেবো বস।", Emotion.HAPPY))
+        }
+
+        // USD/BDT: live rate আনবে, নেট না থাকলে শেষ সংরক্ষিত আনুমানিক রেট
+        Regex("([০-৯0-9]+(?:\\.[০-৯0-9]+)?)\\s*(?:ডলার(?:ে|কে)?|usd)\\s*(?:কত|সমান)?\\s*টাকা").find(t)?.let { match ->
+            val amount = BanglaBrain.toAsciiDigits(match.groupValues[1]).toDoubleOrNull() ?: 0.0
+            Thread {
+                val live = PhoneTools.fetchUsdBdt()
+                val rate = live ?: prefs.cachedUsdBdt
+                if (live != null) prefs.cachedUsdBdt = live
+                val total = (amount * rate).toLong()
+                main.post { done(Reply("${BanglaBrain.toBnDigits(amount.toLong().toString())} ডলার প্রায় ${BanglaBrain.toBnDigits(total.toString())} টাকা। ${if (live == null) "শেষ সংরক্ষিত রেট ব্যবহার করেছি।" else "লাইভ রেট অনুযায়ী হিসাব।"}", Emotion.HAPPY)) }
+            }.start()
+            return
+        }
+
+        // অফলাইন সাধারণ একক রূপান্তর
+        Regex("([০-৯0-9]+)\\s*(কিলোমিটার|কিমি|কেজি|কিলোগ্রাম|গ্রাম)(?:এ|তে|ে)?\\s*(?:কত|সমান)?\\s*(মিটার|গ্রাম|কেজি)?").find(input)?.let { m ->
+            val n = BanglaBrain.toAsciiDigits(m.groupValues[1]).toDoubleOrNull() ?: 0.0
+            val result = when (m.groupValues[2]) { "কিলোমিটার", "কিমি" -> "${BanglaBrain.toBnDigits((n * 1000).toLong().toString())} মিটার"; "কেজি", "কিলোগ্রাম" -> "${BanglaBrain.toBnDigits((n * 1000).toLong().toString())} গ্রাম"; else -> "${BanglaBrain.toBnDigits((n / 1000).toString())} কেজি" }
+            return done(Reply(result, Emotion.HAPPY))
+        }
+
         // ৪খ. অভ্যাস, খরচ, অনুবাদ, খেলা ও SOS — সবই লোকাল কমান্ড আগে
         parseRoutineUpdate(input)?.let { (kind, hour) ->
             when (kind) {
@@ -225,6 +351,7 @@ class Commands(context: Context) {
         if (isExpenseQuery(t)) return expenseSummary(done)
         parseExpense(input)?.let { (amount, category, note) ->
             prefs.addExpense(amount, category, note)
+            prefs.awardXp(2)
             return done(Reply("হয়ে গেছে বস! ${BanglaBrain.toBnDigits(amount.toString())} টাকা ${category} খরচ হিসেবে লিখে রাখলাম।", Emotion.HAPPY))
         }
         if (BanglaBrain.has(t, "জরুরি নম্বর", "ইমার্জেন্সি নম্বর", "emergency number")) {
@@ -288,6 +415,19 @@ class Commands(context: Context) {
     }
 
 
+
+    private fun offlineQuiz(): List<Pair<String, String>> = listOf(
+        "বাংলাদেশের রাজধানী কী?" to "ঢাকা", "বাংলাদেশের জাতীয় ফুল কী?" to "শাপলা", "জাতীয় ফল কী?" to "কাঁঠাল", "জাতীয় মাছ কী?" to "ইলিশ", "জাতীয় পশু কী?" to "রয়েল বেঙ্গল টাইগার",
+        "বাংলাদেশের স্বাধীনতা দিবস কবে?" to "২৬ মার্চ", "বিজয় দিবস কবে?" to "১৬ ডিসেম্বর", "জাতীয় কবি কে?" to "কাজী নজরুল ইসলাম", "বিশ্বের দীর্ঘতম সমুদ্রসৈকত কোথায়?" to "কক্সবাজার", "সুন্দরবন কী ধরনের বন?" to "ম্যানগ্রোভ",
+        "পানির রাসায়নিক সংকেত কী?" to "H2O", "সূর্যের সবচেয়ে কাছের গ্রহ কোনটি?" to "বুধ", "লাল গ্রহ বলা হয় কাকে?" to "মঙ্গল", "মানবদেহে রক্ত পাম্প করে কোন অঙ্গ?" to "হৃদপিণ্ড", "উদ্ভিদ খাবার তৈরি করে কোন প্রক্রিয়ায়?" to "সালোকসংশ্লেষণ",
+        "পৃথিবীর উপগ্রহ কী?" to "চাঁদ", "এক সপ্তাহে কয় দিন?" to "সাত", "এক ডজন কতটি?" to "বারো", "বাংলা বর্ণমালায় স্বরবর্ণ কয়টি?" to "এগারো", "বাংলা নববর্ষের প্রথম মাস কী?" to "বৈশাখ",
+        "ফুটবলে এক দলে মাঠে খেলোয়াড় কয়জন?" to "এগারো", "ক্রিকেটে এক দলে খেলোয়াড় কয়জন?" to "এগারো", "অলিম্পিক সাধারণত কত বছর পরপর হয়?" to "চার", "বিশ্বকাপ ক্রিকেট কোন খেলার?" to "ক্রিকেট", "বাংলাদেশের জাতীয় খেলা কী?" to "কাবাডি",
+        "অস্কার কোন ক্ষেত্রে দেওয়া হয়?" to "চলচ্চিত্র", "সত্যজিৎ রায় কী হিসেবে বিখ্যাত?" to "চলচ্চিত্র পরিচালক", "বাংলাদেশের মুদ্রার নাম কী?" to "টাকা", "জাতিসংঘ প্রতিষ্ঠিত হয় কত সালে?" to "১৯৪৫", "পৃথিবীর সবচেয়ে বড় মহাসাগর কোনটি?" to "প্রশান্ত মহাসাগর",
+        "কম্পিউটারের মস্তিষ্ক বলা হয় কাকে?" to "CPU", "১ কিলোমিটারে কত মিটার?" to "১০০০", "ত্রিভুজের বাহু কয়টি?" to "তিন", "সূর্য কোন দিক থেকে ওঠে?" to "পূর্ব", "বরফের গলনাঙ্ক কত ডিগ্রি সেলসিয়াস?" to "শূন্য",
+        "বাংলাদেশের জাতীয় সংগীতের রচয়িতা কে?" to "রবীন্দ্রনাথ ঠাকুর", "পদ্মা সেতু কোন নদীর ওপর?" to "পদ্মা", "ঢাকা কোন দেশের শহর?" to "বাংলাদেশ", "বিশ্ব পরিবেশ দিবস কবে?" to "৫ জুন", "আন্তর্জাতিক মাতৃভাষা দিবস কবে?" to "২১ ফেব্রুয়ারি",
+        "মৌমাছি কী তৈরি করে?" to "মধু", "সবচেয়ে দ্রুত স্থলচর প্রাণী কোনটি?" to "চিতা", "মানুষ শ্বাস নিতে কোন গ্যাস ব্যবহার করে?" to "অক্সিজেন", "এক ঘণ্টায় কত মিনিট?" to "৬০", "এক মিনিটে কত সেকেন্ড?" to "৬০",
+        "বাংলাদেশের বৃহত্তম জেলা কোনটি?" to "রাঙ্গামাটি", "কোন গ্রহের বলয় আছে?" to "শনি", "বিদ্যুতের একক কী?" to "ওয়াট", "বাংলা সাহিত্যের বিদ্রোহী কবি কে?" to "কাজী নজরুল ইসলাম", "বিশ্বের সর্বোচ্চ পর্বতশৃঙ্গ কী?" to "এভারেস্ট"
+    )
 
     private fun parseRoutineUpdate(raw: String): Pair<String, Int>? {
         val t = BanglaBrain.norm(raw)
@@ -1415,6 +1555,7 @@ class Commands(context: Context) {
 
     /** স্টাডি মোড শেষ: টাইমার, রিমাইন্ডার আর (আমরা চালালে) ডিস্টার্ব-করো-না বন্ধ */
     private fun endStudy() {
+        prefs.awardXp(15)
         prefs.studyEnd = 0L
         stopStudyReminder()
         if (prefs.studyDnd) {

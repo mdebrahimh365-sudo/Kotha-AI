@@ -48,6 +48,10 @@ object UiState {
 
     var noteCount by mutableStateOf(0)
 
+    var gamingMode by mutableStateOf(false)
+    var totalXp by mutableStateOf(0)
+    var playerLevel by mutableStateOf(1)
+
     /** অটো পাইলট চালু কি না (হেডারে PILOT ব্যাজ) */
     var pilot by mutableStateOf(false)
 
@@ -96,6 +100,9 @@ object UiState {
         gender = prefs.voiceGender
         tasks = prefs.tasks()
         noteCount = prefs.notes().size
+        gamingMode = prefs.gamingMode
+        totalXp = prefs.totalXp
+        playerLevel = prefs.playerLevel
         pilot = prefs.autopilot
         avatarOn = prefs.avatarMode
         reminders = prefs.reminders()
