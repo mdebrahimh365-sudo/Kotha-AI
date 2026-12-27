@@ -51,6 +51,7 @@ object CameraVision {
     var flashEnabled by mutableStateOf(false)
         private set
     var scanMode by mutableStateOf("GENERAL")
+        private set
 
     private var appContext: Context? = null
     private var view: TextureView? = null
