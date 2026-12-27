@@ -134,6 +134,7 @@ class Prefs(context: Context) {
 
     // ---------------- চেহারা, ব্যক্তিত্ব, বাড়তি সেটিংস ----------------
 
+    @set:JvmName("setIsDarkMode")
     var isDarkMode: Boolean
         get() = sp.getBoolean("dark_mode", true)
         set(value) {
