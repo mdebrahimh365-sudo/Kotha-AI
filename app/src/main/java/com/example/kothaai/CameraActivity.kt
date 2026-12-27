@@ -153,7 +153,7 @@ private fun CameraScreen(onClose: () -> Unit) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("GENERAL" to "সাধারণ", "TEXT" to "লেখা/OCR", "OBJECT" to "বস্তু/অংক").forEach { (key, label) ->
-                OutlinedButton(onClick = { CameraVision.setScanMode(key) }, modifier = Modifier.weight(1f)) { Text(if (CameraVision.scanMode == key) "✓ $label" else label, fontSize = 11.sp) }
+                OutlinedButton(onClick = { CameraVision.chooseScanMode(key) }, modifier = Modifier.weight(1f)) { Text(if (CameraVision.scanMode == key) "✓ $label" else label, fontSize = 11.sp) }
             }
         }
 

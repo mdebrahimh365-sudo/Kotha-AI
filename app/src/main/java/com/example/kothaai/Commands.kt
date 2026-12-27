@@ -1195,9 +1195,13 @@ fun main() {
             intent = Intent(AlarmClock.ACTION_SET_ALARM)
                 .putExtra(AlarmClock.EXTRA_HOUR, req.hour)
                 .putExtra(AlarmClock.EXTRA_MINUTES, req.minute)
-                .putExtra(AlarmClock.EXTRA_MESSAGE, "কথা AI")
+                .putExtra(AlarmClock.EXTRA_MESSAGE, req.label)
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-            what = "${BanglaBrain.alarmLabel(req.hour, req.minute)}-এর অ্যালার্ম"
+            if (req.daily) {
+                intent.putIntegerArrayListExtra(AlarmClock.EXTRA_DAYS, ArrayList((1..7).toList()))
+            }
+            val repeatText = if (req.daily) "প্রতিদিন " else ""
+            what = "${repeatText}${BanglaBrain.alarmLabel(req.hour, req.minute)}-এর অ্যালার্ম"
         }
         val started = AppLauncher.start(app, intent)
         if (!started) return done(Reply("এই ফোনের ঘড়ি অ্যাপ অ্যালার্ম সেট করতে দিল না।", Emotion.SAD))
@@ -1641,6 +1645,7 @@ fun main() {
                 val end = System.currentTimeMillis() + mins * 60_000L
                 stopStudyReminder()
                 prefs.studyEnd = end
+        prefs.addStudyMinutes(mins)
                 val r = prefs.addReminder("ফোকাস সময় শেষ! ৫ মিনিট বিরতি নাও, একটু পানি খেয়ে নাও।", end)
                 prefs.studyReminderId = r.id
                 PhoneTools.scheduleReminder(app, r)

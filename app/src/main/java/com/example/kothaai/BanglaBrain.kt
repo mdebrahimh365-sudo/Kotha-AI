@@ -105,7 +105,9 @@ data class AlarmRequest(
     val hour: Int = 0,
     val minute: Int = 0,
     val seconds: Int = 0,
-    val assumed: Boolean = false
+    val assumed: Boolean = false,
+    val daily: Boolean = false,
+    val label: String = "কথা AI"
 )
 
 // ---------------- রাউন্ড ১৪: রিমাইন্ডার, মোড, রুটিন, গাইড, ব্রিফিং ----------------
@@ -2633,7 +2635,12 @@ object BanglaBrain {
         val tokens = t.split(" ")
         val secs = durationSeconds(tokens)
         if (explicitTimer && secs > 0) return AlarmRequest(true, seconds = secs)
-        clockOf(tokens, now)?.let { return AlarmRequest(false, it.first, it.second, assumed = it.third) }
+        val words = text.split(" ")
+        val daily = "প্রতিদিন" in words || "রোজ" in words
+        val label = if ("ওষুধ" in text) "ওষুধ খাওয়া" else "কথা AI"
+        clockOf(tokens, now)?.let {
+            return AlarmRequest(false, it.first, it.second, assumed = it.third, daily = daily, label = label)
+        }
         if (secs > 0) return AlarmRequest(true, seconds = secs)
         return null
     }

@@ -1,5 +1,8 @@
 package com.example.kothaai
 
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -68,6 +71,37 @@ class VoiceService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var lastPlugged: Boolean? = null
+    private var lowSaid = false
+    private var fullSaid = false
+    private var hotSaid = false
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            if (level < 0 || scale <= 0) return
+            val percent = level * 100 / scale
+            val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            val hot = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) >= 430
+            val before = lastPlugged
+            lastPlugged = plugged
+            if (before != null && before != plugged) {
+                announce(if (plugged) "আহা, চার্জ পাচ্ছি! শক্তি ফিরছে।" else "চার্জার খুলে গেল।")
+            }
+            if (percent > 25 || plugged) lowSaid = false
+            if (!plugged) fullSaid = false
+            if (!hot) hotSaid = false
+            if (hot && !hotSaid) {
+                hotSaid = announce("ফোন খুব গরম হয়ে গেছে, একটু বিশ্রাম দিন।")
+            } else if (percent < 20 && !plugged && !lowSaid) {
+                lowSaid = announce("ব্যাটারি ২০ শতাংশের নিচে, চার্জে দিন।")
+            } else if (percent >= 100 && plugged && !fullSaid) {
+                fullSaid = announce("চার্জ ফুল! এবার চার্জার খুলতে পারেন।")
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         try {
@@ -81,6 +115,7 @@ class VoiceService : Service() {
         alive = true
         voice = VoiceEngine(this)
         commands = Commands(this)
+        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         if (Settings.canDrawOverlays(this)) addBubble()
         startStandby()
         main.postDelayed(ticker, 60_000L)
@@ -589,6 +624,10 @@ class VoiceService : Service() {
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(batteryReceiver)
+        } catch (e: IllegalArgumentException) {
+        }
         alive = false
         gen++
         main.removeCallbacks(ticker)

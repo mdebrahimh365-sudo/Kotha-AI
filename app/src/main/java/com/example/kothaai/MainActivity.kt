@@ -1,5 +1,6 @@
 package com.example.kothaai
 
+import androidx.compose.foundation.layout.heightIn
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -532,6 +533,10 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (tab == 0) {
+                        CommandHelp(onTry = { ask(it) })
+                        HabitCard(prefs, refresh)
+                    }
                     when (tab) {
                         0 -> HomeTab(
                             pal = pal,
@@ -1161,6 +1166,7 @@ private fun NotesDialog(pal: Pal, prefs: Prefs, onClose: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var tick by remember { mutableIntStateOf(0) }
     val notes = remember(tick, UiState.noteCount) { prefs.notes().reversed() }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val fmt = remember { java.text.SimpleDateFormat("dd/MM hh:mm a", Locale.US) }
     AlertDialog(
         onDismissRequest = onClose,
@@ -1178,7 +1184,17 @@ private fun NotesDialog(pal: Pal, prefs: Prefs, onClose: () -> Unit) {
                             )
                         }
                         Text(n.text, fontSize = 14.sp)
+                        TextButton(onClick = { prefs.deleteNote(n); tick += 1 }) { Text("মুছুন") }
                     }
+                }
+                if (notes.isNotEmpty()) {
+                    TextButton(onClick = {
+                        val all = notes.joinToString("\n\n") { "${fmt.format(java.util.Date(it.time))}\n${it.text}" }
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, all)
+                        context.startActivity(android.content.Intent.createChooser(send, "নোট Export"))
+                    }) { Text("📤 সব নোট Export") }
                 }
                 OutlinedTextField(
                     value = text, onValueChange = { text = it },
@@ -2351,4 +2367,67 @@ private fun SettingsTab(
             toast(context, "সেভ হয়েছে")
         }) { Text("সেভ করো") }
     }
+}
+
+@Composable
+private fun CommandHelp(onTry: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("❓ কী কী বলা যায়") }
+    if (!open) return
+    val groups = listOf(
+        "সময় ও তারিখ" to listOf("এখন কয়টা বাজে", "আজ কত তারিখ"),
+        "ক্লিপবোর্ড" to listOf("ক্লিপবোর্ড পড়ো", "এটা বাংলায় বলো"),
+        "নোট ও ব্রিফিং" to listOf("নোট দেখাও", "আজকের ব্রিফিং দাও"),
+        "মজা" to listOf("একটা জোকস বলো")
+    )
+    AlertDialog(
+        onDismissRequest = { open = false },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("বন্ধ") } },
+        title = { Text("ভয়েস কমান্ড") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                groups.forEach { (title, commands) ->
+                    Text(title)
+                    commands.forEach { command ->
+                        TextButton(onClick = { open = false; onTry(command) }) { Text("▶ ${command}") }
+                    }
+                }
+                Text("নিজে বলে দেখুন: \"নোট লিখো ...\", \"১০ মিনিট পর মনে করিয়ে দিও\"")
+            }
+        }
+    )
+}
+
+@Composable
+private fun HabitCard(prefs: Prefs, refresh: Int) {
+    var budgetText by remember { mutableStateOf(prefs.dailyBudget.toString()) }
+    val water = remember(refresh) { prefs.waterGlasses }
+    val spent = remember(refresh) { prefs.todayExpense }
+    val study = remember(refresh) { prefs.studyMinutesToday() }
+    val budget = budgetText.toIntOrNull() ?: 0
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("🎯 আজকের লক্ষ্য")
+        GoalBar("পানি: ${water}/৮ গ্লাস", water / 8f)
+        GoalBar("পড়ার সেশন: ${study}/৬০ মিনিট", study / 60f)
+        GoalBar("খরচ: ${spent}/${budget} টাকা", if (budget > 0) spent / budget.toFloat() else 0f)
+        if (budget > 0 && spent > budget) Text("⚠️ আজকের বাজেট পার হয়ে গেছে!")
+        OutlinedTextField(
+            value = budgetText,
+            onValueChange = {
+                budgetText = it.filter { c -> c.isDigit() }.take(7)
+                prefs.dailyBudget = budgetText.toIntOrNull() ?: 0
+            },
+            label = { Text("দৈনিক বাজেট (টাকা)") },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun GoalBar(label: String, fraction: Float) {
+    Text(label)
+    androidx.compose.material3.LinearProgressIndicator(
+        progress = fraction.coerceIn(0f, 1f),
+        modifier = Modifier.fillMaxWidth()
+    )
 }

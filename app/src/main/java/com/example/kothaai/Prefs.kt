@@ -134,8 +134,6 @@ class Prefs(context: Context) {
 
     // ---------------- চেহারা, ব্যক্তিত্ব, বাড়তি সেটিংস ----------------
 
-    @get:kotlin.jvm.JvmName("getIsDarkMode")
-    @set:kotlin.jvm.JvmName("setIsDarkMode")
     var isDarkMode: Boolean
         get() = sp.getBoolean("dark_mode", true)
         set(value) {
@@ -248,6 +246,23 @@ class Prefs(context: Context) {
     }
 
     // ---------------- নোট (ট্যাগসহ) ----------------
+
+    var dailyBudget: Int
+        get() = sp.getInt("daily_budget", 500)
+        set(value) { sp.edit().putInt("daily_budget", value.coerceAtLeast(0)).apply() }
+
+    private fun studyKey(): String =
+        "study_" + java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+
+    fun studyMinutesToday(): Int = sp.getInt(studyKey(), 0)
+
+    fun addStudyMinutes(minutes: Int) {
+        sp.edit().putInt(studyKey(), studyMinutesToday() + minutes).apply()
+    }
+
+    fun deleteNote(note: SavedNote) {
+        writeNotes(notes() - note)
+    }
 
     fun notes(): List<SavedNote> {
         val array = try { JSONArray(sp.getString("notes", "[]")) } catch (e: Exception) { JSONArray() }

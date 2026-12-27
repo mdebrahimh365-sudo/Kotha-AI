@@ -50,9 +50,7 @@ object CameraVision {
         private set
     var flashEnabled by mutableStateOf(false)
         private set
-    @set:JvmName("setScanModeInternal")
     var scanMode by mutableStateOf("GENERAL")
-        private set
 
     private var appContext: Context? = null
     private var view: TextureView? = null
@@ -112,7 +110,7 @@ object CameraVision {
         closeCamera()
     }
 
-    fun setScanMode(mode: String) { scanMode = mode.takeIf { it in listOf("GENERAL", "TEXT", "OBJECT") } ?: "GENERAL" }
+    fun chooseScanMode(mode: String) { scanMode = mode.takeIf { it in listOf("GENERAL", "TEXT", "OBJECT") } ?: "GENERAL" }
 
     fun toggleFlash(context: Context): Boolean {
         val next = !flashEnabled
