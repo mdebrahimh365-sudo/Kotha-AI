@@ -330,6 +330,11 @@ class VoiceService : Service() {
                 commands.handle("স্ক্রিনে কী আছে") { deliver(it, g) }
                 true
             }
+            menu.menu.add("🎮 Gaming Mode").setOnMenuItemClickListener {
+                val g = gen
+                commands.handle(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো") { deliver(it, g) }
+                true
+            }
             menu.menu.add("⏹ থামান").setOnMenuItemClickListener { interrupt(); true }
             menu.menu.add("🙈 বাবল লুকান").setOnMenuItemClickListener { setBubbleVisible(false); true }
             menu.menu.add("⚙️ ড্যাশবোর্ড").setOnMenuItemClickListener {

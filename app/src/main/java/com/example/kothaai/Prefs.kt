@@ -655,6 +655,7 @@ class Prefs(context: Context) {
             val yesterday = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date(System.currentTimeMillis() - 86_400_000L))
             sp.edit().putInt("play_streak", if (previous == yesterday) currentStreak + 1 else 1).putString("last_play_day", today).apply()
         }
+        UiState.streak = currentStreak
         awardXp(10)
     }
     var rpsWins: Int
@@ -699,6 +700,92 @@ class Prefs(context: Context) {
             val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
             sp.edit().putInt("water_$day", value.coerceIn(0, 100)).apply()
         }
+
+    // v21 compatibility aliases and durable personal dashboard preferences.
+    var maleVoice: Boolean
+        get() = voiceGender == Gender.MALE
+        set(value) { voiceGender = if (value) Gender.MALE else Gender.FEMALE }
+    var darkMode: Boolean
+        get() = isDarkMode
+        set(value) { isDarkMode = value }
+    var xp: Int
+        get() = totalXp
+        set(value) { totalXp = value }
+    var level: Int get() = playerLevel
+    var streak: Int
+        get() = currentStreak
+        set(value) { sp.edit().putInt("play_streak", value.coerceAtLeast(0)).apply() }
+    var autoBackup: Boolean
+        get() = sp.getBoolean("auto_backup", false)
+        set(value) = sp.edit().putBoolean("auto_backup", value).apply()
+
+    var emergencyContact: String
+        get() = sp.getString("emergency_contact", "") ?: ""
+        set(value) { sp.edit().putString("emergency_contact", value.trim().take(40)).apply() }
+    fun moodHistory(): List<String> = moodWeek()
+    val todayExpense: Int get() = todayExpenseTotal()
+
+    /** Backup contains user settings and app data, never API keys, PINs or biometric secrets. */
+    fun exportBackupJson(): String {
+        val safe = JSONObject()
+            .put("version", 21)
+            .put("maleVoice", maleVoice)
+            .put("darkMode", darkMode)
+            .put("askMode", askMode)
+            .put("gamingMode", gamingMode)
+            .put("xp", xp)
+            .put("level", level)
+            .put("streak", streak)
+            .put("emergencyContact", emergencyContact)
+            .put("todayExpense", todayExpenseTotal())
+            .put("waterGlasses", waterGlasses)
+            .put("moodHistory", JSONArray(moodHistory()))
+            .put("expenses", JSONArray().also { a -> expenses().forEach { a.put(JSONObject().put("amount", it.amount).put("category", it.category).put("note", it.note).put("at", it.at)) } })
+            .put("tasks", JSONArray().also { a -> tasks().forEach { a.put(JSONObject().put("text", it.text).put("done", it.done)) } })
+            .put("memories", JSONArray().also { a -> memories().forEach { a.put(JSONObject().put("question", it.question).put("answer", it.answer)) } })
+        return safe.toString(2)
+    }
+
+    fun autoBackupSnapshot(): String? = if (autoBackup) exportBackupJson() else null
+
+    fun importBackupJson(json: String): Boolean = try {
+        val o = JSONObject(json)
+        if (o.optInt("version", 0) !in 1..21) return false
+        maleVoice = o.optBoolean("maleVoice", maleVoice)
+        darkMode = o.optBoolean("darkMode", darkMode)
+        askMode = o.optBoolean("askMode", askMode)
+        gamingMode = o.optBoolean("gamingMode", gamingMode)
+        xp = o.optInt("xp", xp).coerceAtLeast(0)
+        streak = o.optInt("streak", streak).coerceAtLeast(0)
+        emergencyContact = o.optString("emergencyContact", emergencyContact)
+        if (o.has("waterGlasses")) waterGlasses = o.optInt("waterGlasses", waterGlasses)
+        o.optJSONArray("moodHistory")?.let { moods ->
+            val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            for (i in 0 until minOf(7, moods.length())) {
+                val day = today.format(java.util.Date(System.currentTimeMillis() - i * 86_400_000L))
+                sp.edit().putString("mood_$day", moods.optString(i, "সাধারণ").take(20)).apply()
+            }
+        }
+        o.optJSONArray("expenses")?.let { a ->
+            val out = JSONArray()
+            for (i in 0 until minOf(a.length(), 500)) {
+                val item = a.optJSONObject(i) ?: continue
+                val amount = item.optInt("amount", 0)
+                if (amount > 0) out.put(JSONObject().put("a", amount).put("c", item.optString("category", "অন্যান্য")).put("n", item.optString("note", "")).put("at", item.optLong("at", 0L)))
+            }
+            sp.edit().putString("expenses", out.toString()).apply()
+        }
+        o.optJSONArray("tasks")?.let { a ->
+            val list = (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { TaskItem(it.optString("text"), it.optBoolean("done")) } }.filter { it.text.isNotBlank() }.take(50)
+            val out = JSONArray(); list.forEach { out.put(JSONObject().put("t", it.text).put("d", it.done)) }
+            sp.edit().putString("tasks", out.toString()).apply(); UiState.tasks = list
+        }
+        o.optJSONArray("memories")?.let { a ->
+            val out = JSONArray(); for (i in 0 until minOf(a.length(), 100)) { val m = a.optJSONObject(i) ?: continue; if (m.optString("q").isNotBlank() || m.optString("question").isNotBlank()) out.put(JSONObject().put("q", m.optString("question", m.optString("q")).take(300)).put("a", m.optString("answer", m.optString("a")).take(600))) }
+            sp.edit().putString("memories", out.toString()).apply()
+        }
+        UiState.load(this); true
+    } catch (_: Exception) { false }
 
     companion object {
         const val DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"

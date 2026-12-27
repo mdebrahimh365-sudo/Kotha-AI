@@ -235,6 +235,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         UiState.reply = reply.text
         if (failed) {
             UiState.orb = OrbState.READY
+            UiState.isSpeaking = false
             onDone?.let { main.post(it) }
             return
         }
@@ -246,6 +247,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         val id = "kotha-${System.nanoTime()}"
         currentId = id
         UiState.orb = OrbState.SPEAKING
+        UiState.isSpeaking = true
+        UiState.isListening = false
         if (onDone != null) {
             // TTS কখনো সাড়া না দিলে লুপ যেন আটকে না যায়
             val watchdog = Runnable { finished(id, true) }
@@ -259,7 +262,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             if (gender == Gender.FEMALE) maleNoticeGiven = false
         }
         val persona = prefs.personality
-        var spoken = naturalSpeech(reply.text.take(3500))
+        var spoken = naturalSpeech(BanglaBrain.speechFriendlyText(reply.text.take(3500)))
         val male = gender == Gender.MALE
         var basePitch: Float
         var baseRate: Float
@@ -292,7 +295,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             // পাশাপাশি দুই বাক্যের মাঝে পিচ হঠাৎ লাফায় না: প্রতিবার সর্বোচ্চ ০.০৩ বদল
             if (lastPitch > 0f) p = (lastPitch + (p - lastPitch).coerceIn(-0.03f, 0.03f))
             lastPitch = p
-            tts.setPitch(p)
+            val boundedPitch = if (prefs.voiceGender == Gender.MALE) p.coerceIn(0.86f, 1.0f) else p.coerceIn(1.12f, 1.30f)
+            tts.setPitch(boundedPitch)
             val gamingLift = if (prefs.gamingMode && reply.emotion == Emotion.PLAYFUL) 0.025f else 0f
             tts.setSpeechRate((baseRate + dr + gamingLift).coerceIn(0.92f, 1.08f))
             val cid = if (i == chunks.lastIndex) id else "$id-$i"
@@ -330,6 +334,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
     fun stop() {
         dropWaiting()
+        UiState.isSpeaking = false
         if (ready) tts.stop()
         if (UiState.orb == OrbState.SPEAKING) UiState.orb = OrbState.READY
     }
@@ -337,6 +342,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     // ---------------- শোনা ----------------
 
     fun cancelListening() {
+        UiState.isListening = false
         if (UiState.orb == OrbState.LISTENING) UiState.orb = OrbState.READY
         val r = recognizer ?: return
         recognizer = null
@@ -382,6 +388,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (recognizer === r) {
                     if (showState) UiState.orb = OrbState.LISTENING
+                    UiState.isListening = true
                     onStart()
                 }
             }

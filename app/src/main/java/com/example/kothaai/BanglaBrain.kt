@@ -162,6 +162,8 @@ object BanglaBrain {
         s = s.replace(Regex("(?<=[0-9০-৯]),(?=[0-9০-৯])"), "")
         s = s.replace(Regex("(?<![0-9০-৯])\\.|\\.(?![0-9০-৯])"), " ")
         s = s.replace(Regex("[।,?!\"'“”‘’:;()\\[\\]]"), " ")
+        s = s.replace(Regex("[\\u200B-\\u200F\\uFEFF]"), "")
+        s = s.replace(Regex("[~`*_+=<>|{}]"), " ")
         return s.replace(Regex("\\s+"), " ").trim()
     }
 
@@ -182,10 +184,99 @@ object BanglaBrain {
     /** regex-এর চিহ্ন অক্ষত রেখে শুধু বাংলা অক্ষর NFC করা হয় */
     private fun bnRegex(pattern: String) = Regex(Normalizer.normalize(pattern, Normalizer.Form.NFC))
 
+    /** সাধারণ voice command-এর কথ্য/আঞ্চলিক বিকল্প: এক intent-এ বহু স্বাভাবিক phrasing। */
+    private val intentAliases = mapOf(
+        "ক্যামেরা" to listOf("ছবি তোলার অ্যাপ", "ছবি তোলার ক্যামেরা", "ফটো ক্যামেরা", "ক্যামেরাটা চালু", "ছবি তুলতে চাই", "ক্যামেরা ওপেন", "ক্যামেরা অন করো", "ক্যামেরায় যাও", "ক্যামেরা দেখাও", "ফটো তোলো", "ছবি তোল", "ক্যামেরা চালু করো"),
+        "সময়" to listOf("এখন কয়টা বাজে", "এখন কটা বাজে", "টাইম বলো", "ঘড়িতে কয়টা", "বর্তমান সময় বলো", "সময়টা জানাও", "কটা বাজল", "কয়টা বাজলো", "এখনকার টাইম", "সময় কত", "টাইম কত", "ঘড়ির সময় বলো"),
+        "আবহাওয়া" to listOf("আজকের ওয়েদার", "বাইরে গরম নাকি", "বৃষ্টি হবে কি", "বৃষ্টির খবর দাও", "তাপমাত্রা কত", "আজকে আবহাওয়া কেমন", "ওয়েদার আপডেট", "আবহাওয়ার খবর", "আজ বৃষ্টি হবে", "আকাশ কেমন", "গরম কত", "weather update"),
+        "টর্চ" to listOf("ফ্ল্যাশ জ্বালাও", "ফ্ল্যাশলাইট অন", "আলো জ্বালাও", "লাইট অন করো", "অন্ধকারে আলো দাও", "টর্চ অন করো", "টর্চটা চালু", "ফোনের আলো জ্বালাও", "ফ্ল্যাশ বন্ধ করো", "লাইট অফ করো", "টর্চ নিভাও", "ফ্ল্যাশলাইট বন্ধ"),
+        "ব্যাটারি" to listOf("চার্জ কত বাকি", "ব্যাটারির অবস্থা", "ফোনে চার্জ কত", "কত পার্সেন্ট চার্জ", "ব্যাটারি লেভেল", "চার্জের পরিমাণ বলো", "ব্যাটারি গরম কিনা", "ব্যাটারির তাপমাত্রা", "চার্জ দেখাও", "ফোনের চার্জ বলো", "battery status", "low battery"),
+        "নোটিফিকেশন" to listOf("আজকের ব্রিফিং দাও", "মেসেজগুলো পড়ে শোনাও", "নতুন মেসেজ কী এসেছে", "নোটিফিকেশনের খবর বলো", "অপঠিত মেসেজ দেখাও", "আজকে কে মেসেজ দিয়েছে", "মেসেজের সারাংশ বলো", "গ্রুপের খবর দাও", "নোটিফিকেশন পড়ো", "নোটিফিকেশন শুনতে চাই", "মেসেজ ব্রিফিং", "আজকের আপডেট বলো"),
+        "স্ক্রিন" to listOf("ডিসপ্লেতে কী আছে", "ফোনে কী দেখাচ্ছে", "এখন কী দেখা যাচ্ছে", "পর্দায় কী লেখা", "স্ক্রিনটা পড়ে বলো", "স্ক্রিনের লেখা বলো", "অ্যাপে কী আছে", "এই পেজে কী আছে", "পাতায় কী লেখা", "স্ক্রিন বুঝিয়ে দাও", "স্ক্রিন রিড করো", "read screen"),
+        "সেটিংস" to listOf("সেটিংস অ্যাপ খুলো", "ফোনের সেটিং খুলে দাও", "সেটিংসে নিয়ে চলো", "সেটিংস চালু করো", "সেটিংস ওপেন করো", "সিস্টেম সেটিংস দেখাও", "ফোন সেটিংস", "সেটিংসে ঢুকতে চাই", "সেটিংস পেজ খোলো", "সেটিংসে যাও", "settings app", "open settings")
+    )
+
     /** পুরো শব্দ বা বাক্যাংশ আছে কি না */
     fun has(text: String, vararg phrases: String): Boolean {
-        val padded = " $text "
-        return phrases.any { padded.contains(" ${norm(it)} ") }
+        val clean = intentText(text)
+        val padded = " $clean "
+        val expanded = phrases.flatMap { phrase -> listOf(phrase) + (intentAliases[norm(phrase)] ?: emptyList()) }
+        if (expanded.any { phrase -> padded.contains(" ${intentText(phrase)} ") }) return true
+        // Bengali/English voice transcription typo tolerance: one edit for 4-6 chars, two for longer phrases.
+        val tokens = clean.split(' ').filter { it.isNotBlank() }
+        return expanded.any { phrase ->
+            val target = intentText(phrase).split(' ').filter { it.length >= 4 }
+            target.any { wanted -> tokens.any { spoken ->
+                if (kotlin.math.abs(wanted.length - spoken.length) > 2) false
+                else phraseEditDistance(wanted, spoken) <= if (wanted.length >= 7) 2 else 1
+            } }
+        }
+    }
+
+    private fun phraseEditDistance(a: String, b: String): Int {
+        var row = IntArray(b.length + 1) { it }
+        for (i in a.indices) {
+            val next = IntArray(b.length + 1); next[0] = i + 1
+            for (j in b.indices) next[j + 1] = minOf(next[j] + 1, row[j + 1] + 1, row[j] + if (a[i] == b[j]) 0 else 1)
+            row = next
+        }
+        return row[b.length]
+    }
+
+    /** সাধারণ বাংলা বানান/যতিচিহ্নের হালকা অফলাইন সংশোধন; নাম বা অর্থ অনুমান করে বদলায় না। */
+    fun fixBengaliText(input: String): String {
+        var value = Normalizer.normalize(input.trim(), Normalizer.Form.NFC)
+        val replacements = linkedMapOf(
+            "করতেসি" to "করছি", "করতেছি" to "করছি", "করতেছে" to "করছে",
+            "দেখতেসি" to "দেখছি", "বুঝতেসি" to "বুঝছি", "আসতেসি" to "আসছি",
+            "যাইতেছি" to "যাচ্ছি", "হইছে" to "হয়েছে", "হইসে" to "হয়েছে",
+            "কোরে" to "করে", "কইরা" to "করে", "বইলা" to "বলে",
+            "আপনে" to "আপনি", "তোমারে" to "তোমাকে", "আমাগো" to "আমাদের",
+            "কেনো" to "কেন", "এক্টু" to "একটু", "অনেক্ক" to "অনেক"
+        )
+        replacements.forEach { (wrong, right) ->
+            value = Regex("(?<![\\p{L}])" + Regex.escape(wrong) + "(?![\\p{L}])", RegexOption.IGNORE_CASE).replace(value, right)
+        }
+        value = value.replace(Regex("\\s+([।,?!])"), "$1")
+            .replace(Regex("([,;:])(?=\\S)"), "$1 ")
+            .replace(Regex("\\s{2,}"), " ")
+        if (value.isNotEmpty() && value.last() !in "।?!") value += "।"
+        return value
+    }
+
+    fun isSpellingFixRequest(text: String): Boolean = has(norm(text), "বানান ঠিক কর", "শুদ্ধ করে দাও", "গ্রামার ঠিক", "grammar fix", "correct spelling", "লেখা ঠিক করে")
+
+    fun offlineQuote(): String = listOf(
+        "ছোট ছোট নিয়মিত চেষ্টা একদিন বড় সাফল্য এনে দেয়।",
+        "আজকের শেখা, আগামীকালের আত্মবিশ্বাস।",
+        "হাল ছেড়ো না—ধীরে এগোলেও তুমি এগোচ্ছো।"
+    ).random()
+
+    fun offlineKnowledge(text: String): Reply? {
+        val q = norm(text)
+        val answer = when {
+            has(q, "বিসমিল্লাহ অর্থ", "বিসমিল্লাহ মানে") -> "বিসমিল্লাহির রাহমানির রাহিম অর্থ: পরম করুণাময়, অসীম দয়ালু আল্লাহর নামে শুরু করছি।"
+            has(q, "ইসলামের স্তম্ভ কয়টি", "ইসলামের পাঁচ স্তম্ভ") -> "ইসলামের প্রধান পাঁচটি স্তম্ভ: শাহাদাহ, সালাত, সাওম, যাকাত ও হজ।"
+            has(q, "বাংলাদেশের রাজধানী") -> "বাংলাদেশের রাজধানী ঢাকা।"
+            has(q, "বাংলাদেশের জাতীয় ফুল") -> "বাংলাদেশের জাতীয় ফুল শাপলা।"
+            has(q, "বাংলাদেশের জাতীয় ফল") -> "বাংলাদেশের জাতীয় ফল কাঁঠাল।"
+            has(q, "পৃথিবীর উপগ্রহ") -> "পৃথিবীর একমাত্র প্রাকৃতিক উপগ্রহ চাঁদ।"
+            has(q, "সূর্যের সবচেয়ে কাছের গ্রহ") -> "সূর্যের সবচেয়ে কাছের গ্রহ বুধ।"
+            has(q, "ইসলামের শেষ নবী", "শেষ নবী কে") -> "ইসলামের বিশ্বাস অনুযায়ী সর্বশেষ নবী ও রাসুল হলেন হযরত মুহাম্মদ (সা.)।"
+            has(q, "কুরআনের প্রথম সূরা", "প্রথম সূরা কোনটি") -> "পবিত্র কুরআনের প্রথম সূরা হলো সূরা আল-ফাতিহা।"
+            has(q, "কুরআনে সূরা কয়টি", "কোরআনে সূরা কত") -> "পবিত্র কুরআনে ১১৪টি সূরা রয়েছে।"
+            has(q, "বাংলাদেশের জাতীয় পাখি") -> "বাংলাদেশের জাতীয় পাখি দোয়েল।"
+            has(q, "বাংলাদেশের জাতীয় মাছ") -> "বাংলাদেশের জাতীয় মাছ ইলিশ।"
+            has(q, "বাংলাদেশের জাতীয় পশু") -> "বাংলাদেশের জাতীয় পশু রয়েল বেঙ্গল টাইগার।"
+            has(q, "বাংলাদেশের স্বাধীনতা দিবস") -> "বাংলাদেশের স্বাধীনতা দিবস ২৬ মার্চ।"
+            has(q, "বাংলাদেশের বিজয় দিবস") -> "বাংলাদেশের বিজয় দিবস ১৬ ডিসেম্বর।"
+            has(q, "পৃথিবীর সবচেয়ে বড় মহাসাগর") -> "পৃথিবীর সবচেয়ে বড় মহাসাগর প্রশান্ত মহাসাগর।"
+            has(q, "মানবদেহে হাড় কয়টি", "মানুষের হাড় কত") -> "প্রাপ্তবয়স্ক মানুষের শরীরে সাধারণত ২০৬টি হাড় থাকে।"
+            has(q, "পানির রাসায়নিক সংকেত") -> "পানির রাসায়নিক সংকেত H₂O।"
+            has(q, "আলোর বেগ কত") -> "শূন্যস্থানে আলোর বেগ প্রায় ২৯৯,৭৯২ কিলোমিটার প্রতি সেকেন্ড।"
+            else -> return null
+        }
+        return Reply(answer)
     }
 
     /** শব্দের অংশ হিসেবেও আছে কি না (যেমন "বাংলাদেশের") */
@@ -2259,6 +2350,7 @@ object BanglaBrain {
         Emotion.AFFECTIONATE -> "ভালোবাসা ও যত্ন"
         Emotion.FAREWELL -> "বিদায়ের মুড"
         Emotion.NORMAL -> "স্বাভাবিক"
+        Emotion.PLAYFUL -> "দুষ্টু-মিষ্টি ও মজার মুড"
     }
 
     /** "ছেলের গলায় বলো", "মেয়ে হয়ে যাও", "পুরুষ কণ্ঠ চালু করো"; অন্য কিছু হলে null */
@@ -3286,4 +3378,14 @@ object BanglaBrain {
         val list = if (p == Persona.PRO) pro else soft
         return Reply(list[turn % list.size], Emotion.AFFECTIONATE)
     }
+
+    /** TTS-friendly Bengali expansion for common units and currency; text on screen remains unchanged. */
+    fun speechFriendlyText(input: String): String {
+        var value = input
+        value = value.replace(Regex("(?i)(৳|BDT)\\s*([0-9০-৯,]+)")) { "${toBnDigits(toAsciiDigits(it.groupValues[2]).replace(",", ""))} টাকা" }
+        value = value.replace(Regex("([0-9০-৯]+)°\\s?সে\\.?")) { "${toBnDigits(toAsciiDigits(it.groupValues[1]))} ডিগ্রি সেলসিয়াস" }
+        value = value.replace(Regex("([0-9০-৯]+)\\s?%")) { "${toBnDigits(toAsciiDigits(it.groupValues[1]))} শতাংশ" }
+        return value
+    }
+
 }

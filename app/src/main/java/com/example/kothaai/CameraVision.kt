@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.RectF
+import android.graphics.Rect
+import android.hardware.camera2.params.MeteringRectangle
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
@@ -46,6 +48,9 @@ object CameraVision {
     /** প্রিভিউয়ের দৃশ্যমান চওড়া÷উচ্চতা (পর্দার ঘোরানো ধরে); UI এই অনুপাতে ভিউ বসায় */
     var aspect by mutableStateOf(3f / 4f)
         private set
+    var flashEnabled by mutableStateOf(false)
+        private set
+    var scanMode by mutableStateOf("GENERAL")
 
     private var appContext: Context? = null
     private var view: TextureView? = null
@@ -97,8 +102,47 @@ object CameraVision {
 
     fun stop() {
         running = false
+        if (flashEnabled) {
+            appContext?.let { PhoneTools.setTorch(it, false) }
+            flashEnabled = false
+        }
         note = ""
         closeCamera()
+    }
+
+    fun setScanMode(mode: String) { scanMode = mode.takeIf { it in listOf("GENERAL", "TEXT", "OBJECT") } ?: "GENERAL" }
+
+    fun toggleFlash(context: Context): Boolean {
+        val next = !flashEnabled
+        val result = PhoneTools.setTorch(context, next)
+        if (result != null) { note = result; return false }
+        flashEnabled = next
+        return true
+    }
+
+    /** স্ক্রিনে ট্যাপের স্থান অনুযায়ী অটোফোকাস/এক্সপোজার মিটারিং। */
+    fun focusAt(x: Float, y: Float, width: Int, height: Int) {
+        val cam = device ?: return
+        val active = appContext?.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+        val id = active.cameraIdList.firstOrNull { candidate -> try { active.getCameraCharacteristics(candidate).get(CameraCharacteristics.LENS_FACING) == if (front) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK } catch (_: Exception) { false } } ?: return
+        val rect = try { active.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) } catch (_: Exception) { null } ?: return
+        val nx = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val ny = (y / height.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val cx = (rect.left + nx * rect.width()).toInt().coerceIn(rect.left + 50, rect.right - 50)
+        val cy = (rect.top + ny * rect.height()).toInt().coerceIn(rect.top + 50, rect.bottom - 50)
+        val area = Rect(cx - 50, cy - 50, cx + 50, cy + 50)
+        try {
+            val builder = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            session?.let { activeSession ->
+                val surface = view?.surfaceTexture?.let { Surface(it) } ?: return
+                builder.addTarget(surface)
+                builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(MeteringRectangle(area, MeteringRectangle.METERING_WEIGHT_MAX)))
+                builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(MeteringRectangle(area, MeteringRectangle.METERING_WEIGHT_MAX)))
+                builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+                activeSession.capture(builder.build(), null, bg)
+            }
+        } catch (_: Exception) { note = "ফোকাস সেট করা যায়নি" }
     }
 
     /** সামনে/পিছনের ক্যামেরা বদল */

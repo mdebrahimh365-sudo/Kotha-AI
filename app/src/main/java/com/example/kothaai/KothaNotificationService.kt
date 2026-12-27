@@ -34,8 +34,21 @@ object NotifyBuffer {
     @Synchronized
     fun clear() = list.clear()
 
+    fun unreadBriefing(): String = briefing()
+
     @Synchronized
     fun count(): Int = list.size
+
+    @Synchronized
+    fun briefing(): String {
+        val grouped = list.groupBy { it.app to it.conversation }
+        if (grouped.isEmpty()) return "নতুন কোনো অপঠিত নোটিফিকেশন নেই।"
+        return grouped.entries.sortedByDescending { entry -> entry.value.maxOfOrNull { it.time } ?: 0L }
+            .take(8).joinToString("। ") { (key, messages) ->
+                val latest = messages.maxByOrNull { it.time }!!
+                "${key.first}, ${key.second}: ${messages.size}টি মেসেজ। সর্বশেষ: ${latest.text.take(100)}"
+            }
+    }
 }
 
 /**
@@ -131,11 +144,11 @@ class KothaNotificationService : NotificationListenerService() {
                         @Suppress("DEPRECATION")
                         m.sender?.toString().orEmpty()
                     }
-                    NotifyBuffer.add(NotifMsg(app, convTitle.take(60), sender.take(40), body.take(300), m.timestamp, group))
+                    NotifyBuffer.add(NotifMsg(app, convTitle.take(60), sender.take(40), BanglaBrain.maskSensitive(body).take(300), m.timestamp, group))
                     added++
                 }
             } else if (text.isNotEmpty() && !isSecret(title, text)) {
-                NotifyBuffer.add(NotifMsg(app, title.take(60), title.take(40), text.take(300), System.currentTimeMillis() / 1000 * 1000, group))
+                NotifyBuffer.add(NotifMsg(app, title.take(60), title.take(40), BanglaBrain.maskSensitive(text).take(300), System.currentTimeMillis() / 1000 * 1000, group))
                 added++
             }
         } catch (e: Exception) {

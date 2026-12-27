@@ -40,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -146,9 +148,13 @@ private fun CameraScreen(onClose: () -> Unit) {
                     color = Color.White, fontSize = 14.sp
                 )
             }
-            OutlinedButton(onClick = {
-                if (CameraVision.running) CameraVision.switchLens()
-            }) { Text("🔄 বদলাও") }
+            OutlinedButton(onClick = { if (CameraVision.running) CameraVision.switchLens() }) { Text("🔄 বদলাও") }
+            OutlinedButton(onClick = { CameraVision.toggleFlash(context) }) { Text(if (CameraVision.flashEnabled) "⚡ বন্ধ" else "⚡ ফ্ল্যাশ") }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("GENERAL" to "সাধারণ", "TEXT" to "লেখা/OCR", "OBJECT" to "বস্তু/অংক").forEach { (key, label) ->
+                OutlinedButton(onClick = { CameraVision.setScanMode(key) }, modifier = Modifier.weight(1f)) { Text(if (CameraVision.scanMode == key) "✓ $label" else label, fontSize = 11.sp) }
+            }
         }
 
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -157,6 +163,10 @@ private fun CameraScreen(onClose: () -> Unit) {
                     .aspectRatio(CameraVision.aspect.coerceIn(0.4f, 2.5f))
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xFF111111))
+                    .pointerInput(Unit) { detectTapGestures { tap ->
+                        val tv = shown[0]
+                        if (tv != null) CameraVision.focusAt(tap.x, tap.y, tv.width, tv.height)
+                    } }
             ) {
                 AndroidView(
                     factory = { ctx ->
@@ -202,7 +212,7 @@ private fun CameraScreen(onClose: () -> Unit) {
                     if (busy) return@Button
                     val frame = grab() ?: return@Button
                     busy = true
-                    commands.scan(frame) { r -> finish(r) }
+                    commands.scan(frame, { r -> finish(r) }, CameraVision.scanMode)
                 },
                 modifier = Modifier.weight(1f)
             ) { Text("📷 SCAN") }
@@ -211,7 +221,12 @@ private fun CameraScreen(onClose: () -> Unit) {
                     if (busy) return@OutlinedButton
                     val frame = grab() ?: return@OutlinedButton
                     busy = true
-                    commands.analyzeImage(frame, question.trim(), done = { r -> finish(r) })
+                    val prompt = when (CameraVision.scanMode) {
+                        "TEXT" -> "পড়ার মোড: ছবির বই/ডকুমেন্টের লেখা বাংলায় হুবহু পড়ে দাও। ${question.trim()}"
+                        "OBJECT" -> "বস্তু/সমাধান মোড: ছবির বস্তু বর্ণনা করো; গণিত থাকলে ধাপে ধাপে সমাধান করো। ${question.trim()}"
+                        else -> question.trim()
+                    }
+                    commands.analyzeImage(frame, prompt, done = { r -> finish(r) })
                 },
                 modifier = Modifier.weight(1f)
             ) { Text("🔍 বিশ্লেষণ") }

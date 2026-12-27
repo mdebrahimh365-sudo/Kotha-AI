@@ -34,6 +34,18 @@ object UiState {
 
     /** ছেলে/মেয়ে কণ্ঠ (অবতারও এটা দেখে বদলায়) */
     var gender by mutableStateOf(Gender.FEMALE)
+    var maleVoice: Boolean
+        get() = gender == Gender.MALE
+        set(value) { gender = if (value) Gender.MALE else Gender.FEMALE }
+    var darkMode: Boolean
+        get() = dark
+        set(value) { dark = value }
+    var xp: Int
+        get() = totalXp
+        set(value) { totalXp = value.coerceAtLeast(0); playerLevel = totalXp / 100 + 1 }
+    var level: Int
+        get() = playerLevel
+        set(value) { playerLevel = value.coerceAtLeast(1) }
 
     /** ফোনে আসল ছেলে-কণ্ঠ ইনস্টল আছে কি না; null = এখনও জানা যায়নি */
     var maleVoiceReal by mutableStateOf<Boolean?>(null)
@@ -51,6 +63,11 @@ object UiState {
     var gamingMode by mutableStateOf(false)
     var totalXp by mutableStateOf(0)
     var playerLevel by mutableStateOf(1)
+    var streak by mutableStateOf(0)
+    var activeTool by mutableStateOf("")
+    var isListening by mutableStateOf(false)
+    var isSpeaking by mutableStateOf(false)
+    val chat = mutableStateListOf<TranscriptLine>()
 
     /** অটো পাইলট চালু কি না (হেডারে PILOT ব্যাজ) */
     var pilot by mutableStateOf(false)
@@ -86,12 +103,15 @@ object UiState {
         val clean = text.trim()
         if (clean.isEmpty()) return
         main.post {
-            transcript.add(TranscriptLine(you, clean.take(500)))
+            val line = TranscriptLine(you, clean.take(500))
+            transcript.add(line)
+            chat.add(line)
+            while (chat.size > 30) chat.removeAt(0)
             while (transcript.size > 30) transcript.removeAt(0)
         }
     }
 
-    fun clearTranscript() = main.post { transcript.clear() }
+    fun clearTranscript() = main.post { transcript.clear(); chat.clear() }
 
     fun load(prefs: Prefs) {
         dark = prefs.isDarkMode
@@ -103,6 +123,7 @@ object UiState {
         gamingMode = prefs.gamingMode
         totalXp = prefs.totalXp
         playerLevel = prefs.playerLevel
+        streak = prefs.currentStreak
         pilot = prefs.autopilot
         avatarOn = prefs.avatarMode
         reminders = prefs.reminders()

@@ -181,6 +181,7 @@ private fun orbColor(e: Emotion, p: Pal): Color = when (e) {
     Emotion.ANGRY -> Color(0xFFFF3B3B)
     Emotion.AFFECTIONATE -> p.pink
     Emotion.FAREWELL -> Color(0xFFB388FF)
+    Emotion.PLAYFUL -> Color(0xFFFF6EC7)
 }
 
 // ---------------- সহায়ক ----------------
@@ -1508,6 +1509,22 @@ private fun HomeTab(
             listOf("✍️ লেখালেখি" to "লেখালেখি: ", "💻 কোডিং" to "কোডিং: ", "📚 টিউটর" to "পড়াশোনা: ", "📝 সারাংশ" to "সারাংশ: ", "💡 প্ল্যান" to "প্ল্যান: ").forEach { (label, prefix) ->
                 OutlinedButton(onClick = { input = prefix }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 5.dp)) {
                     Text(label, fontSize = 9.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+
+    // ---- Frequently used apps: usage is counted locally on this device ----
+    val frequentApps = AppLauncher.frequentlyUsed(context, 6)
+    if (frequentApps.isNotEmpty()) {
+        Section(pal, "📱 FREQUENT APPS") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                frequentApps.take(6).forEach { app ->
+                    OutlinedButton(
+                        onClick = { AppLauncher.launch(context, app.packageName) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 5.dp)
+                    ) { Text(app.label.take(9), fontSize = 9.sp, maxLines = 1) }
                 }
             }
         }

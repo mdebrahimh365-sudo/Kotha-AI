@@ -723,7 +723,31 @@ class KothaAccessibilityService : AccessibilityService() {
     fun describeScreen(): String {
         val snap = screenSnapshot()
             ?: return "এই মুহূর্তে স্ক্রিনের তথ্য পাচ্ছি না। স্ক্রিন বদলাচ্ছে বা ফোনটা পড়তে দিচ্ছে না, একটু পরে আবার বলো।"
-        return if (snap.items.isEmpty()) "পড়ার মতো কোনো লেখা পেলাম না" else snap.items.joinToString(", ")
+        val cleaned = snap.items.filterNot { item ->
+            val n = BanglaBrain.norm(item)
+            n.length < 2 || listOf("sponsored", "বিজ্ঞাপন", "ad choices", "skip ad", "subscribe", "cookie", "accept all", "sign in", "log in", "reels", "shorts shelf").any { n == it || n.startsWith("$it ") }
+        }.distinct().take(6)
+        return if (cleaned.isEmpty()) "বিজ্ঞাপন বা অপ্রয়োজনীয় অংশ বাদ দিয়ে পড়ার মতো মূল লেখা পেলাম না।" else cleaned.joinToString(", ")
+    }
+
+    /** দৃশ্যমান বোতাম/লেখার অবস্থান হাইলাইট করে hands-free নির্দেশনা দেয়। */
+    fun whereToClick(query: String = ""): String {
+        val root = rootInActiveWindow ?: return "স্ক্রিন পড়তে পারছি না। আগে অ্যাক্সেসিবিলিটি অনুমতি চালু করো।"
+        val wanted = BanglaBrain.norm(query)
+        val found = mutableListOf<Pair<String, Rect>>()
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 18 || found.size >= 40) return
+            val label = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).joinToString(" ").trim()
+            val norm = BanglaBrain.norm(label)
+            if (label.isNotBlank() && (wanted.isBlank() || norm.contains(wanted) || wanted.contains(norm)) && (node.isClickable || node.isFocusable)) {
+                val bounds = Rect(); node.getBoundsInScreen(bounds); if (!bounds.isEmpty) found.add(label.take(50) to bounds)
+            }
+            for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
+        }
+        visit(root, 0)
+        val target = found.firstOrNull() ?: return "যে বোতামটি খুঁজছ, সেটি স্ক্রিনে পাচ্ছি না।"
+        showRing(target.second)
+        return "${target.first} বোতামটি ${BanglaBrain.toBnDigits(target.second.centerY().toString())} উচ্চতায় হাইলাইট করেছি।"
     }
 
     /** সামনের অ্যাপের নাম: পরিচিত হলে YouTube/WhatsApp/Facebook/Chrome-এর মতো নাম, নইলে ফোনের লেবেল; না জানলে null */
@@ -832,6 +856,14 @@ class KothaAccessibilityService : AccessibilityService() {
         val id = n.viewIdResourceName?.lowercase() ?: ""
         n.isVisibleToUser && !n.isEditable &&
             (id.endsWith(":id/send") || BanglaBrain.norm(label(n)) in sendWords)
+    }
+
+    /** টাইপ সম্পন্ন হলে নির্দিষ্ট বোতাম/লেবেল খুঁজে চাপার নিরাপদ ধারাবাহিক helper। */
+    fun typeAndClick(text: String, target: String, done: (Reply) -> Unit) {
+        typeText(text) { typed ->
+            if (typed.emotion == Emotion.SAD) done(typed)
+            else findAndClick(target, 1) { result -> done(result.reply) }
+        }
     }
 
     private fun setText(node: AccessibilityNodeInfo, text: String): Boolean {

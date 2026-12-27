@@ -277,6 +277,26 @@ object PhoneTools {
 
     /** ব্যাক ক্যামেরার ফ্ল্যাশ জ্বালায়/নেভায় (CAMERA অনুমতি লাগে না)। সফল হলে null, নইলে কারণ */
     /** একবারের SOS ফ্ল্যাশ প্যাটার্ন; ব্যবহারকারী চাইলে পরে বন্ধ করতে পারবেন। */
+    fun gamingBatteryWarning(context: Context): String? {
+        val status = status(context)
+        if (status.percent in 0..19 && !status.charging) return "ব্যাটারি ${status.percent}%। গেমিং চালিয়ে গেলে ফোন বন্ধ হয়ে যেতে পারে—চার্জে দাও বা গেমিং মোড বন্ধ করো।"
+        return null
+    }
+
+    fun batteryTemperatureText(context: Context): String {
+        val t = status(context).tempC
+        return if (t.isNaN()) "ব্যাটারির তাপমাত্রা পাওয়া যায়নি।" else "ব্যাটারির তাপমাত্রা ${String.format(Locale.US, "%.1f", t)} ডিগ্রি সেলসিয়াস।"
+    }
+
+    fun volumeBrightnessHints(context: Context): String {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val vol = am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return "মিডিয়া ভলিউম ${vol}%। উজ্জ্বলতা বদলাতে কুইক সেটিংসের Brightness স্লাইডার ব্যবহার করো।"
+    }
+
+    fun sendSmartHomeWebhook(template: String, device: String, room: String, state: String): Boolean =
+        smartHome(template, SmartHomeRequest(device, room, state.equals("on", true) || state.equals("true", true))) == true
+
     fun startSosFlash(context: Context) {
         val handler = Handler(Looper.getMainLooper())
         val pattern = listOf(180L, 180L, 180L, 180L, 180L, 180L, 540L, 540L, 540L, 540L, 540L, 540L, 180L, 180L, 180L, 180L, 180L, 180L)

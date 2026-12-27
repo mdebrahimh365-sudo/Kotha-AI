@@ -44,7 +44,7 @@ class Commands(context: Context) {
     /** শেষবার কখন স্ক্রিনের আইটেম শুনিয়ে "কোনটা ওপেন করবো?" জিজ্ঞেস করা হয়েছে */
     private var screenPromptAt = 0L
 
-    /** শেষ ৮টা কথোপকথন (শুধু মেমোরিতে, ফোনের বাইরে কোথাও রাখা হয় না)। chat = আলাপ/প্রশ্ন, ফোনের কাজ নয় */
+    /** শেষ ১২টা কথোপকথন (শুধু মেমোরিতে, ফোনের বাইরে কোথাও রাখা হয় না)। chat = আলাপ/প্রশ্ন, ফোনের কাজ নয় */
     private class Turn(val user: String, val reply: String, val chat: Boolean)
 
     private val history = ArrayList<Turn>()
@@ -56,7 +56,7 @@ class Commands(context: Context) {
 
     private fun remember(user: String, reply: String, chat: Boolean) {
         history.add(Turn(user.take(300), reply.take(400), chat))
-        while (history.size > 10) history.removeAt(0)
+        while (history.size > 12) history.removeAt(0)
     }
 
     /** Gemini-কে দেওয়ার মতো আগের আলাপ: ফোনের কাজ (মেসেজ, কল ইত্যাদি) বাদ */
@@ -167,6 +167,13 @@ class Commands(context: Context) {
             onDone(r)
         }
         UiState.orb = OrbState.THINKING
+
+        localLanguageHelp(input)?.let { local ->
+            if (BanglaBrain.isSpellingFixRequest(input) || BanglaBrain.has(input, "মোটিভেশনাল উক্তি", "একটা অনুপ্রেরণার কথা", "motivational quote") || BanglaBrain.offlineKnowledge(input) != null) {
+                chatTurn = true
+                return done(local)
+            }
+        }
 
         if (t.startsWith("গেম ইভেন্ট ")) {
             val event = t.removePrefix("গেম ইভেন্ট ").trim()
@@ -1262,10 +1269,31 @@ fun main() {
         service.facebookPost(text, done)
     }
 
+
+    /** Offline-first Bengali helper endpoints used by the dashboard and voice parser. */
+    fun localLanguageHelp(input: String): Reply? {
+        if (BanglaBrain.isSpellingFixRequest(input)) {
+            val body = if (input.contains(":")) input.substringAfter(":").trim() else {
+                val prefix = listOf("বানান ঠিক করে দাও", "বানান ঠিক করো", "বানান ঠিক কর", "শুদ্ধ করে দাও", "গ্রামার ঠিক করো", "লেখা ঠিক করে দাও")
+                    .firstOrNull { input.trim().startsWith(it) }
+                prefix?.let { input.trim().removePrefix(it).trim(' ', '-', '—') }.orEmpty()
+            }
+            return Reply(if (body.isBlank()) "যে লেখাটা ঠিক করতে হবে, সেটি বলো বা পেস্ট করো।" else BanglaBrain.fixBengaliText(body), Emotion.NORMAL)
+        }
+        if (BanglaBrain.has(input, "মোটিভেশনাল উক্তি", "একটা অনুপ্রেরণার কথা", "motivational quote")) return Reply(BanglaBrain.offlineQuote(), Emotion.HAPPY)
+        return BanglaBrain.offlineKnowledge(input)
+    }
+
     /** ক্যামেরার একটা ছবি (JPEG, base64) Gemini-কে পাঠিয়ে বিশ্লেষণ। শুধু ব্যবহারকারী বোতাম চাপলেই ডাকা হয়, Key ছাড়া কিছু বাইরে যায় না */
     fun analyzeImage(jpegBase64: String, question: String, done: (Reply) -> Unit, shown: String = "📷 $question") {
         val key = prefs.apiKey
-        val q = question.ifBlank { "এই ছবিতে কী দেখা যাচ্ছে?" }
+        val rawQuestion = question.ifBlank { "এই ছবিতে কী দেখা যাচ্ছে?" }
+        val q = when {
+            BanglaBrain.has(rawQuestion, "টেক্সট স্ক্যান", "লেখা পড়", "ওসিআর", "ocr", "বই পড়") -> "ছবির বই/ডকুমেন্টের দৃশ্যমান লেখা হুবহু পড়ে শুদ্ধ বাংলাদেশি বাংলায় সাজিয়ে দাও। অস্পষ্ট অংশ অনুমান করবে না। $rawQuestion"
+            BanglaBrain.has(rawQuestion, "অংক সমাধান", "গণিত সমাধান", "math solve", "সমীকরণ") -> "ছবির গণিতের প্রশ্ন ধাপে ধাপে সমাধান করো; প্রতিটি ধাপ সহজ বাংলাদেশি বাংলায় বোঝাও, ফল যাচাই করো। $rawQuestion"
+            BanglaBrain.has(rawQuestion, "বস্তু চিন", "অবজেক্ট", "scene", "দৃশ্য বর্ণনা") -> "ছবির দৃশ্য ও বস্তু উষ্ণ, স্বাভাবিক বাংলাদেশি বাংলায় বর্ণনা করো; নিশ্চিত নও এমন কিছু দাবি কোরো না। $rawQuestion"
+            else -> "ছবির লেখা বাংলা/ইংরেজি হলে পড়ো, বই বা ডকুমেন্ট হলে সারাংশ দাও, গণিত থাকলে ধাপে ধাপে সমাধান করো, অন্যথায় বস্তু ও দৃশ্য বাংলাদেশি বাংলায় বর্ণনা করো। $rawQuestion"
+        }
         UiState.addLine(true, shown)
         val finish: (Reply) -> Unit = { r ->
             UiState.addLine(false, r.text)
@@ -1465,13 +1493,17 @@ fun main() {
         )
     }
 
-    /** ক্যামেরা স্ক্যান: সময় ধরে মিষ্টি মন্তব্য (যেমন দেরি রাতে জেগে থাকলে বিশ্রামের কথা)। কাউকে চেনা হয় না */
-    fun scan(jpegBase64: String, done: (Reply) -> Unit) {
+    /** ক্যামেরা স্ক্যান: সাধারণ, OCR বা বস্তু/গণিত মোড। */
+    fun scan(jpegBase64: String, done: (Reply) -> Unit, mode: String = "GENERAL") {
         val c = Calendar.getInstance()
+        val task = when (mode) {
+            "TEXT" -> "ছবির বই/ডকুমেন্টের বাংলা ও ইংরেজি লেখা হুবহু পড়ে দাও; অস্পষ্ট অংশ অনুমান করবে না।"
+            "OBJECT" -> "ছবির বস্তু ও দৃশ্য বর্ণনা করো; গণিত থাকলে ধাপে ধাপে সমাধান করো।"
+            else -> "ছবিতে যা স্পষ্ট দেখা যাচ্ছে তা উষ্ণ বাংলাদেশি বাংলায় বর্ণনা করো।"
+        }
         analyzeImage(
             jpegBase64,
-            "এখন সময় ${BanglaBrain.clockText(c)}, ${BanglaBrain.dateLine(c)}। ছবিতে যা স্পষ্ট দেখা যাচ্ছে তার ভিত্তিতে ব্যবহারকারীর সাথে মিষ্টি করে ২ বাক্যে কথা বলো " +
-                "(যেমন অনেক রাত হলে বিশ্রামের কথা, কাজ করছে মনে হলে উৎসাহ)। কিছু স্পষ্ট না হলে সেটা বলো।",
+            "এখন সময় ${BanglaBrain.clockText(c)}, ${BanglaBrain.dateLine(c)}। $task ব্যবহারকারীকে সহজ বাংলায় উত্তর দাও।",
             done, "📷 SCAN"
         )
     }
@@ -1787,7 +1819,7 @@ fun main() {
         if (msgs.isEmpty()) {
             sb.append("নোটিফিকেশনে নতুন মেসেজ জমে নেই। ")
         } else {
-            sb.append(BanglaBrain.groupDigest(msgs, 2)).append(' ')
+            sb.append(NotifyBuffer.briefing()).append(' ')
             val mails = msgs.filter { m -> listOf("gmail", "mail", "outlook", "মেইল").any { m.app.lowercase().contains(it) } }
             if (mails.isNotEmpty()) {
                 sb.append("ইমেইলের ").append(BanglaBrain.toBnDigits(mails.size.toString())).append("টা নোটিফিকেশন এসেছে, যেমন: ")
@@ -2264,6 +2296,20 @@ fun main() {
     }
 
     private fun openApp(t: String, done: (Reply) -> Unit): Boolean {
+        val shortcut = when {
+            BanglaBrain.has(t, "ক্যামেরা খোলো", "ক্যামেরা চালু", "open camera") -> "camera"
+            BanglaBrain.has(t, "ক্যালকুলেটর খোলো", "হিসাবের অ্যাপ খোলো", "open calculator") -> "calculator"
+            BanglaBrain.has(t, "সেটিংস খোলো", "সেটিংস চালু", "open settings") -> "settings"
+            BanglaBrain.has(t, "হোয়াটসঅ্যাপ খোলো", "হোয়াটসএপ খোলো", "open whatsapp") -> "whatsapp"
+            BanglaBrain.has(t, "ইউটিউব খোলো", "ইউটিউব চালু", "open youtube") -> "youtube"
+            BanglaBrain.has(t, "ঘড়ি খোলো", "অ্যালার্ম খোলো", "open clock") -> "clock"
+            else -> null
+        }
+        if (shortcut != null) {
+            val ok = AppLauncher.launchShortcut(app, shortcut)
+            done(if (ok) Reply("শর্টকাট দিয়ে ${shortcut} খুলছি।", Emotion.HAPPY, Next.STANDBY) else Reply("অ্যাপটি ইনস্টল করা নেই বা খোলা যাচ্ছে না।", Emotion.SAD))
+            return true
+        }
         if (BanglaBrain.has(t, "খোলো", "খুলো", "খুলে দাও", "খুলে দেও", "ওপেন", "ওপেন করো",
                 "ওপেন করুন", "চালু করো", "চালাও", "open")) {
             val target = AppLauncher.find(app, t)
@@ -2328,6 +2374,12 @@ fun main() {
                 else Reply("ফোনটা এটা করতে দিল না।", Emotion.SAD)
             )
             return true
+        }
+
+        if (BanglaBrain.has(t, "কোথায় ক্লিক করবো", "কোথায় ক্লিক করব", "কোথায় চাপ দেব", "কোথায় চাপ দিব", "where to click")) {
+            val target = input.replace(Regex("(?i)কোথায়|কোথায়|ক্লিক|করবো|করব|চাপ|দেব|দিব|where|to|click"), " ").trim()
+            val hint = service?.whereToClick(target) ?: "আগে Kotha AI অ্যাক্সেসিবিলিটি সার্ভিস চালু করো।"
+            done(Reply(hint, Emotion.NORMAL)); return true
         }
 
         if (BanglaBrain.has(t, "স্ক্রিনশট নাও", "স্ক্রিনশট তোলো", "স্ক্রিনশট নিয়ে নাও", "স্ক্রিনশট দাও")) {
