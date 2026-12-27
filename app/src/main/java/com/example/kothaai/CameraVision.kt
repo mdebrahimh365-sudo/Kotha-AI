@@ -50,6 +50,7 @@ object CameraVision {
         private set
     var flashEnabled by mutableStateOf(false)
         private set
+    @set:JvmName("setScanModeInternal")
     var scanMode by mutableStateOf("GENERAL")
         private set
 
