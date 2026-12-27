@@ -462,10 +462,10 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
         if (frame == null) {
             toast(context, "ক্যামেরার ছবি পেলাম না। LIVE CAMERA চালিয়ে আবার SCAN চাপো")
         } else {
-            commands.scan(frame) { r ->
+            commands.scan(frame, done = { r: Reply ->
                 voice.speak(r)
                 onChanged()
-            }
+            })
         }
     }
 

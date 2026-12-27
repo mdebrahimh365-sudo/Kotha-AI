@@ -2377,7 +2377,7 @@ fun main() {
         }
 
         if (BanglaBrain.has(t, "কোথায় ক্লিক করবো", "কোথায় ক্লিক করব", "কোথায় চাপ দেব", "কোথায় চাপ দিব", "where to click")) {
-            val target = input.replace(Regex("(?i)কোথায়|কোথায়|ক্লিক|করবো|করব|চাপ|দেব|দিব|where|to|click"), " ").trim()
+            val target = t.replace(Regex("(?i)কোথায়|কোথায়|ক্লিক|করবো|করব|চাপ|দেব|দিব|where|to|click"), " ").trim()
             val hint = service?.whereToClick(target) ?: "আগে Kotha AI অ্যাক্সেসিবিলিটি সার্ভিস চালু করো।"
             done(Reply(hint, Emotion.NORMAL)); return true
         }
