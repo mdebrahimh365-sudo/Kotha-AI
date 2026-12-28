@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         UiState.load(Prefs(this))
         setContent {
-            val pal = Pal(UiState.dark, UiState.gamingMode)
+            val pal = Pal(UiState.dark, UiState.gamingMode, UiState.darkTheme)
             MaterialTheme(colorScheme = scheme(pal)) {
                 KothaApp(pal, refresh) { refresh++ }
             }
@@ -151,14 +151,22 @@ class MainActivity : ComponentActivity() {
 
 // ---------------- রং ও থিম ----------------
 
-private class Pal(val dark: Boolean, val gaming: Boolean = false) {
-    val bgTop = if (gaming) Color(0xFF050A18) else if (dark) Color(0xFF0A0A0F) else Color(0xFFFFD6EC)
-    val bgBottom = if (gaming) Color(0xFF10103A) else if (dark) Color(0xFF161224) else Color(0xFFE5DBFF)
-    val card = if (gaming) Color(0xFF101A2D) else if (dark) Color(0xFF1B1B24) else Color.White
+private class Pal(val dark: Boolean, val gaming: Boolean = false, theme: String = "DARK") {
+    private val colors: List<Long> = when {
+        gaming -> listOf(0xFF050A18, 0xFF10103A, 0xFF101A2D, 0xFFFF2E93, 0xFF00A8C0)
+        !dark -> listOf(0xFFFFD6EC, 0xFFE5DBFF, 0xFFFFFFFF, 0xFFFF2E93, 0xFF00A8C0)
+        theme == "GOLD" -> listOf(0xFF120E05, 0xFF241A08, 0xFF2A2010, 0xFFB8860B, 0xFFFFD766)
+        theme == "EMERALD" -> listOf(0xFF03130D, 0xFF072A1C, 0xFF0D2A1F, 0xFF00995F, 0xFF4DFFC3)
+        theme == "AMETHYST" -> listOf(0xFF120A1F, 0xFF25123D, 0xFF271840, 0xFF9B4DFF, 0xFFD3A6FF)
+        else -> listOf(0xFF0A0A0F, 0xFF161224, 0xFF1B1B24, 0xFFFF2E93, 0xFF00E5FF)
+    }
+    val bgTop = Color(colors[0])
+    val bgBottom = Color(colors[1])
+    val card = Color(colors[2])
     val text = if (dark || gaming) Color.White else Color(0xFF1E1E2A)
     val sub = text.copy(alpha = 0.7f)
-    val pink = Color(0xFFFF2E93)
-    val cyan = if (dark) Color(0xFF00E5FF) else Color(0xFF00A8C0)
+    val pink = Color(colors[3])
+    val cyan = Color(colors[4])
 }
 
 private fun scheme(p: Pal) = if (p.dark || p.gaming) {
@@ -2024,11 +2032,18 @@ private fun SettingsTab(
 
     Section(pal, "🎨 থিম ও ভাষা") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("ডার্ক মোড", Modifier.weight(1f))
-            Switch(checked = UiState.dark, onCheckedChange = {
-                prefs.isDarkMode = it
+            Text("থিম বাছুন", Modifier.weight(1f))
+        }
+        listOf(
+            "DARK" to "ডার্ক", "LIGHT" to "লাইট", "GOLD" to "গোল্ড",
+            "EMERALD" to "এমারেল্ড", "AMETHYST" to "অ্যামেথিস্ট"
+        ).forEach { (key, name) ->
+            val selected = if (UiState.dark) UiState.darkTheme == key else key == "LIGHT"
+            TextButton(onClick = {
+                prefs.isDarkMode = key != "LIGHT"
+                if (key != "LIGHT") prefs.darkTheme = key
                 onChanged()
-            })
+            }) { Text(if (selected) "✅ ${name}" else name) }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("দ্বিভাষিক (Auto): প্রশ্ন যে ভাষায়, AI উত্তর সেই ভাষায়", Modifier.weight(1f), fontSize = 14.sp)

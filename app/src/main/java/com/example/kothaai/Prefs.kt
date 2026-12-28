@@ -248,6 +248,13 @@ class Prefs(context: Context) {
 
     // ---------------- নোট (ট্যাগসহ) ----------------
 
+    var darkTheme: String
+        get() = sp.getString("dark_theme", "DARK") ?: "DARK"
+        set(value) {
+            sp.edit().putString("dark_theme", value).apply()
+            UiState.darkTheme = value
+        }
+
     var dailyBudget: Int
         get() = sp.getInt("daily_budget", 500)
         set(value) { sp.edit().putInt("daily_budget", value.coerceAtLeast(0)).apply() }
