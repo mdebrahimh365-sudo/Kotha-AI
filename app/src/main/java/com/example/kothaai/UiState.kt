@@ -26,6 +26,8 @@ data class TranscriptLine(val you: Boolean, val text: String)
 /** সার্ভিস আর স্ক্রিন একই অবস্থা দেখায়: থিম, অরবের অবস্থা, শেষ উত্তর, ট্রান্সক্রিপ্ট, কণ্ঠ */
 object UiState {
     var dark by mutableStateOf(true)
+    var muted by mutableStateOf(false)
+    var showNews by mutableStateOf(false)
     var darkTheme by mutableStateOf("DARK")
     var orb by mutableStateOf(OrbState.READY)
     var emotion by mutableStateOf(Emotion.NORMAL)

@@ -361,20 +361,20 @@ object PhoneTools {
     private var headlinesCache: Pair<Long, List<String>>? = null
 
     /** গুগল নিউজের বাংলা আরএসএস (Key লাগে না, কিছু পাঠানো হয় না); ১০ মিনিট ক্যাশ। ব্যাকগ্রাউন্ড থ্রেডে ডাকো। */
-    fun fetchHeadlines(max: Int = 3): List<String> {
-        headlinesCache?.let { (time, list) ->
+    fun fetchHeadlines(max: Int = 3, query: String = ""): List<String> {
+        headlinesCache?.takeIf { query.isEmpty() }?.let { (time, list) ->
             if (System.currentTimeMillis() - time < 10 * 60_000 && list.size >= max) return list.take(max)
         }
         var c: HttpURLConnection? = null
         return try {
-            c = URL("https://news.google.com/rss?hl=bn&gl=BD&ceid=BD:bn").openConnection() as HttpURLConnection
+            c = URL(if (query.isEmpty()) "https://news.google.com/rss?hl=bn&gl=BD&ceid=BD:bn" else "https://news.google.com/rss/search?hl=bn&gl=BD&ceid=BD:bn&q=" + java.net.URLEncoder.encode(query, "UTF-8")).openConnection() as HttpURLConnection
             c.connectTimeout = 8000
             c.readTimeout = 8000
             if (c.responseCode !in 200..299) emptyList()
             else {
                 val xml = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val list = BanglaBrain.parseRssTitles(xml, 6)
-                if (list.isNotEmpty()) headlinesCache = System.currentTimeMillis() to list
+                if (list.isNotEmpty() && query.isEmpty()) headlinesCache = System.currentTimeMillis() to list
                 list.take(max)
             }
         } catch (e: Exception) {

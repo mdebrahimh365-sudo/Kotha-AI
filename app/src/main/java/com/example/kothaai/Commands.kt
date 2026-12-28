@@ -1215,6 +1215,7 @@ fun main() {
     }
 
     private fun headlines(done: (Reply) -> Unit) {
+        UiState.showNews = true
         if (!PhoneTools.isOnline(app)) {
             val c = Calendar.getInstance()
             return done(

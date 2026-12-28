@@ -542,8 +542,8 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (tab == 0) {
-                        CommandHelp(onTry = { ask(it) })
-                        HabitCard(prefs, refresh)
+                        TranscriptBox(pal, onMute = { voice.stop() })
+                        if (UiState.showNews) NewsDialog(onSpeak = { voice.speak(Reply(it)) })
                     }
                     when (tab) {
                         0 -> HomeTab(
@@ -604,6 +604,10 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                             requestPermissions = { permissions.launch(it) },
                             onChanged = onChanged
                         )
+                    }
+                    if (tab == 0) {
+                        CommandHelp(onTry = { ask(it) })
+                        HabitCard(prefs, refresh)
                     }
                 }
             }
@@ -1446,10 +1450,10 @@ private fun HomeTab(
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            RailButton("🧠", "MEMORY", pal) { goTo(1) }
+            RailButton("🧠", "MEMORY", pal) { goTo(2) }
             RailButton("💬", "CHAT", pal) { showChat = true }
             RailButton("💗", "SOUL", pal) { showSoul = true }
-            RailButton("⚙️", "SETTINGS", pal) { goTo(3) }
+            RailButton("⚙️", "SETTINGS", pal) { goTo(4) }
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             LookPill(UiState.avatarOn, UiState.gender, pal, onLook)
@@ -1624,7 +1628,7 @@ private fun HomeTab(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clickable { onSend("আজকের শিরোনাম বলো") },
+                .clickable { UiState.showNews = true },
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
         ) {
@@ -1637,7 +1641,7 @@ private fun HomeTab(
                     Text("🕒 ${BanglaBrain.clockText(now)}", fontSize = 12.sp)
                     Text(BanglaBrain.dateLine(now), fontSize = 11.sp, color = pal.sub)
                 }
-                Text("চাপলে ডিপ রিসার্চসহ পড়ে শোনাবো", fontSize = 9.sp, color = pal.sub)
+                Text("চাপলে নিউজ প্যানেল খুলবে", fontSize = 9.sp, color = pal.sub)
             }
         }
         Card(
@@ -2444,5 +2448,74 @@ private fun GoalBar(label: String, fraction: Float) {
     androidx.compose.material3.LinearProgressIndicator(
         progress = fraction.coerceIn(0f, 1f),
         modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun TranscriptBox(pal: Pal, onMute: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val you = UiState.chat.lastOrNull { it.you }?.text ?: "…"
+    val kotha = UiState.chat.lastOrNull { !it.you }?.text ?: "…"
+    Column(
+        Modifier.fillMaxWidth()
+            .background(pal.card, RoundedCornerShape(18.dp))
+            .border(1.dp, pal.cyan.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text("TRANSCRIPT", color = pal.cyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        Text("তুমি: ${you}", color = pal.text, fontSize = 13.sp, maxLines = 3)
+        Text("কথা AI: ${kotha}", color = pal.text, fontSize = 14.sp, maxLines = 6)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = {
+                val board = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                board.setPrimaryClip(android.content.ClipData.newPlainText("kotha", kotha))
+            }) { Text("কপি") }
+            TextButton(onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, kotha)
+                context.startActivity(android.content.Intent.createChooser(send, "শেয়ার"))
+            }) { Text("শেয়ার") }
+            TextButton(onClick = {
+                UiState.muted = !UiState.muted
+                if (UiState.muted) onMute()
+            }) { Text(if (UiState.muted) "🔇 মিউট" else "🔊 সাউন্ড") }
+        }
+    }
+}
+
+@Composable
+private fun NewsDialog(onSpeak: (String) -> Unit) {
+    var news by remember { mutableStateOf<List<String>>(emptyList()) }
+    var note by remember { mutableStateOf("খবর আনছি…") }
+    LaunchedEffect(Unit) {
+        val list = withContext(Dispatchers.IO) { PhoneTools.fetchHeadlines(6, "কৃত্রিম বুদ্ধিমত্তা OR প্রযুক্তি") }
+        if (list.isEmpty()) {
+            news = listOf(
+                "AI-এর দেওয়া গুরুত্বপূর্ণ তথ্য অন্য উৎস থেকে মিলিয়ে নিন।",
+                "অচেনা লিংকে ক্লিক করার আগে যাচাই করুন।",
+                "OTP বা পাসওয়ার্ড কাউকে বলবেন না।"
+            )
+            note = "অফলাইন টিপস (এগুলো তাজা খবর নয়)"
+        } else {
+            news = list
+            note = "গুগল নিউজ থেকে AI ও প্রযুক্তি"
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { UiState.showNews = false },
+        confirmButton = { TextButton(onClick = { onSpeak("${note}। ${news.joinToString("। ")}") }) { Text("🔊 পড়ে শোনাও") } },
+        dismissButton = { TextButton(onClick = { UiState.showNews = false }) { Text("বন্ধ") } },
+        title = { Text("📰 তথ্য প্যানেল") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(note, fontSize = 11.sp)
+                news.forEach { Text("• ${it}") }
+            }
+        }
     )
 }

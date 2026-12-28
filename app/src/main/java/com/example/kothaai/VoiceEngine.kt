@@ -233,7 +233,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     fun speak(reply: Reply, onDone: (() -> Unit)? = null) {
         UiState.emotion = reply.emotion
         UiState.reply = reply.text
-        if (failed) {
+        if (failed || UiState.muted) {
             UiState.orb = OrbState.READY
             UiState.isSpeaking = false
             onDone?.let { main.post(it) }
