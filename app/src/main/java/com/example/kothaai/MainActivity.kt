@@ -1,5 +1,7 @@
 package com.example.kothaai
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.heightIn
 import android.Manifest
 import android.content.ActivityNotFoundException
@@ -542,6 +544,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (tab == 0) {
+                        AiStudio()
                         TranscriptBox(pal, onMute = { voice.stop() })
                         if (UiState.showNews) NewsDialog(onSpeak = { voice.speak(Reply(it)) })
                     }
@@ -2648,6 +2651,239 @@ private fun HtmlPreviewButton(text: String) {
                 onRelease = { it.destroy() },
                 modifier = Modifier.fillMaxSize()
             )
+        }
+    }
+}
+
+private fun loadPhoto(context: android.content.Context, uri: android.net.Uri): android.graphics.Bitmap? {
+    return try {
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            android.graphics.ImageDecoder.decodeBitmap(
+                android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+            ) { decoder, info, _ ->
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                val big = maxOf(info.size.width, info.size.height)
+                if (big > 1600) decoder.setTargetSampleSize((big + 1599) / 1600)
+            }
+        } else {
+            val options = android.graphics.BitmapFactory.Options()
+            options.inSampleSize = 2
+            context.contentResolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, options)
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun editPhoto(source: android.graphics.Bitmap, prompt: String): android.graphics.Bitmap? {
+    fun n(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFC)
+    val p = n(prompt)
+    fun has(vararg keys: String): Boolean = keys.any { n(it) in p }
+    var changed = false
+    var base = source
+    if (has("ক্রপ", "crop")) {
+        val side = minOf(base.width, base.height)
+        base = android.graphics.Bitmap.createBitmap(base, (base.width - side) / 2, (base.height - side) / 2, side, side)
+        changed = true
+    }
+    if (has("রোটেট", "ঘোরাও", "ঘুরাও", "rotate")) {
+        val turn = android.graphics.Matrix()
+        turn.postRotate(90f)
+        base = android.graphics.Bitmap.createBitmap(base, 0, 0, base.width, base.height, turn, true)
+        changed = true
+    }
+    if (has("ঝাপসা", "ব্লার", "blur")) {
+        val small = android.graphics.Bitmap.createScaledBitmap(base, maxOf(1, base.width / 12), maxOf(1, base.height / 12), true)
+        base = android.graphics.Bitmap.createScaledBitmap(small, base.width, base.height, true)
+        changed = true
+    }
+    val matrix = android.graphics.ColorMatrix()
+    fun apply(values: FloatArray) {
+        matrix.postConcat(android.graphics.ColorMatrix(values))
+        changed = true
+    }
+    fun tone(r: Float, g: Float, b: Float, shift: Float) {
+        apply(floatArrayOf(r, 0f, 0f, 0f, shift, 0f, g, 0f, 0f, shift, 0f, 0f, b, 0f, shift, 0f, 0f, 0f, 1f, 0f))
+    }
+    fun saturation(amount: Float) {
+        val s = android.graphics.ColorMatrix()
+        s.setSaturation(amount)
+        matrix.postConcat(s)
+        changed = true
+    }
+    if (has("সাদা-কালো", "সাদা কালো", "grayscale", "black and white")) saturation(0f)
+    if (has("রঙিন", "saturation", "স্যাচুরেশন")) saturation(1.5f)
+    if (has("ভিন্টেজ", "সেপিয়া", "vintage", "sepia")) {
+        saturation(0f)
+        tone(1.1f, 0.95f, 0.75f, 10f)
+    }
+    if (has("উজ্জ্বল", "bright")) tone(1f, 1f, 1f, 35f)
+    if (has("অন্ধকার", "dark")) tone(1f, 1f, 1f, -35f)
+    if (has("কনট্রাস্ট", "contrast")) tone(1.35f, 1.35f, 1.35f, -45f)
+    if (has("উষ্ণ", "warm")) tone(1.15f, 1.03f, 0.88f, 0f)
+    if (has("কুল", "শীতল", "cool")) tone(0.9f, 1f, 1.15f, 0f)
+    if (has("উল্টো রং", "invert")) tone(-1f, -1f, -1f, 255f)
+
+    val out = android.graphics.Bitmap.createBitmap(base.width, base.height, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(out)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    paint.colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
+    canvas.drawBitmap(base, 0f, 0f, paint)
+    val caption = Regex("(?:লেখা|ক্যাপশন|caption|text)\\s*:\\s*(.+)", RegexOption.IGNORE_CASE)
+        .find(prompt)?.groupValues?.get(1)
+    if (caption != null) {
+        val ink = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        ink.color = android.graphics.Color.WHITE
+        ink.textSize = out.width / 16f
+        ink.textAlign = android.graphics.Paint.Align.CENTER
+        ink.setShadowLayer(8f, 2f, 2f, android.graphics.Color.BLACK)
+        canvas.drawText(caption, out.width / 2f, out.height - ink.textSize, ink)
+        changed = true
+    }
+    return if (changed) out else null
+}
+
+private fun savePhoto(context: android.content.Context, bitmap: android.graphics.Bitmap): android.net.Uri? {
+    if (android.os.Build.VERSION.SDK_INT < 29) return null
+    return try {
+        val values = android.content.ContentValues()
+        values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "kotha_${System.currentTimeMillis()}.jpg")
+        values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/KothaAI")
+        val uri = context.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.use {
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)
+            }
+        }
+        uri
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun shareMedia(context: android.content.Context, uri: android.net.Uri, type: String) {
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+        .setType(type)
+        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(android.content.Intent.createChooser(send, "শেয়ার"))
+}
+
+@Composable
+private fun AiStudio() {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("🎨 AI স্টুডিও") }
+    if (!open) return
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var photo by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var edited by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var video by remember { mutableStateOf<android.net.Uri?>(null) }
+    var prompt by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("ছবি বা ভিডিও বেছে নিন") }
+
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            edited = null
+            if (context.contentResolver.getType(uri)?.startsWith("video") == true) {
+                photo = null
+                video = uri
+                status = "ভিডিও দেখা ও শেয়ার করা যায়; ভিডিও এডিট এখনও নেই"
+            } else {
+                video = null
+                photo = loadPhoto(context, uri)
+                status = if (photo == null) "ছবিটি খোলা গেল না" else "কী বদলাবেন লিখুন"
+            }
+        }
+    }
+    val speech = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val words = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+        words?.firstOrNull()?.let { prompt = it }
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { open = false },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextButton(onClick = { open = false }) { Text("✖ বন্ধ") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { picker.launch("image/*") }) { Text("🖼 ছবি") }
+                    OutlinedButton(onClick = { picker.launch("video/*") }) { Text("🎬 ভিডিও") }
+                }
+                Text(status)
+                photo?.let {
+                    Text("আগে")
+                    androidx.compose.foundation.Image(it.asImageBitmap(), "আগে", Modifier.fillMaxWidth().heightIn(max = 260.dp))
+                    OutlinedTextField(
+                        value = prompt,
+                        onValueChange = { text -> prompt = text },
+                        label = { Text("যেমন: ভিন্টেজ, উজ্জ্বল, লেখা: ঈদ মোবারক") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            try {
+                                speech.launch(
+                                    android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+                                )
+                            } catch (e: android.content.ActivityNotFoundException) {
+                                status = "এই ফোনে ভয়েস টাইপিং পাওয়া গেল না"
+                            }
+                        }) { Text("🎤 বলুন") }
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                val result = withContext(Dispatchers.Default) { editPhoto(it, prompt) }
+                                edited = result
+                                status = if (result == null) "নির্দেশটি বুঝিনি" else "এডিট হয়েছে"
+                            }
+                        }) { Text("✨ এডিট করুন") }
+                    }
+                }
+                edited?.let {
+                    Text("পরে")
+                    androidx.compose.foundation.Image(it.asImageBitmap(), "পরে", Modifier.fillMaxWidth().heightIn(max = 260.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            status = if (savePhoto(context, it) == null) "সেভ করা গেল না (Android 10+ লাগবে)" else "গ্যালারিতে সেভ হয়েছে"
+                        }) { Text("💾 সেভ") }
+                        OutlinedButton(onClick = {
+                            val uri = savePhoto(context, it)
+                            if (uri == null) status = "শেয়ার করা গেল না (Android 10+ লাগবে)" else shareMedia(context, uri, "image/jpeg")
+                        }) { Text("📤 সেভ করে শেয়ার") }
+                    }
+                }
+                video?.let { uri ->
+                    androidx.compose.runtime.key(uri) {
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { ctx ->
+                                android.widget.VideoView(ctx).apply {
+                                    val controls = android.widget.MediaController(ctx)
+                                    controls.setAnchorView(this)
+                                    setMediaController(controls)
+                                    setVideoURI(uri)
+                                    start()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(280.dp)
+                        )
+                    }
+                    OutlinedButton(onClick = { shareMedia(context, uri, "video/*") }) { Text("📤 ভিডিও শেয়ার") }
+                }
+            }
         }
     }
 }
