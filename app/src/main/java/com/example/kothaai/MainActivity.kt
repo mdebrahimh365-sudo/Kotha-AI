@@ -599,7 +599,10 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                         )
                         1 -> GamingTab(pal, prefs, onSend = { ask(it) }, onChanged = onChanged)
                         2 -> MemoriesTab(pal, prefs, memories, onChanged)
-                        3 -> LockTab(pal, prefs, locks, onChanged)
+                        3 -> {
+                            LockTab(pal, prefs, locks, onChanged)
+                            VaultSection(pal, prefs)
+                        }
                         else -> SettingsTab(
                             pal = pal, prefs = prefs, voice = voice,
                             micOk = micOk, overlayOk = overlayOk, accessOk = accessOk,
@@ -1465,7 +1468,12 @@ private fun HomeTab(
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             LookPill(UiState.avatarOn, UiState.gender, pal, onLook)
-            if (UiState.avatarOn) {
+            if (UiState.batterySaver) {
+                Box(
+                    Modifier.size(150.dp).background(color.copy(alpha = 0.25f), CircleShape).clickable { onOrbTap() },
+                    contentAlignment = Alignment.Center
+                ) { Text(UiState.emotion.emoji, fontSize = 56.sp) }
+            } else if (UiState.avatarOn) {
                 Avatar(UiState.orb, UiState.emotion, UiState.gender, color, pal, onOrbTap)
             } else {
                 Orb(UiState.orb, color, onOrbTap, 190.dp)
@@ -1938,7 +1946,9 @@ private fun PhoneUnlockSection(pal: Pal, prefs: Prefs) {
         }
         OutlinedButton(onClick = {
             val service = KothaAccessibilityService.instance
-            if (service == null) {
+            if (type == "PIN" && prefs.phoneUnlockType == "PIN" && secret.isNotEmpty()) {
+                toast(context, if (prefs.phoneSecret() == secret) "✅ PIN মিলেছে" else "❌ PIN মেলেনি")
+            } else if (service == null) {
                 toast(context, "আগে অ্যাক্সেসিবিলিটি চালু করো")
             } else {
                 val appContext = context.applicationContext
@@ -2101,6 +2111,8 @@ private fun SettingsTab(
 ) {
     val context = LocalContext.current
 
+    QuickSwitchSection(pal, prefs, onChanged)
+    BriefingSection(pal, prefs, voice)
     PhoneUnlockSection(pal, prefs)
 
     Section(pal, "🛡 অনুমতি-মোড: Ask / Auto") {
@@ -3069,6 +3081,170 @@ private fun QuickChips(prefs: Prefs) {
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 fontSize = 12.sp
             )
+        }
+    }
+}
+
+// ---------------- v34: কুইক সুইচ, ব্রিফিং, ভল্ট ----------------
+
+@Composable
+private fun ToggleRow(label: String, initial: Boolean, onSet: (Boolean) -> Unit) {
+    var on by remember { mutableStateOf(initial) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), fontSize = 14.sp)
+        Switch(checked = on, onCheckedChange = {
+            on = it
+            onSet(it)
+        })
+    }
+}
+
+@Composable
+private fun QuickSwitchSection(pal: Pal, prefs: Prefs, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    Section(pal, "⚡ কুইক সুইচ") {
+        ToggleRow("অটো ভয়েস উত্তর", prefs.autoSpeak) { prefs.autoSpeak = it }
+        ToggleRow("একটানা শোনা (বাবল চালু থাকলে)", prefs.continuousListen) { prefs.continuousListen = it }
+        ToggleRow("সাউন্ড FX", prefs.soundFx) { prefs.soundFx = it }
+        ToggleRow("ব্যাটারি সেভার / লাইট মোড", prefs.batterySaver) {
+            prefs.batterySaver = it
+            UiState.batterySaver = it
+            onChanged()
+        }
+        ToggleRow("কড়া প্রাইভেসি শিল্ড (নোটিফিকেশন)", prefs.privacyShield) {
+            prefs.privacyShield = it
+            if (it) NotifyBuffer.clear()
+        }
+        ToggleRow("নোটিফিকেশন প্রিভিউ পপআপ", prefs.replyPopupOn) { prefs.replyPopupOn = it }
+        Text("পপআপ আসতে নোটিফিকেশন পড়া (বা অটো পাইলট) চালু থাকতে হবে।", fontSize = 12.sp, color = pal.sub)
+        OutlinedButton(onClick = {
+            val shown = ReplyPopup.show(context.applicationContext, "WhatsApp", "রিয়া", "কী করছো? ফ্রি হলে কল দিও।") {
+                toast(context, "শোনাও বোতাম কাজ করছে")
+            }
+            if (!shown) toast(context, "আগে অন্য অ্যাপের ওপর দেখানোর অনুমতি দাও")
+        }) { Text("টেস্ট পপআপ দেখুন") }
+    }
+}
+
+@Composable
+private fun BriefingSection(pal: Pal, prefs: Prefs, voice: VoiceEngine) {
+    val context = LocalContext.current
+    val commands = remember { Commands(context) }
+    var morning by remember { mutableStateOf(prefs.morningBriefingHour to prefs.morningBriefingMinute) }
+    var night by remember { mutableStateOf(prefs.sleepRoutineHour to prefs.sleepRoutineMinute) }
+    fun label(t: Pair<Int, Int>) = BanglaBrain.toBnDigits(String.format(java.util.Locale.US, "%02d:%02d", t.first, t.second))
+    fun pick(t: Pair<Int, Int>, onPick: (Int, Int) -> Unit) =
+        android.app.TimePickerDialog(context, { _, h, m -> onPick(h, m) }, t.first, t.second, false).show()
+
+    Section(pal, "🌅 সকাল ও রাতের ব্রিফিং") {
+        ToggleRow("সকালের ব্রিফিং", prefs.morningBriefingOn) { prefs.morningBriefingOn = it }
+        OutlinedButton(onClick = {
+            pick(morning) { h, m ->
+                prefs.morningBriefingHour = h
+                prefs.morningBriefingMinute = m
+                morning = h to m
+            }
+        }) { Text("সকালের সময়: ${label(morning)}") }
+        ToggleRow("রাতের ব্রিফিং", prefs.nightBriefingOn) { prefs.nightBriefingOn = it }
+        OutlinedButton(onClick = {
+            pick(night) { h, m ->
+                prefs.sleepRoutineHour = h
+                prefs.sleepRoutineMinute = m
+                night = h to m
+            }
+        }) { Text("রাতের সময়: ${label(night)}") }
+        Button(onClick = {
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            voice.speak(Reply(commands.briefingText(hour >= 18 || hour < 4), Emotion.HAPPY), force = true)
+        }) { Text("এখন ব্রিফিং শোনাও") }
+        Text("নিজে থেকে ব্রিফিং শুনতে বাবল চালু থাকতে হবে।", fontSize = 12.sp, color = pal.sub)
+    }
+}
+
+@Composable
+private fun VaultSection(pal: Pal, prefs: Prefs) {
+    val context = LocalContext.current
+    var hasPin by remember { mutableStateOf(prefs.hasVaultPin) }
+    var open by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf(emptyList<String>()) }
+
+    // অ্যাপ থেকে বের হলেই ভল্ট আবার লক
+    DisposableEffect(Unit) {
+        val lifecycle = (context as? ComponentActivity)?.lifecycle
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                open = false
+                notes = emptyList()
+                draft = ""
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+
+    Section(pal, "🗝 প্রাইভেট নোট ভল্ট") {
+        if (!open) {
+            OutlinedTextField(
+                value = pin,
+                onValueChange = { v -> pin = v.filter { it in '0'..'9' }.take(12) },
+                label = { Text(if (hasPin) "ভল্ট PIN" else "নতুন ভল্ট PIN (কমপক্ষে ৪ অঙ্ক)") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(onClick = {
+                if (pin.length < 4) {
+                    toast(context, "কমপক্ষে ৪ অঙ্ক দাও")
+                } else {
+                    if (!hasPin) {
+                        prefs.setVaultPin(pin)
+                        hasPin = true
+                    }
+                    if (prefs.checkVaultPin(pin)) {
+                        notes = prefs.vaultNotes()
+                        open = true
+                    } else {
+                        toast(context, "PIN ভুল, অথবা ৩০ সেকেন্ড অপেক্ষা করো")
+                    }
+                    pin = ""
+                }
+            }) { Text(if (hasPin) "খোলো" else "PIN সেট করো") }
+            if (hasPin) {
+                var sure by remember { mutableStateOf(false) }
+                TextButton(onClick = {
+                    if (sure) {
+                        prefs.wipeVault()
+                        hasPin = false
+                    }
+                    sure = !sure
+                }) { Text(if (sure) "নিশ্চিত? সব নোট মুছে যাবে" else "PIN ভুলে গেছি (ভল্ট মুছো)") }
+            }
+        } else {
+            OutlinedTextField(draft, { draft = it.take(1000) }, label = { Text("গোপন নোট") }, modifier = Modifier.fillMaxWidth())
+            Button(onClick = {
+                if (draft.isNotBlank()) {
+                    notes = notes + draft.trim()
+                    prefs.saveVaultNotes(notes)
+                    draft = ""
+                }
+            }) { Text("সেভ করো") }
+            notes.forEachIndexed { index, note ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(note, Modifier.weight(1f))
+                    TextButton(onClick = {
+                        notes = notes.filterIndexed { i, _ -> i != index }
+                        prefs.saveVaultNotes(notes)
+                    }) { Text("মুছো") }
+                }
+            }
+            OutlinedButton(onClick = {
+                open = false
+                notes = emptyList()
+                draft = ""
+            }) { Text("লক করো") }
         }
     }
 }

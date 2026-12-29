@@ -632,6 +632,67 @@ class Prefs(context: Context) {
         get() = sp.getInt("morning_briefing_hour", 8)
         set(value) = sp.edit().putInt("morning_briefing_hour", value.coerceIn(0, 23)).apply()
 
+    // ---------------- v34: কুইক সুইচ ও ব্রিফিং ----------------
+    var autoSpeak: Boolean
+        get() = sp.getBoolean("auto_speak", true)
+        set(value) = sp.edit().putBoolean("auto_speak", value).apply()
+    var continuousListen: Boolean
+        get() = sp.getBoolean("continuous_listen", false)
+        set(value) = sp.edit().putBoolean("continuous_listen", value).apply()
+    var soundFx: Boolean
+        get() = sp.getBoolean("sound_fx", false)
+        set(value) = sp.edit().putBoolean("sound_fx", value).apply()
+    var batterySaver: Boolean
+        get() = sp.getBoolean("battery_saver", false)
+        set(value) = sp.edit().putBoolean("battery_saver", value).apply()
+    var privacyShield: Boolean
+        get() = sp.getBoolean("privacy_shield", true)
+        set(value) = sp.edit().putBoolean("privacy_shield", value).apply()
+    var morningBriefingOn: Boolean
+        get() = sp.getBoolean("morning_on", true)
+        set(value) = sp.edit().putBoolean("morning_on", value).apply()
+    var nightBriefingOn: Boolean
+        get() = sp.getBoolean("night_on", true)
+        set(value) = sp.edit().putBoolean("night_on", value).apply()
+    var replyPopupOn: Boolean
+        get() = sp.getBoolean("reply_popup", false)
+        set(value) = sp.edit().putBoolean("reply_popup", value).apply()
+    var morningBriefingMinute: Int
+        get() = sp.getInt("morning_minute", 0)
+        set(value) = sp.edit().putInt("morning_minute", value.coerceIn(0, 59)).apply()
+    var sleepRoutineMinute: Int
+        get() = sp.getInt("sleep_minute", 0)
+        set(value) = sp.edit().putInt("sleep_minute", value.coerceIn(0, 59)).apply()
+
+    // ---------------- v34: প্রাইভেট ভল্ট (এনক্রিপ্টেড, ব্যাকআপে যায় না) ----------------
+    val hasVaultPin: Boolean
+        get() = sp.contains("vault_pin")
+
+    fun setVaultPin(pin: String) = sp.edit().putString("vault_pin", Secret.encrypt(pin)).apply()
+
+    /** ৫ বার ভুল হলে ৩০ সেকেন্ড বন্ধ */
+    fun checkVaultPin(pin: String): Boolean {
+        if (System.currentTimeMillis() < sp.getLong("vault_wait", 0L)) return false
+        val ok = sp.getString("vault_pin", null)?.let { Secret.decrypt(it) } == pin
+        val fails = if (ok) 0 else sp.getInt("vault_fails", 0) + 1
+        val edit = sp.edit().putInt("vault_fails", fails % 5)
+        if (fails >= 5) edit.putLong("vault_wait", System.currentTimeMillis() + 30_000L)
+        edit.apply()
+        return ok
+    }
+
+    fun vaultNotes(): List<String> = try {
+        val a = JSONArray(sp.getString("vault_notes", null)?.let { Secret.decrypt(it) } ?: "[]")
+        (0 until a.length()).map { a.getString(it) }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun saveVaultNotes(list: List<String>) =
+        sp.edit().putString("vault_notes", Secret.encrypt(JSONArray(list).toString())).apply()
+
+    fun wipeVault() = sp.edit().remove("vault_pin").remove("vault_notes").remove("vault_fails").apply()
+
     var studyRoutineHour: Int
         get() = sp.getInt("study_routine_hour", 17)
         set(value) = sp.edit().putInt("study_routine_hour", value.coerceIn(0, 23)).apply()

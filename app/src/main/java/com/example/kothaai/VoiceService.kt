@@ -143,6 +143,14 @@ class VoiceService : Service() {
         val step = object : Runnable {
             override fun run() {
                 if (bubble !== view) return
+                if (UiState.batterySaver) {
+                    view.animate().cancel()
+                    view.scaleX = 1f
+                    view.scaleY = 1f
+                    view.alpha = 1f
+                    view.postDelayed(this, 3000L)
+                    return
+                }
                 val active = UiState.orb == OrbState.LISTENING || UiState.orb == OrbState.SPEAKING
                 small = active && !small
                 val scale = if (small) 0.85f else 1f
@@ -165,21 +173,17 @@ class VoiceService : Service() {
                 prefs.studyDnd = false
             }
         }
-        if (mode != Mode.STANDBY || UiState.orb != OrbState.READY) return
+        if (!quietLoop() && (mode != Mode.STANDBY || UiState.orb != OrbState.READY)) return
 
         // শেখানো দৈনিক রুটিন: শুধু বাবল স্ট্যান্ডবাইয়ে থাকলে, প্রতিদিন একবার বলে।
         val routineCal = Calendar.getInstance()
         val routineHour = routineCal.get(Calendar.HOUR_OF_DAY)
         val routineMinute = routineCal.get(Calendar.MINUTE)
         val dayKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(routineCal.time)
-        if (routineMinute <= 1 && routineHour == prefs.morningBriefingHour &&
+        val nowMinutes = routineHour * 60 + routineMinute
+        if (prefs.morningBriefingOn && nowMinutes - (prefs.morningBriefingHour * 60 + prefs.morningBriefingMinute) in 0..2 &&
             !prefs.routineAlreadyAnnounced("morning", dayKey)) {
-            val status = PhoneTools.status(this)
-            val openTasks = prefs.tasks().filter { !it.done }.take(3)
-            val battery = if (status.percent >= 0) "ব্যাটারি ${BanglaBrain.toBnDigits(status.percent.toString())} শতাংশ। " else ""
-            val taskText = if (openTasks.isEmpty()) "আজকের কোনো বাকি কাজ নেই।" else
-                "আজকের কাজ: " + openTasks.joinToString("। ") { it.text } + "।"
-            if (announce("শুভ সকাল বস! $battery $taskText আজ নিজের ওপর ভরসা রাখো, তুমি পারবে।")) {
+            if (announce(commands.briefingText(false))) {
                 prefs.markRoutineAnnounced("morning", dayKey)
                 return
             }
@@ -191,9 +195,9 @@ class VoiceService : Service() {
                 return
             }
         }
-        if (routineMinute <= 1 && routineHour == prefs.sleepRoutineHour &&
+        if (prefs.nightBriefingOn && nowMinutes - (prefs.sleepRoutineHour * 60 + prefs.sleepRoutineMinute) in 0..2 &&
             !prefs.routineAlreadyAnnounced("sleep", dayKey)) {
-            if (announce("বস, এবার ঘুমানোর সময়। কালকের জন্য মনটা হালকা রাখো, শুভরাত্রি।")) {
+            if (announce(commands.briefingText(true))) {
                 prefs.markRoutineAnnounced("sleep", dayKey)
                 return
             }
@@ -521,13 +525,18 @@ class VoiceService : Service() {
 
     /** নোটিফিকেশন পাঠক: কথোপকথনের মাঝখানে নয়, শুধু স্ট্যান্ডবাইয়ে বলে */
     fun announce(text: String): Boolean {
-        if (!alive || mode == Mode.ACTIVE) return false
+        if (!alive || (mode == Mode.ACTIVE && !quietLoop())) return false
         if (UiState.orb == OrbState.SPEAKING || UiState.orb == OrbState.THINKING) return false
         gen++
         voice.cancelListening()
         deliver(Reply(text, Emotion.NORMAL, Next.STANDBY), gen, false)
         return true
     }
+
+    /** একটানা মোডে অনেকক্ষণ চুপ থাকলে নোটিফিকেশন/ব্রিফিং বলা যাবে */
+    private fun quietLoop() =
+        mode == Mode.ACTIVE && silentTurns >= MAX_SILENT_TURNS && Prefs(this).continuousListen &&
+            UiState.orb != OrbState.SPEAKING && UiState.orb != OrbState.THINKING
 
     private fun startStandby() {
         if (!alive) return
@@ -560,7 +569,7 @@ class VoiceService : Service() {
             onStart = { if (g == gen) face(if (mode == Mode.ACTIVE) "👂" else "💤") },
             onResult = { heard -> if (g == gen) onHeard(heard, g) },
             onFail = { message, code -> if (g == gen) onListenFail(message, code, g) },
-            showState = mode == Mode.ACTIVE
+            showState = mode == Mode.ACTIVE && !quietLoop()
         )
     }
 
@@ -614,7 +623,7 @@ class VoiceService : Service() {
             network || busy -> {
                 deliver(Reply(message, Emotion.SAD, Next.STANDBY), g)
             }
-            ++silentTurns >= MAX_SILENT_TURNS -> {
+            ++silentTurns >= MAX_SILENT_TURNS && !Prefs(this).continuousListen -> {
                 deliver(
                     Reply("ঠিক আছে, তুমি ব্যস্ত মনে হচ্ছে। ডাকলেই আসবো।", Emotion.FAREWELL, Next.STANDBY),
                     g
@@ -633,7 +642,9 @@ class VoiceService : Service() {
             if (g != gen || !alive) return@speak
             when (reply.next) {
                 Next.LISTEN -> if (mode == Mode.ACTIVE) listenOnce(g) else startStandby()
-                Next.STANDBY -> startStandby()
+                Next.STANDBY ->
+                    if (mode == Mode.ACTIVE && reply.emotion != Emotion.FAREWELL && Prefs(this).continuousListen) listenOnce(g)
+                    else startStandby()
                 Next.WAIT -> {}
             }
         }
@@ -660,5 +671,69 @@ class VoiceService : Service() {
             instance = null
         }
         super.onDestroy()
+    }
+}
+
+/** নোটিফিকেশনের ভাসমান প্রিভিউ: শুধু দেখায় ও শোনায়, কোনো উত্তর পাঠায় না */
+object ReplyPopup {
+    private var current: View? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var hideTask: Runnable? = null
+
+    fun show(context: Context, app: String, sender: String, text: String, onListen: () -> Unit): Boolean {
+        if (!Settings.canDrawOverlays(context)) return false
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        hide(wm)
+        val pad = (16 * context.resources.displayMetrics.density).toInt()
+        fun label(value: String, size: Float) = TextView(context).apply {
+            this.text = value
+            textSize = size
+            setTextColor(Color.WHITE)
+            setPadding(0, pad / 4, pad, pad / 4)
+        }
+        val box = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(24, 24, 48))
+                cornerRadius = pad.toFloat()
+                setStroke(3, Color.rgb(233, 30, 140))
+            }
+        }
+        box.addView(label("💬 $app • $sender", 14f))
+        box.addView(label(text, 16f))
+        val row = android.widget.LinearLayout(context)
+        row.addView(label("🔊 শোনাও", 16f).apply { setOnClickListener { hide(wm); onListen() } })
+        row.addView(label("✖ বন্ধ", 16f).apply { setOnClickListener { hide(wm) } })
+        box.addView(row)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP
+            y = pad * 3
+        }
+        return try {
+            wm.addView(box, params)
+            current = box
+            hideTask = Runnable { hide(wm) }.also { main.postDelayed(it, 12_000L) }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun hide(wm: WindowManager) {
+        hideTask?.let { main.removeCallbacks(it) }
+        current?.let {
+            try {
+                wm.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        current = null
     }
 }

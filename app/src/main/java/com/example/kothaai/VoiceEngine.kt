@@ -1,5 +1,7 @@
 package com.example.kothaai
 
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -97,7 +99,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
                     finished(utteranceId, !interrupted)
             })
             ready = true
-            pending?.let { speak(it.first, it.second) }
+            pending?.let { speak(it.first, onDone = it.second) }
             pending = null
         }
     }
@@ -230,11 +232,11 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     }
 
     /** onDone শুধু বলা শেষ হলে চলে; থামানো বা বদলে দেওয়া হলে চলে না */
-    fun speak(full: Reply, onDone: (() -> Unit)? = null) {
+    fun speak(full: Reply, force: Boolean = false, onDone: (() -> Unit)? = null) {
         val reply = if (full.text.contains("<html", ignoreCase = true)) full.copy(text = "কোড তৈরি হয়েছে, প্লে বোতাম চাপো।") else full
         UiState.emotion = reply.emotion
         UiState.reply = reply.text
-        if (failed || UiState.muted) {
+        if (failed || UiState.muted || (!force && !prefs.autoSpeak)) {
             UiState.orb = OrbState.READY
             UiState.isSpeaking = false
             onDone?.let { main.post(it) }
@@ -398,6 +400,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
                 if (recognizer === r) {
                     if (showState) UiState.orb = OrbState.LISTENING
                     UiState.isListening = true
+                    if (showState && prefs.soundFx) beep()
                     onStart()
                 }
             }
@@ -463,6 +466,15 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
         if (offline) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         r.startListening(intent)
+    }
+
+    private fun beep() {
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 40)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
+            main.postDelayed({ tone.release() }, 250)
+        } catch (e: RuntimeException) {
+        }
     }
 
     fun shutdown() {

@@ -62,6 +62,8 @@ object UiState {
 
     var tasks by mutableStateOf<List<TaskItem>>(emptyList())
 
+    var batterySaver by mutableStateOf(false)
+
     var noteCount by mutableStateOf(0)
 
     var gamingMode by mutableStateOf(false)
@@ -127,6 +129,7 @@ object UiState {
         bilingual = prefs.bilingual
         gender = prefs.voiceGender
         tasks = prefs.tasks()
+        batterySaver = prefs.batterySaver
         noteCount = prefs.notes().size
         gamingMode = prefs.gamingMode
         totalXp = prefs.totalXp

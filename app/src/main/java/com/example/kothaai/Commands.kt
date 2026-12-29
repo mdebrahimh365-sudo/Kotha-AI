@@ -400,9 +400,9 @@ class Commands(context: Context) {
         // ৪খ. অভ্যাস, খরচ, অনুবাদ, খেলা ও SOS — সবই লোকাল কমান্ড আগে
         parseRoutineUpdate(input)?.let { (kind, hour) ->
             when (kind) {
-                "morning" -> prefs.morningBriefingHour = hour
+                "morning" -> { prefs.morningBriefingHour = hour; prefs.morningBriefingMinute = 0 }
                 "study" -> prefs.studyRoutineHour = hour
-                else -> prefs.sleepRoutineHour = hour
+                else -> { prefs.sleepRoutineHour = hour; prefs.sleepRoutineMinute = 0 }
             }
             val label = when (kind) { "morning" -> "সকালের ব্রিফিং"; "study" -> "পড়াশোনা"; else -> "ঘুমানোর" }
             return done(Reply("$label-এর সময় ${BanglaBrain.toBnDigits(hour.toString())}টা হিসেবে মনে রাখলাম বস।", Emotion.HAPPY))
@@ -2006,6 +2006,22 @@ fun main() {
             if (w != null) sb.append("$city এ এখন ${w.summary()}।")
             main.post { done(Reply(sb.toString().trim(), Emotion.HAPPY)) }
         }.start()
+    }
+
+    /** সকাল/রাতের ব্রিফিং: সম্ভাষণ, ব্যাটারি, বাকি কাজ, রিমাইন্ডার */
+    fun briefingText(night: Boolean): String {
+        val now = System.currentTimeMillis()
+        val percent = PhoneTools.status(app).percent
+        val battery = if (percent >= 0) "ব্যাটারি ${BanglaBrain.toBnDigits(percent.toString())} শতাংশ। " else ""
+        val open = prefs.tasks().filter { !it.done }
+        val tasks = if (open.isEmpty()) "কোনো কাজ বাকি নেই। "
+        else "${BanglaBrain.toBnDigits(open.size.toString())}টা কাজ বাকি: ${open.take(3).joinToString(", ") { it.text }}। "
+        val reminders = prefs.reminders().filter { it.dueAt > now }.sortedBy { it.dueAt }.take(3)
+        val alerts = if (reminders.isEmpty()) "সামনে কোনো রিমাইন্ডার নেই। "
+        else "রিমাইন্ডার: " + reminders.joinToString("; ") { "${BanglaBrain.countdownLabel(it.dueAt - now)} পর ${it.text}" } + "। "
+        val hello = if (night) "শুভ রাত্রি বস! " else "শুভ সকাল বস! "
+        val bye = if (night) "এবার শান্তিতে ঘুমাও।" else "দিনটা ভালো কাটুক।"
+        return hello + battery + tasks + alerts + bye
     }
 
     // ---- ক্লিপবোর্ড ----

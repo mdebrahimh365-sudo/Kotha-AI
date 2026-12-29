@@ -77,8 +77,20 @@ class KothaNotificationService : NotificationListenerService() {
         val lower = BanglaBrain.norm("$title $text")
         val words = lower.split(" ")
         val hasCode = Regex("\\d{4,8}").containsMatchIn(BanglaBrain.toAsciiDigits(lower))
-        return hasCode && secretWords.any { it in words || lower.contains(it) }
+        if (hasCode && secretWords.any { it in words || lower.contains(it) }) return true
+        // কড়া প্রাইভেসি শিল্ড: কোড না থাকলেও পাসওয়ার্ড/ব্যাংকিং মেসেজ বাদ
+        if (!Prefs(this).privacyShield) return false
+        return shieldWords.any { it in words } || shieldPhrases.any { lower.contains(it) }
     }
+
+    private val shieldWords = listOf("otp", "pin", "cvv", "পিন", "bank", "card", "debit", "credit", "a/c", "txn", "tk")
+        .map { BanglaBrain.norm(it) }
+
+    private val shieldPhrases = listOf(
+        "ওটিপি", "password", "পাসওয়ার্ড", "passcode", "পাসকোড", "verification", "ভেরিফিকেশন",
+        "ব্যাংক", "ব্যাঙ্ক", "account", "অ্যাকাউন্ট", "balance", "ব্যালেন্স", "transaction", "লেনদেন",
+        "bkash", "বিকাশ", "nagad", "নগদ", "rocket", "cash in", "cash out"
+    ).map { BanglaBrain.norm(it) }
 
     private fun appLabel(pkg: String): String = try {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
@@ -117,6 +129,11 @@ class KothaNotificationService : NotificationListenerService() {
         if (isSecret(title, text)) return
         // পড়াশোনার মোডে বিরক্ত করি না; মেসেজ জমা থাকে, পরে সারাংশে শোনা যাবে
         if (UiState.studyEnd > System.currentTimeMillis()) return
+        if (prefs.replyPopupOn && grabbed >= 0) main.post {
+            ReplyPopup.show(applicationContext, app, title.take(60), text.take(160)) {
+                VoiceService.instance?.announce("${title.take(60)}। ${text.take(160)}")
+            }
+        }
         val now = SystemClock.elapsedRealtime()
         if (now - lastSpoken < 6000) return
         lastSpoken = now
