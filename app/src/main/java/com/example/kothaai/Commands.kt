@@ -2596,7 +2596,7 @@ fun main() {
 }
 
 /** OpenAI-compatible API (Gemini-ও এই ফরম্যাট নেয়)। শুধু প্রশ্ন (আর পাতার লেখা) পাঠানো হয়। */
-private object AiClient {
+internal object AiClient {
 
     private const val RULES =
         "তুমি কথা, একজন বাঙালি মেয়ে সহকারী। ২ থেকে ৪ বাক্যে, মার্কডাউন ছাড়া উত্তর দাও।\n" +

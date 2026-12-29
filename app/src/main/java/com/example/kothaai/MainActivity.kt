@@ -1,5 +1,6 @@
 package com.example.kothaai
 
+import androidx.compose.foundation.horizontalScroll
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.heightIn
@@ -544,7 +545,8 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (tab == 0) {
-                        AiStudio()
+                        QuickChips(prefs)
+                        AiStudio(onSpeak = { voice.speak(Reply(it)) })
                         TranscriptBox(pal, onMute = { voice.stop() })
                         if (UiState.showNews) NewsDialog(onSpeak = { voice.speak(Reply(it)) })
                     }
@@ -2773,7 +2775,7 @@ private fun shareMedia(context: android.content.Context, uri: android.net.Uri, t
 }
 
 @Composable
-private fun AiStudio() {
+private fun AiStudio(onSpeak: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("🎨 AI স্টুডিও") }
     if (!open) return
@@ -2785,12 +2787,36 @@ private fun AiStudio() {
     var video by remember { mutableStateOf<android.net.Uri?>(null) }
     var prompt by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("ছবি বা ভিডিও বেছে নিন") }
+    var aiText by remember { mutableStateOf("") }
+
+    fun askPhoto(bitmap: android.graphics.Bitmap, question: String, offline: String) {
+        status = "AI দেখছে…"
+        scope.launch {
+            aiText = withContext(Dispatchers.IO) {
+                val prefs = Prefs(context.applicationContext)
+                if (prefs.apiKey.isEmpty() || !PhoneTools.isOnline(context.applicationContext)) {
+                    offline
+                } else {
+                    val bytes = java.io.ByteArrayOutputStream()
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, bytes)
+                    val image = android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
+                    AiClient.ask(
+                        prefs.apiUrl, prefs.apiKey, prefs.apiModel, question, null, prefs.personality, false,
+                        task = "বাংলায় সরাসরি উত্তর দাও।", image = image, raw = true
+                    ).text
+                }
+            }
+            status = "হয়ে গেছে"
+        }
+    }
 
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
             edited = null
+            aiText = ""
+            prompt = ""
             if (context.contentResolver.getType(uri)?.startsWith("video") == true) {
                 photo = null
                 video = uri
@@ -2852,6 +2878,42 @@ private fun AiStudio() {
                             }
                         }) { Text("✨ এডিট করুন") }
                     }
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        listOf(
+                            Triple("1:1 (প্রোফাইল)", 1, 1),
+                            Triple("9:16 (রিলস/স্টোরি)", 9, 16),
+                            Triple("16:9 (ইউটিউব)", 16, 9)
+                        ).forEach { (label, w, h) ->
+                            TextButton(onClick = {
+                                edited = cropRatio(edited ?: it, w, h)
+                                status = "ক্রপ হয়েছে"
+                            }) { Text(label) }
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        askPhoto(
+                            it,
+                            "এই ছবির জন্য ৩টি এডিট আইডিয়া, ৩টি সোশ্যাল ক্যাপশন আর কিছু হ্যাশট্যাগ দাও।",
+                            "অফলাইন টিপস: উজ্জ্বল আর কনট্রাস্ট একটু বাড়িয়ে দেখুন। ক্যাপশন: সুন্দর একটি মুহূর্ত। #স্মৃতি #বাংলাদেশ"
+                        )
+                    }) { Text("✨ AI দিয়ে আরও সাজাও") }
+                    OutlinedButton(onClick = {
+                        askPhoto(
+                            it,
+                            "ছবিতে যে লেখা আছে শুধু সেটুকু হুবহু তুলে দাও। লেখা না থাকলে তা বলো।",
+                            "লেখা পড়তে ইন্টারনেট আর সেটিংসে API key লাগবে।"
+                        )
+                    }) { Text("📖 লেখা পড়ো") }
+                    if (aiText.isNotEmpty()) {
+                        Text(aiText)
+                        Row {
+                            TextButton(onClick = { onSpeak(aiText) }) { Text("🔊 শোনাও") }
+                            TextButton(onClick = {
+                                val board = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                board.setPrimaryClip(android.content.ClipData.newPlainText("studio", aiText))
+                            }) { Text("কপি") }
+                        }
+                    }
                 }
                 edited?.let {
                     Text("পরে")
@@ -2867,6 +2929,15 @@ private fun AiStudio() {
                     }
                 }
                 video?.let { uri ->
+                    val tint = when {
+                        "ভিন্টেজ" in prompt || "vintage" in prompt -> Color(0x55A0702A)
+                        "উষ্ণ" in prompt || "warm" in prompt -> Color(0x40FF8A00)
+                        "কুল" in prompt || "cool" in prompt -> Color(0x40007BFF)
+                        "অন্ধকার" in prompt || "dark" in prompt -> Color(0x66000000)
+                        else -> Color.Transparent
+                    }
+                    val caption = prompt.substringAfter("লেখা:", "").trim()
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(280.dp)) {
                     androidx.compose.runtime.key(uri) {
                         androidx.compose.ui.viewinterop.AndroidView(
                             factory = { ctx ->
@@ -2878,12 +2949,70 @@ private fun AiStudio() {
                                     start()
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().height(280.dp)
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
+                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(tint))
+                        if (caption.isNotEmpty()) {
+                            Text(
+                                caption,
+                                Modifier.align(Alignment.TopCenter).background(Color(0x99000000)).padding(8.dp),
+                                color = Color.White, fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = prompt,
+                        onValueChange = { text -> prompt = text },
+                        label = { Text("যেমন: ভিন্টেজ, উষ্ণ, লেখা: আমার ভিডিও") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     OutlinedButton(onClick = { shareMedia(context, uri, "video/*") }) { Text("📤 ভিডিও শেয়ার") }
                 }
             }
+        }
+    }
+}
+
+private fun cropRatio(source: android.graphics.Bitmap, w: Int, h: Int): android.graphics.Bitmap {
+    var width = source.width
+    var height = width * h / w
+    if (height > source.height) {
+        height = source.height
+        width = height * w / h
+    }
+    return android.graphics.Bitmap.createBitmap(
+        source, (source.width - width) / 2, (source.height - height) / 2, maxOf(1, width), maxOf(1, height)
+    )
+}
+
+@Composable
+private fun QuickChips(prefs: Prefs) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var battery by remember { mutableStateOf(0) }
+    var water by remember { mutableStateOf(0) }
+    var spent by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val manager = context.getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+            battery = manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            water = prefs.waterGlasses
+            spent = prefs.todayExpense
+            kotlinx.coroutines.delay(10_000L)
+        }
+    }
+    val mode = if (UiState.gender == Gender.MALE) "দোস্ত" else "গার্লফ্রেন্ড"
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        listOf("🔋 ${battery}%", "💧 ${water} গ্লাস", "💸 ${spent} টাকা", "🎙 ${mode}").forEach { chip ->
+            Text(
+                chip,
+                Modifier.background(Color.Gray.copy(alpha = 0.2f), RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                fontSize = 12.sp
+            )
         }
     }
 }
