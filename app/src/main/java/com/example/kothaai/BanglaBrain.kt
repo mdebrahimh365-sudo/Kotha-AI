@@ -395,7 +395,7 @@ object BanglaBrain {
 
     private val fillers: Set<String> =
         ("আর এবং ও এর সাথে সঙ্গে কে দিয়ে থেকে মধ্যে করলে করো করে দিলে দাও নিলে " +
-            "কত হয় হবে সমান = by and with from of")
+            "কত হয় হবে সমান টাকা টাকার টাকায় = by and with from of")
             .split(" ").map { norm(it) }.toSet()
 
     private fun tokenizeMath(text: String): List<Item> {

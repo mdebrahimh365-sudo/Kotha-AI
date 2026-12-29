@@ -68,6 +68,9 @@ object UiState {
     var totalXp by mutableStateOf(0)
     var playerLevel by mutableStateOf(1)
     var streak by mutableStateOf(0)
+    var useStreak by mutableStateOf(0)
+    var timerEnd by mutableStateOf(0L)
+    var stopwatchStart by mutableStateOf(0L)
     var activeTool by mutableStateOf("")
     var isListening by mutableStateOf(false)
     var isSpeaking by mutableStateOf(false)
@@ -130,6 +133,7 @@ object UiState {
         playerLevel = prefs.playerLevel
         streak = prefs.currentStreak
         pilot = prefs.autopilot
+        useStreak = prefs.usageStreak()
         avatarOn = prefs.avatarMode
         reminders = prefs.reminders()
         askMode = prefs.askMode

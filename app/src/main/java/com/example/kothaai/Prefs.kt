@@ -764,6 +764,25 @@ class Prefs(context: Context) {
             sp.edit().putInt("water_$day", value.coerceIn(0, 100)).apply()
         }
 
+    // ---------------- দৈনিক ব্যবহার স্ট্রিক ----------------
+    private fun dayStamp(offset: Int): String {
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.DAY_OF_YEAR, offset)
+        return java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(cal.time)
+    }
+
+    fun usageStreak(): Int {
+        val last = sp.getString("use_day", "")
+        return if (last == dayStamp(0) || last == dayStamp(-1)) sp.getInt("use_streak", 0) else 0
+    }
+
+    fun recordUse() {
+        if (sp.getString("use_day", "") != dayStamp(0)) {
+            sp.edit().putInt("use_streak", usageStreak() + 1).putString("use_day", dayStamp(0)).apply()
+        }
+        UiState.useStreak = usageStreak()
+    }
+
     // v21 compatibility aliases and durable personal dashboard preferences.
     var maleVoice: Boolean
         get() = voiceGender == Gender.MALE

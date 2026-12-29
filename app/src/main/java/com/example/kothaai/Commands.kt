@@ -154,6 +154,7 @@ class Commands(context: Context) {
         var chatTurn = false
         usedAi = false
         UiState.addLine(true, input)
+        prefs.recordUse()
         val persona = prefs.personality
         // অনেকক্ষণ পরে ফিরলে (মিস-মোড চালু থাকলে, আর আমি আগে খোঁজ নিয়ে থাকলে) প্রথম উত্তরের আগে একটু অভিমান
         var pout: String? = if (prefs.missMode && prefs.missLevel > 0) BanglaBrain.returnPout(prefs.missLevel, persona) else null
@@ -173,6 +174,17 @@ class Commands(context: Context) {
             onDone(r)
         }
         UiState.orb = OrbState.THINKING
+
+        if (BanglaBrain.has(input, "স্টপওয়াচ", "স্টপ ওয়াচ", "stopwatch")) {
+            val stopWords = listOf("বন্ধ", "থামাও", "থামা", "stop").map { BanglaBrain.norm(it) }
+            val stop = t.split(" ").any { it in stopWords }
+            val start = UiState.stopwatchStart
+            UiState.stopwatchStart = if (stop) 0L else SystemClock.elapsedRealtime()
+            val text = if (!stop) "স্টপওয়াচ চালু করলাম।"
+            else if (start == 0L) "স্টপওয়াচ চালু ছিল না।"
+            else "স্টপওয়াচ বন্ধ করলাম। সময় লেগেছে ${BanglaBrain.durationLabel(((SystemClock.elapsedRealtime() - start) / 1000).toInt())}।"
+            return done(Reply(text, Emotion.HAPPY))
+        }
 
         localLanguageHelp(input)?.let { local ->
             if (BanglaBrain.isSpellingFixRequest(input) || BanglaBrain.has(input, "মোটিভেশনাল উক্তি", "একটা অনুপ্রেরণার কথা", "motivational quote") || BanglaBrain.offlineKnowledge(input) != null) {
@@ -1218,6 +1230,7 @@ fun main() {
         }
         val started = AppLauncher.start(app, intent)
         if (!started) return done(Reply("এই ফোনের ঘড়ি অ্যাপ অ্যালার্ম সেট করতে দিল না।", Emotion.SAD))
+        if (req.timer) UiState.timerEnd = SystemClock.elapsedRealtime() + req.seconds * 1000L
         val guess = if (req.assumed) " সকাল না বিকাল বলোনি, তাই সবচেয়ে কাছের সময়টা ধরলাম।" else ""
         done(
             Reply(

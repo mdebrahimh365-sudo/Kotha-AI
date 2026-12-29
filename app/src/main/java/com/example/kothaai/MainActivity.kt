@@ -545,6 +545,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (tab == 0) {
+                        LiveChips(pal)
                         QuickChips(prefs)
                         AiStudio(onSpeak = { voice.speak(Reply(it)) })
                         TranscriptBox(pal, onMute = { voice.stop() })
@@ -1566,6 +1567,17 @@ private fun HomeTab(
     }
 
     // ---- লেখার ঘর আর নিচের কন্ট্রোল বার ----
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        listOf(
+            "ছবির ক্যাপশন" to "একটা সুন্দর ছবির ক্যাপশন লেখো: ",
+            "ইউটিউব স্ক্রিপ্ট" to "একটা ইউটিউব স্ক্রিপ্ট লেখো, বিষয়: ",
+            "স্টাডি প্ল্যান" to "আমার জন্য একটা স্টাডি প্ল্যান বানাও, বিষয়: ",
+            "ইমেইল" to "একটা ভদ্র ইমেইল লিখে দাও, বিষয়: ",
+            "গল্প লেখো" to "একটা ছোট গল্প লেখো, বিষয়: "
+        ).forEach { (label, prompt) ->
+            TextButton(onClick = { input = prompt }) { Text(label, color = pal.cyan) }
+        }
+    }
     OutlinedTextField(
         value = input,
         onValueChange = { input = it },
@@ -2555,6 +2567,38 @@ private fun GoalBar(label: String, fraction: Float) {
         progress = fraction.coerceIn(0f, 1f),
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+@Composable
+private fun LiveChips(pal: Pal) {
+    val end = UiState.timerEnd
+    val start = UiState.stopwatchStart
+    var now by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(end, start) {
+        while (end > 0L || start > 0L) {
+            now = android.os.SystemClock.elapsedRealtime()
+            delay(500)
+        }
+    }
+    fun clock(seconds: Long): String = BanglaBrain.toBnDigits(
+        String.format(java.util.Locale.US, "%02d:%02d", seconds / 60, seconds % 60)
+    )
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (UiState.useStreak > 0) {
+            TextButton(onClick = {}) { Text("🔥 ${BanglaBrain.toBnDigits(UiState.useStreak.toString())} দিন", color = pal.text) }
+        }
+        if (end > 0L) {
+            val left = ((end - now + 999L) / 1000L).coerceAtLeast(0L)
+            TextButton(onClick = { UiState.timerEnd = 0L }) {
+                Text(if (left > 0L) "⏳ ${clock(left)} ✕" else "⏰ টাইমার শেষ ✕", color = pal.cyan)
+            }
+        }
+        if (start > 0L) {
+            TextButton(onClick = { UiState.stopwatchStart = 0L }) {
+                Text("⏱ ${clock(((now - start) / 1000L).coerceAtLeast(0L))} ✕", color = pal.pink)
+            }
+        }
+    }
 }
 
 @Composable
