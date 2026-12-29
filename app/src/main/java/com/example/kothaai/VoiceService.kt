@@ -244,7 +244,7 @@ class VoiceService : Service() {
             main.postDelayed({
                 val fresh = System.currentTimeMillis() - UiState.lastCallerAt < 20_000L
                 val who = if (fresh && UiState.lastCaller.isNotBlank()) "${UiState.lastCaller} কল করছে।" else "ফোনে কল আসছে।"
-                announce("$who ধরতে বলো, হেই কথা, কল ধরো। কাটতে বলো, হেই কথা, কল কেটে দাও। কে কল করছে জানতে বলো, কে কল করছে।")
+                announce("$who ধরতে বলো, হেই কথা, কল ধরো। কাটতে বলো, হেই কথা, কল কেটে দাও। ব্যস্ত থাকলে বলো, হেই কথা, কল কেটে মেসেজ দাও।")
             }, 1200L)
         }
     }

@@ -654,10 +654,10 @@ private fun ConfirmDialog(pal: Pal, req: ConfirmRequest, onAllow: () -> Unit, on
             Button(
                 onClick = onAllow,
                 colors = ButtonDefaults.buttonColors(containerColor = pal.pink, contentColor = Color.White)
-            ) { Text("✔ Allow / হ্যাঁ") }
+            ) { Text("✔ হ্যাঁ / YES") }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDeny) { Text("✖ Deny / না") }
+            OutlinedButton(onClick = onDeny) { Text("✖ না / NO") }
         }
     )
 }
@@ -1730,7 +1730,13 @@ private fun MemoriesTab(pal: Pal, prefs: Prefs, memories: List<Teaching>, onChan
             }
         }) { Text("মনে রাখো") }
         if (memories.isEmpty()) Text("এখনো কিছু শেখাওনি।", color = pal.sub)
-        memories.forEach { m ->
+        var query by remember { mutableStateOf("") }
+        OutlinedTextField(
+            query, { query = it },
+            label = { Text("স্মৃতি খুঁজুন") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        memories.filter { it.question.contains(query, true) || it.answer.contains(query, true) }.forEach { m ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("${m.question} → ${m.answer}", Modifier.weight(1f))
                 TextButton(onClick = {
@@ -1838,6 +1844,97 @@ private fun LockTab(pal: Pal, prefs: Prefs, locks: List<AppLock>, onChanged: () 
                 }) { Text("মুছো") }
             }
         }
+    }
+}
+
+// ---------------- ফোনের Pattern / PIN আনলক ----------------
+
+@Composable
+private fun PhoneUnlockSection(pal: Pal, prefs: Prefs) {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(prefs.phoneUnlockEnabled) }
+    var saved by remember { mutableStateOf(prefs.hasPhoneSecret) }
+    var type by remember { mutableStateOf(prefs.phoneUnlockType) }
+    var secret by remember { mutableStateOf("") }
+    var step by remember { mutableIntStateOf(prefs.patternStepMs) }
+    var centerY by remember { mutableIntStateOf(prefs.patternCenterY) }
+    var width by remember { mutableIntStateOf(prefs.patternWidth) }
+
+    Section(pal, "🔓 Pattern / PIN আনলক") {
+        Text(
+            "সাবধান: চালু থাকলে যে কেউ \"ফোন আনলক করো\" বলে ফোন খুলতে পারবে (Ask মোডেও শুধু \"হ্যাঁ\" বললেই)।",
+            fontSize = 12.sp, color = pal.sub
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (enabled) "চালু" else "বন্ধ", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Switch(checked = enabled, onCheckedChange = {
+                if (it && !saved) {
+                    toast(context, "আগে প্যাটার্ন বা PIN সেভ করো")
+                } else {
+                    prefs.phoneUnlockEnabled = it
+                    if (it) prefs.phoneUnlockFails = 0
+                    enabled = it
+                }
+            })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("PATTERN" to "প্যাটার্ন", "PIN" to "PIN").forEach { (key, label) ->
+                OutlinedButton(onClick = { type = key; secret = "" }) { Text(if (type == key) "✓ $label" else label) }
+            }
+        }
+        OutlinedTextField(
+            value = secret,
+            onValueChange = { v -> secret = v.filter { it in '0'..'9' }.take(12) },
+            label = { Text(if (type == "PIN") "PIN (ইংরেজি অঙ্ক)" else "বিন্দুর ক্রম, যেমন 14789") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (type == "PATTERN") {
+            Text("বিন্দুর নম্বর: ওপরের সারি 1 2 3, মাঝে 4 5 6, নিচে 7 8 9", fontSize = 11.sp, color = pal.sub)
+        }
+        Button(onClick = {
+            val ok = secret.length >= 4 && (type == "PIN" || (secret.all { it != '0' } && secret.toSet().size == secret.length))
+            if (!ok) {
+                toast(context, "কমপক্ষে ৪ অঙ্ক দাও; প্যাটার্নে ১–৯, একই বিন্দু দুবার নয়")
+            } else {
+                prefs.savePhoneSecret(type, secret)
+                secret = ""
+                saved = true
+                toast(context, "এনক্রিপ্ট করে সেভ হয়েছে")
+            }
+        }) { Text(if (saved) "আপডেট করো" else "সেভ করো") }
+        if (saved) {
+            TextButton(onClick = {
+                prefs.clearPhoneSecret()
+                saved = false
+                enabled = false
+            }) { Text("সেভ করা লক মুছো") }
+        }
+        if (type == "PATTERN") {
+            Stepper(pal, "প্রতি ধাপ (ms)", step, 20) { prefs.patternStepMs = it; step = prefs.patternStepMs }
+            Stepper(pal, "ওপর থেকে অবস্থান (%)", centerY, 2) { prefs.patternCenterY = it; centerY = prefs.patternCenterY }
+            Stepper(pal, "প্যাটার্নের চওড়া (%)", width, 3) { prefs.patternWidth = it; width = prefs.patternWidth }
+        }
+        OutlinedButton(onClick = {
+            val service = KothaAccessibilityService.instance
+            if (service == null) {
+                toast(context, "আগে অ্যাক্সেসিবিলিটি চালু করো")
+            } else {
+                val appContext = context.applicationContext
+                service.testPhonePattern { toast(appContext, it) }
+            }
+        }) { Text("🧪 Test Unlock") }
+    }
+}
+
+@Composable
+private fun Stepper(pal: Pal, label: String, value: Int, delta: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("$label: ${BanglaBrain.toBnDigits(value.toString())}", Modifier.weight(1f), fontSize = 12.sp, color = pal.sub)
+        TextButton(onClick = { onChange(value - delta) }) { Text("−") }
+        TextButton(onClick = { onChange(value + delta) }) { Text("+") }
     }
 }
 
@@ -1985,6 +2082,8 @@ private fun SettingsTab(
 ) {
     val context = LocalContext.current
 
+    PhoneUnlockSection(pal, prefs)
+
     Section(pal, "🛡 অনুমতি-মোড: Ask / Auto") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -1997,7 +2096,7 @@ private fun SettingsTab(
             })
         }
         Text(
-            "Ask মোডে (ডিফল্ট) হোয়াটসঅ্যাপ পাঠানো, কল করা, স্ক্রিন লক, ডেটা মোছা আর ফেসবুক পোস্টের আগে স্ক্রিনে Allow/Deny আসে আর মুখেও জিজ্ঞেস করি। " +
+            "Ask মোডে (ডিফল্ট) হোয়াটসঅ্যাপ পাঠানো, কল করা, স্ক্রিন লক, ডেটা মোছা আর ফেসবুক পোস্টের আগে স্ক্রিনে হ্যাঁ/না আসে আর মুখেও জিজ্ঞেস করি। লক খোলা আর সব অ্যাপ বন্ধের আগেও। " +
                 "Auto মোডেও ফেসবুক পোস্ট/স্টোরি আর ডেটা মোছার আগে নিশ্চিত করে নিই। " +
                 "ওটিপি, পাসওয়ার্ড, কার্ড ও অ্যাকাউন্ট নম্বর AI-কে পাঠানোর আগে ঢেকে ফেলি।",
             fontSize = 12.sp, color = pal.sub

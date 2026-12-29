@@ -1,5 +1,6 @@
 package com.example.kothaai
 
+import android.app.DownloadManager
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.SearchManager
@@ -39,6 +40,11 @@ class Commands(context: Context) {
         class ClearData(val kind: String) : Pending()
         /** স্ক্রিনে না পাওয়া লেখা নিচে স্ক্রল করে খুঁজবো কি না; round = কতবার স্ক্রল হয়ে গেছে */
         class Scroll(val target: String, val nth: Int, val round: Int) : Pending()
+        /** আনলক, সব অ্যাপ বন্ধ, আর কলারকে ব্যস্ত মেসেজ */
+        class Unlock(val target: AppInfo?) : Pending()
+        class PhoneUnlock : Pending()
+        class Recents : Pending()
+        class BusyReply(val name: String, val decline: Boolean) : Pending()
     }
 
     /** শেষবার কখন স্ক্রিনের আইটেম শুনিয়ে "কোনটা ওপেন করবো?" জিজ্ঞেস করা হয়েছে */
@@ -417,7 +423,7 @@ class Commands(context: Context) {
             activeRiddleAnswer = r.second
             return done(Reply("চলো বস, ধাঁধা: ${r.first}", Emotion.HAPPY))
         }
-        if (BanglaBrain.has(t, "বোরিং লাগছে", "বোর লাগছে", "একটা গল্প বলো", "গল্প শোনাও", "জোক বলো", "কৌতুক বলো")) {
+        if (BanglaBrain.has(t, "বোরিং লাগছে", "বোর লাগছে", "একটা গল্প বলো", "গল্প শোনাও", "জোক বলো", "কৌতুক বলো", "একটা জোক", "জোক শোনাও")) {
             val stories = listOf(
                 "একদিন এক ছাত্র বলল, স্যার, আমি স্বপ্নে অঙ্ক করি। স্যার বললেন, বাহ! ছাত্র বলল, কিন্তু ঘুম ভাঙলে দেখি সব ভুল। 😄",
                 "ছোট্ট একটা কথা মনে রেখো বস—ধীরে এগোলেও সমস্যা নেই, থেমে না গেলেই তুমি এগোচ্ছো। আজ নিজের জন্য ছোট্ট একটা জয় রাখো।"
@@ -874,6 +880,10 @@ fun main() {
                     is Pending.Scroll -> scrollAndClick(req, done)
                     is Pending.FbStory -> shareFbStory(done)
                     is Pending.FbPost -> sendFbPost(req.text, done)
+                    is Pending.Unlock -> doUnlock(req.target, done)
+                    is Pending.PhoneUnlock -> doPhoneUnlock(done)
+                    is Pending.Recents -> doClearRecents(done)
+                    is Pending.BusyReply -> sendBusy(req.name, req.decline, done)
                 }
                 true
             }
@@ -890,6 +900,9 @@ fun main() {
                             is Pending.Whatsapp -> "ঠিক আছে বস, মেসেজটা পাঠাচ্ছি না।"
                             is Pending.FbStory -> "ঠিক আছে বস, স্টোরি শেয়ার করছি না।"
                             is Pending.FbPost -> "ঠিক আছে বস, ফেসবুকে পোস্ট করছি না।"
+                            is Pending.Unlock, is Pending.PhoneUnlock -> "ঠিক আছে বস, লক খুলছি না।"
+                            is Pending.Recents -> "ঠিক আছে বস, অ্যাপ বন্ধ করছি না।"
+                            is Pending.BusyReply -> "ঠিক আছে বস, মেসেজ পাঠাচ্ছি না।"
                         }
                     )
                 )
@@ -1553,11 +1566,12 @@ fun main() {
     /** নতুন (রাউন্ড ১৪) কমান্ডগুলো; কিছু ধরলে true */
     private fun act14(raw: String, t: String, done: (Reply) -> Unit): Boolean {
         if (!macroRunning) {
-            BanglaBrain.matchMacro(raw, prefs.macros())?.let {
+            BanglaBrain.matchMacro(raw, prefs.macros() + BanglaBrain.presetMacros)?.let {
                 runMacro(it, done)
                 return true
             }
         }
+        if (agent(raw, t, done)) return true
         BanglaBrain.parseMacro(raw)?.let { handleMacro(it, done); return true }
         BanglaBrain.parseReminder(raw)?.let { handleReminder(it, done); return true }
         BanglaBrain.parseModeCmd(raw)?.let { handleMode(it, raw, done); return true }
@@ -1600,11 +1614,103 @@ fun main() {
             )
             return true
         }
-        if (BanglaBrain.isGroupSummaryAsk(raw)) { groupSummary(done); return true }
+        if (BanglaBrain.isGroupSummaryAsk(raw)) { groupSummary(BanglaBrain.isWorkSummaryAsk(raw), done); return true }
         if (BanglaBrain.isBriefingAsk(raw)) { briefing(done); return true }
         BanglaBrain.parseClipboard(raw)?.let { clipboard(it, done); return true }
         BanglaBrain.parseGuide(raw)?.let { guide(it, done); return true }
         return false
+    }
+
+    // ---- এজেন্ট কাজ: ব্যস্ত মেসেজ, ক্যামেরা, ফোন আনলক, ফাইল, টপ ভিডিও ----
+
+    private fun agent(raw: String, t: String, done: (Reply) -> Unit): Boolean {
+        val service = KothaAccessibilityService.instance
+        if (BanglaBrain.isBusyReplyAsk(raw)) {
+            askBusyReply(BanglaBrain.contains(t, "কেটে"), done)
+            return true
+        }
+        if (BanglaBrain.isCameraAsk(raw)) {
+            val intent = Intent(app, CameraActivity::class.java).putExtra(CameraActivity.EXTRA_AUTO, raw.take(200))
+            done(
+                if (AppLauncher.start(app, intent)) Reply("ক্যামেরা খুলছি, যেটা দেখাতে চাও সামনে ধরো।", Emotion.HAPPY, Next.STANDBY)
+                else Reply("ক্যামেরা খুলতে পারলাম না।", Emotion.SAD)
+            )
+            return true
+        }
+        if (BanglaBrain.isPhoneUnlockOff(raw)) {
+            prefs.phoneUnlockEnabled = false
+            done(Reply("ঠিক আছে বস, ভয়েসে ফোন আনলক বন্ধ।", Emotion.NORMAL))
+            return true
+        }
+        if (BanglaBrain.isPhoneUnlockAsk(raw)) {
+            when {
+                service == null -> done(needService())
+                !prefs.phoneUnlockEnabled || !prefs.hasPhoneSecret ->
+                    done(Reply("ফোন আনলক বন্ধ আছে বস। সেটিংসের \"Pattern / PIN আনলক\" অংশে সেভ করে চালু করো।", Emotion.NORMAL))
+                prefs.askMode -> {
+                    setPending(Pending.PhoneUnlock(), "ফোন আনলক করবো?", "সেভ করা প্যাটার্ন/PIN বসানো হবে")
+                    done(Reply("বস, ফোনটা আনলক করবো? হ্যাঁ বা না বলো।", Emotion.NORMAL))
+                }
+                else -> doPhoneUnlock(done)
+            }
+            return true
+        }
+        if (BanglaBrain.isFileSearchAsk(raw)) {
+            val ok = AppLauncher.start(app, Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+            done(
+                if (ok) Reply("ডাউনলোড ফোল্ডার খুলে দিলাম বস। আমি নিজে ফাইল খুঁজতে পারি না, ওপরের সার্চে ফাইলের নাম লেখো।", Emotion.NORMAL, Next.STANDBY)
+                else Reply("ফাইল অ্যাপ খুলতে পারলাম না।", Emotion.SAD)
+            )
+            return true
+        }
+        if (BanglaBrain.isTopVideoAsk(raw)) {
+            if (service == null) done(needService()) else service.clickOrdinalItem(1, done)
+            return true
+        }
+        return false
+    }
+
+    private fun askBusyReply(decline: Boolean, done: (Reply) -> Unit) {
+        val name = UiState.lastCaller
+        val fresh = System.currentTimeMillis() - UiState.lastCallerAt < 3 * 60_000L
+        if (name.isBlank() || !fresh) {
+            return done(Reply("সাম্প্রতিক কোনো কলারের নাম পাচ্ছি না বস। নোটিফিকেশন অ্যাক্সেস আর \"নোটিফিকেশন পড়ো\" চালু রাখো, অথবা নাম ধরে মেসেজ দিতে বলো।", Emotion.SAD))
+        }
+        if (!prefs.askMode) return sendBusy(name, decline, done)
+        val action = if (decline) "কল কেটে " else ""
+        setPending(Pending.BusyReply(name, decline), "${action}মেসেজ পাঠাবো?", "$name-কে: ${BanglaBrain.BUSY_MESSAGE}")
+        done(Reply("বস, ${action}${name}-কে হোয়াটসঅ্যাপে '${BanglaBrain.BUSY_MESSAGE}' পাঠাবো? হ্যাঁ বা না বলো।", Emotion.NORMAL))
+    }
+
+    private fun sendBusy(name: String, decline: Boolean, done: (Reply) -> Unit) {
+        val error = if (decline) PhoneTools.endCall(app) else null
+        if (error != null) UiState.addLine(false, error)
+        main.postDelayed({ sendWhatsApp(WhatsAppRequest(name, BanglaBrain.BUSY_MESSAGE), done) }, if (decline) 1200L else 0L)
+    }
+
+    private fun askUnlock(service: KothaAccessibilityService, named: AppInfo?, done: (Reply) -> Unit) {
+        if (!prefs.askMode) return doUnlock(named, done)
+        // ডায়ালগে "হ্যাঁ" চাপলে সামনে আমাদের অ্যাপ চলে আসে, তাই এখনকার অ্যাপটা আগেই ধরে রাখি
+        val foreground = service.foregroundPackage()
+        val target = named ?: prefs.locks().firstOrNull { it.packageName == foreground || it.lockPackage == foreground }
+            ?.let { AppInfo(it.label, it.packageName) }
+        setPending(Pending.Unlock(target), "অ্যাপ লক খুলবো?", target?.label ?: "সামনের অ্যাপ")
+        done(Reply("বস, ${target?.label ?: "সামনের অ্যাপ"}-এর লক খুলবো? হ্যাঁ বা না বলো।", Emotion.NORMAL))
+    }
+
+    private fun doUnlock(target: AppInfo?, done: (Reply) -> Unit) {
+        val service = KothaAccessibilityService.instance ?: return done(needService())
+        service.unlock(target, done)
+    }
+
+    private fun doPhoneUnlock(done: (Reply) -> Unit) {
+        val service = KothaAccessibilityService.instance ?: return done(needService())
+        service.unlockPhone(done)
+    }
+
+    private fun doClearRecents(done: (Reply) -> Unit) {
+        val service = KothaAccessibilityService.instance ?: return done(needService())
+        service.clearRecents(done)
     }
 
     // ---- রিমাইন্ডার ----
@@ -1782,8 +1888,12 @@ fun main() {
 
     // ---- নোটিফিকেশন: সারাংশ ও ব্রিফিং ----
 
-    private fun groupSummary(done: (Reply) -> Unit) {
-        val msgs = NotifyBuffer.recent(true).ifEmpty { NotifyBuffer.all() }
+    private fun groupSummary(workOnly: Boolean, done: (Reply) -> Unit) {
+        val all = NotifyBuffer.recent(true).ifEmpty { NotifyBuffer.all() }
+        val msgs = if (workOnly) all.filter { BanglaBrain.isImportantMessage(it.text) } else all
+        if (workOnly && all.isNotEmpty() && msgs.isEmpty()) {
+            return done(Reply("জমে থাকা মেসেজে কাজের মতো কিছু চোখে পড়লো না বস। এটা শব্দ দেখে আন্দাজ, তাই একবার নিজেও দেখে নিও।", Emotion.NORMAL))
+        }
         if (msgs.isEmpty()) {
             return done(
                 Reply(
@@ -1940,7 +2050,11 @@ fun main() {
         if (act14(raw, t, done)) return true
 
         if (BanglaBrain.isClearRecents(t)) {
-            if (service == null) done(needService()) else service.clearRecents(done)
+            if (service == null) done(needService())
+            else if (prefs.askMode) {
+                setPending(Pending.Recents(), "সব অ্যাপ বন্ধ করবো?", "সাম্প্রতিক অ্যাপের তালিকা খালি হবে")
+                done(Reply("বস, সব সাম্প্রতিক অ্যাপ বন্ধ করবো? হ্যাঁ বা না বলো।", Emotion.NORMAL))
+            } else doClearRecents(done)
             return true
         }
 
@@ -2357,7 +2471,7 @@ fun main() {
                 "লক টা খুলে দাও")
         ) {
             if (service == null) done(needService())
-            else service.unlock(AppLauncher.find(app, t), done)
+            else askUnlock(service, AppLauncher.find(app, t), done)
             return true
         }
 
@@ -2388,7 +2502,7 @@ fun main() {
             done(Reply(hint, Emotion.NORMAL)); return true
         }
 
-        if (BanglaBrain.has(t, "স্ক্রিনশট নাও", "স্ক্রিনশট তোলো", "স্ক্রিনশট নিয়ে নাও", "স্ক্রিনশট দাও")) {
+        if (BanglaBrain.has(t, "স্ক্রিনশট নাও", "স্ক্রিনশট তোলো", "স্ক্রিনশট নিয়ে নাও", "স্ক্রিনশট দাও", "স্ক্রিনশট নেও", "স্ক্রিনশট তুলে দাও")) {
             if (service == null) {
                 done(needService())
                 return true
@@ -2413,11 +2527,11 @@ fun main() {
         }
 
         val down = BanglaBrain.has(
-            t, "নিচে যাও", "নিচে স্ক্রল করো", "স্ক্রল ডাউন", "scroll down", "নিচে নামো", "নিচে নাম", "নিচে নামুন",
+            t, "নিচে যাও", "নিচে স্ক্রল করো", "নিচে স্ক্রোল করো", "স্ক্রোল ডাউন", "স্ক্রল ডাউন", "scroll down", "নিচে নামো", "নিচে নাম", "নিচে নামুন",
             "আরও নিচে যাও", "নিচের দিকে যাও", "স্ক্রল করো", "স্ক্রল কর"
         )
         if (down || BanglaBrain.has(
-                t, "উপরে যাও", "উপরে স্ক্রল করো", "স্ক্রল আপ", "scroll up", "উপরে ওঠো", "উপরে উঠো", "উপরে ওঠ",
+                t, "উপরে যাও", "উপরে স্ক্রল করো", "উপরে স্ক্রোল করো", "স্ক্রল আপ", "scroll up", "উপরে ওঠো", "উপরে উঠো", "উপরে ওঠ",
                 "ওপরে যাও", "ওপরে ওঠো", "উপরে উঠুন"
             )
         ) {

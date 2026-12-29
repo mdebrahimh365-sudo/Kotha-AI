@@ -295,10 +295,17 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             // পাশাপাশি দুই বাক্যের মাঝে পিচ হঠাৎ লাফায় না: প্রতিবার সর্বোচ্চ ০.০৩ বদল
             if (lastPitch > 0f) p = (lastPitch + (p - lastPitch).coerceIn(-0.03f, 0.03f))
             lastPitch = p
-            val boundedPitch = if (prefs.voiceGender == Gender.MALE) p.coerceIn(0.86f, 1.0f) else p.coerceIn(1.12f, 1.30f)
+            val boundedPitch = if (prefs.voiceGender != Gender.MALE) {
+                p.coerceIn(1.18f, 1.28f)
+            } else if (maleReal) {
+                p.coerceIn(0.84f, 0.92f)
+            } else {
+                p.coerceIn(0.72f, 0.80f)
+            }
             tts.setPitch(boundedPitch)
             val gamingLift = if (prefs.gamingMode && reply.emotion == Emotion.PLAYFUL) 0.025f else 0f
-            tts.setSpeechRate((baseRate + dr + gamingLift).coerceIn(0.92f, 1.08f))
+            val genderRate = if (prefs.voiceGender == Gender.MALE) -0.03f else 0f
+            tts.setSpeechRate((baseRate + dr + gamingLift + genderRate).coerceIn(0.92f, 1.08f))
             val cid = if (i == chunks.lastIndex) id else "$id-$i"
             val r = tts.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), cid)
             if (r != TextToSpeech.SUCCESS) failed = true

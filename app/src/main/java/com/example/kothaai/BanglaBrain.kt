@@ -204,15 +204,36 @@ object BanglaBrain {
         val padded = " $clean "
         val expanded = phrases.flatMap { phrase -> listOf(phrase) + (intentAliases[norm(phrase)] ?: emptyList()) }
         if (expanded.any { phrase -> padded.contains(" ${intentText(phrase)} ") }) return true
-        // Bengali/English voice transcription typo tolerance: one edit for 4-6 chars, two for longer phrases.
+        // কণ্ঠের ছোট ভুল সহনশীল: বাক্যাংশের সব শব্দ পরপর মিলতে হবে, শুধু একটা শব্দ মিললে হবে না
         val tokens = clean.split(' ').filter { it.isNotBlank() }
         return expanded.any { phrase ->
-            val target = intentText(phrase).split(' ').filter { it.length >= 4 }
-            target.any { wanted -> tokens.any { spoken ->
-                if (kotlin.math.abs(wanted.length - spoken.length) > 2) false
-                else phraseEditDistance(wanted, spoken) <= if (wanted.length >= 7) 2 else 1
-            } }
+            val words = intentText(phrase).split(' ').filter { it.isNotBlank() }
+            words.isNotEmpty() && tokens.windowed(words.size).any { window ->
+                words.indices.all { i -> closeWord(words[i], window[i]) }
+            }
         }
+    }
+
+    /** শুধু নিরাপত্তার (আত্মক্ষতি) কথার জন্য: আগের মতোই ঢিলা মিল, যাতে একটাও বাদ না পড়ে */
+    private fun looseHas(text: String, vararg phrases: String): Boolean {
+        if (has(text, *phrases)) return true
+        val tokens = intentText(text).split(' ').filter { it.isNotBlank() }
+        return phrases.any { phrase ->
+            intentText(phrase).split(' ').filter { it.length >= 4 }.any { wanted ->
+                tokens.any { spoken ->
+                    kotlin.math.abs(wanted.length - spoken.length) <= 2 &&
+                        phraseEditDistance(wanted, spoken) <= if (wanted.length >= 7) 2 else 1
+                }
+            }
+        }
+    }
+
+    private fun closeWord(wanted: String, spoken: String): Boolean {
+        if (wanted == spoken) return true
+        if (listOf("টা", "টি", "টার", "টায়", "টাকে").any { spoken == wanted + norm(it) }) return true
+        if (wanted.length < 6 || kotlin.math.abs(wanted.length - spoken.length) > 2) return false
+        if (wanted.first() != spoken.firstOrNull() || wanted.last() != spoken.lastOrNull()) return false
+        return phraseEditDistance(wanted, spoken) <= if (wanted.length >= 9) 2 else 1
     }
 
     private fun phraseEditDistance(a: String, b: String): Int {
@@ -1859,7 +1880,7 @@ object BanglaBrain {
     /** ব্যবহারকারীর মনের কথা বুঝে প্রতিক্রিয়া; বোঝার মতো কিছু না থাকলে null */
     fun emotionReply(text: String, p: Persona): Reply? {
         val t = norm(text)
-        if (has(t, *CRISIS.split("|").toTypedArray())) return null   // এটা সবসময় নিরাপত্তার নিয়মে যায়
+        if (looseHas(t, *CRISIS.split("|").toTypedArray())) return null   // এটা সবসময় নিরাপত্তার নিয়মে যায়
 
         // "আমি গেম খেলছি", "আমাকে ইগনোর করো": খুনসুটি আর অভিমান
         if (contains(t, "গেম খেলছি", "গেম খেলবো", "গেম খেলি", "গেম খেলতে", "গেম খেলতেছি", "গেমে ব্যস্ত",
@@ -2260,7 +2281,7 @@ object BanglaBrain {
         if (contains(t, "স্ক্রিনশট", "স্ক্রীনশট", "screenshot")) return false
         if (contains(t, "স্ক্রিনে কী আছে", "স্ক্রিন দেখতে পাচ্ছো", "পর্দায় কী দেখা যাচ্ছে",
                 "পর্দায় কী দেখা যাচ্ছে", "কোন অ্যাপে আছি", "স্ক্রিনটা দেখে বলো",
-                "স্ক্রিনে কি আছে", "কোন অ্যাপ চালু আছে")) return true
+                "স্ক্রিনে কি আছে", "কোন অ্যাপ চালু আছে", "স্ক্রিন বুঝিয়ে", "এই পেজে কী লেখা", "এই পেজে কি লেখা")) return true
         val words = t.split(" ").filter { it.isNotEmpty() }
         if (words.size < 2 || words.size > 30) return false
         val ref = words.any { it.replace('ী', 'ি').replace('ূ', 'ু') in screenWords } ||
@@ -2919,7 +2940,7 @@ object BanglaBrain {
         return null
     }
 
-    fun isLockScreen(text: String): Boolean = has(
+    fun isLockScreen(text: String): Boolean = !contains(norm(text), "আনলক", "unlock", "লক খুল", "লক খোল") && has(
         norm(text), "ফোন লক করো", "ফোনটা লক করো", "স্ক্রিন লক করো", "স্ক্রিনটা লক করো", "ডিভাইস লক করো",
         "ফোন লক দাও", "ফোন লক", "ফোন ঘুম পাড়াও", "lock phone", "lock screen"
     )
@@ -3145,6 +3166,14 @@ object BanglaBrain {
     ).map { norm(it) }.toSet()
 
     /** বলা কথা কোনো রুটিনের নাম হলে সেটা; নামের সাথে "রুটিন চালাও" জাতীয় বাড়তি শব্দ চলে */
+    val presetMacros: List<Macro>
+        get() = listOf(
+            Macro("পড়ার সময়", listOf("ব্রাইটনেস ৪০ করো", "ডিস্টার্ব করো না চালু করো", "২৫ মিনিট স্টাডি মোড চালু করো", "মন দিয়ে পড়ো, আমি পাশে আছি বলো")),
+            Macro("ঘুমানোর সময়", listOf("সকাল ৭টায় অ্যালার্ম দাও", "আমার টাস্ক দেখাও", "ব্রাইটনেস ৫ করো", "শুভ রাত্রি, ভালো ঘুম হোক বলো")),
+            Macro("স্লিপ মোড", listOf("সকাল ৭টায় অ্যালার্ম দাও", "আমার টাস্ক দেখাও", "ব্রাইটনেস ৫ করো", "শুভ রাত্রি, ভালো ঘুম হোক বলো")),
+            Macro("গেমিং শুরু", listOf("গেমিং মোড চালু করো", "ভলিউম বাড়াও", "চলো খেলি, হারলে কিন্তু খোঁচা দেবো বলো"))
+        )
+
     fun matchMacro(text: String, macros: List<Macro>): Macro? {
         val t = norm(text)
         if (t.isEmpty() || macros.isEmpty()) return null
@@ -3222,7 +3251,74 @@ object BanglaBrain {
         val sum = contains(t, "সারাংশ", "সারসংক্ষেপ", "সামারি", "সামারী", "summary", "সংক্ষেপে", "মোটামুটি কী")
         val about = contains(t, "গ্রুপ", "group", "মেসেজ", "মেসেজগুলো", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপের", "নোটিফিকেশন", "নোটিফিকেশনগুলো", "চ্যাট")
         if (sum && about) return true
+        if (isWorkSummaryAsk(text)) return true
         return contains(t, "গ্রুপে কী কী হলো", "গ্রুপে কি কি হলো", "গ্রুপে কী হচ্ছে", "গ্রুপে কি হচ্ছে", "গ্রুপে কী লিখেছে", "গ্রুপের মেসেজ পড়ো", "গ্রুপ মেসেজ পড়ো")
+    }
+
+    /** "গ্রুপে আমার কাজের কী আছে?" */
+    fun isWorkSummaryAsk(text: String): Boolean {
+        val t = norm(text)
+        return contains(t, "গ্রুপে", "মেসেজে", "গ্রুপের") && contains(t, "কাজের কী", "কাজের কি", "কাজের কিছু", "আমার কাজ", "জরুরি কী", "জরুরি কি", "জরুরি কিছু")
+    }
+
+    // ---- কলারকে ব্যস্ত মেসেজ, ক্যামেরা, ফোন আনলক, ফাইল খোঁজা ----
+
+    const val BUSY_MESSAGE = "এখন ব্যস্ত আছি, পরে কল দেব"
+
+    fun isBusyReplyAsk(text: String): Boolean {
+        val t = norm(text)
+        return contains(t, "ব্যস্ত মেসেজ", "বিজি মেসেজ", "কলারকে মেসেজ", "কলারকে ব্যস্ত", "কলারকে হোয়াটসঅ্যাপ",
+            "কল কেটে মেসেজ", "কল কেটে হোয়াটসঅ্যাপ", "কল কেটে ব্যস্ত")
+    }
+
+    fun isCameraAsk(text: String): Boolean {
+        val t = norm(text)
+        if (t in listOf("এটা কী দেখে বলো", "এটা কি দেখে বলো", "দেখে বলো এটা কী", "দেখে বলো এটা কি").map { norm(it) }) return true
+        return contains(t, "ক্যামেরা") && contains(t, "দেখে বলো", "দেখে বল", "এটা কী", "এটা কি", "চিনে বলো")
+    }
+
+    fun isPhoneUnlockOff(text: String): Boolean {
+        val t = norm(text)
+        val words = t.split(" ")
+        return isPhoneUnlockPhrase(t) && (contains(t, "বন্ধ") || norm("না") in words)
+    }
+
+    fun isPhoneUnlockAsk(text: String): Boolean = isPhoneUnlockPhrase(norm(text)) && !isPhoneUnlockOff(text)
+
+    private fun isPhoneUnlockPhrase(t: String): Boolean {
+        return contains(t, "ফোন আনলক", "ফোনটা আনলক", "স্ক্রিন আনলক", "স্ক্রিনটা আনলক", "ডিভাইস আনলক",
+            "ফোনের লক খুল", "ফোনের লক খোল", "মোবাইল আনলক", "unlock phone")
+    }
+
+    fun isFileSearchAsk(text: String): Boolean {
+        val t = norm(text)
+        return contains(t, "ফাইল") && contains(t, "খোঁজো", "খুঁজে দাও", "খুঁজে দেও", "সার্চ করো", "খুঁজে বের করো") &&
+            !contains(t, "ইউটিউব", "গুগল")
+    }
+
+    fun isTopVideoAsk(text: String): Boolean {
+        val t = norm(text)
+        return contains(t, "টপ ভিডিও") && !contains(t, "ইউটিউবে", "সার্চ")
+    }
+
+    /** Android-এর নিয়ম: দুই বিন্দুর ঠিক মাঝের অব্যবহৃত বিন্দু নিজে থেকেই যোগ হয় (১→৩ মানে ১২৩) */
+    fun expandPattern(digits: String): String {
+        var out = ""
+        for (c in digits) {
+            val prev = out.lastOrNull()
+            if (prev != null) {
+                val a = prev - '1'
+                val b = c - '1'
+                val rows = a / 3 + b / 3
+                val cols = a % 3 + b % 3
+                if (rows % 2 == 0 && cols % 2 == 0) {
+                    val mid = '1' + (rows / 2 * 3 + cols / 2)
+                    if (mid != prev && mid != c && mid !in out) out += mid
+                }
+            }
+            if (c !in out) out += c
+        }
+        return out
     }
 
     fun isBriefingAsk(text: String): Boolean {
@@ -3244,6 +3340,8 @@ object BanglaBrain {
      */
     fun parseGuide(text: String): GuideRequest? {
         val c = clean(text)
+        if (norm(text) in listOf("এটা কীভাবে করে", "এটা কিভাবে করে", "এই বাটনটা দেখাও", "এই বোতামটা দেখাও", "বাটনটা দেখাও").map { norm(it) })
+            return GuideRequest("", c)
         ci("^(.+?)\\s+$uiWords\\s+(?:কোথায়|কোথায় আছে|কোথায় পাবো|কোথায় পাব|কোনটা|কোনটি)$").find(c)?.let {
             val x = guessSafeTarget(it.groupValues[1])
             if (x.isNotEmpty()) return GuideRequest(x, c)
@@ -3360,7 +3458,7 @@ object BanglaBrain {
         }
 
     /** আত্মক্ষতির ইঙ্গিত আছে কি না; থাকলে ভেন্ট মোড নয়, নিরাপত্তার নিয়মেই যায় */
-    fun hasCrisisWords(text: String): Boolean = has(norm(text), *CRISIS.split("|").toTypedArray()) ||
+    fun hasCrisisWords(text: String): Boolean = looseHas(norm(text), *CRISIS.split("|").toTypedArray()) ||
         contains(norm(text), "আত্মহত্যা", "নিজেকে শেষ করে", "নিজের ক্ষতি করতে")
 
     /** ভেন্ট মোডে ইন্টারনেট ছাড়া শোনার মতো সহানুভূতির উত্তর (ঘুরে ঘুরে) */

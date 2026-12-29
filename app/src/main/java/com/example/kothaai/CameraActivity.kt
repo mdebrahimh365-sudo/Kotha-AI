@@ -1,5 +1,7 @@
 package com.example.kothaai
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -70,9 +72,10 @@ class CameraActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         wantFront = intent.getBooleanExtra(EXTRA_FRONT, false)
+        val auto = if (savedInstanceState == null) intent.getStringExtra(EXTRA_AUTO) else null
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                CameraScreen(onClose = { finish() })
+                CameraScreen(autoQuestion = auto, onClose = { finish() })
             }
         }
     }
@@ -95,6 +98,7 @@ class CameraActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_FRONT = "front"
+        const val EXTRA_AUTO = "auto_question"
 
         fun open(context: Context) {
             val i = Intent(context, CameraActivity::class.java).putExtra(EXTRA_FRONT, CameraVision.front)
@@ -105,7 +109,7 @@ class CameraActivity : ComponentActivity() {
 }
 
 @Composable
-private fun CameraScreen(onClose: () -> Unit) {
+private fun CameraScreen(autoQuestion: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     val commands = remember { Commands(context) }
     val voice = remember { VoiceEngine(context) }
@@ -131,6 +135,21 @@ private fun CameraScreen(onClose: () -> Unit) {
         val frame = CameraVision.frameBase64()
         if (frame == null) Toast.makeText(context, "প্রিভিউ এখনো তৈরি হয়নি, একটু অপেক্ষা করো", Toast.LENGTH_SHORT).show()
         return frame
+    }
+
+    // ভয়েসে "এটা কী দেখে বলো" বললে প্রিভিউ তৈরি হওয়ার পর একবার নিজে থেকে বিশ্লেষণ
+    LaunchedEffect(autoQuestion) {
+        if (autoQuestion == null) return@LaunchedEffect
+        repeat(20) {
+            delay(500L)
+            if (CameraVision.frameBase64() != null) {
+                delay(1200L)
+                val frame = CameraVision.frameBase64() ?: return@LaunchedEffect
+                busy = true
+                commands.analyzeImage(frame, autoQuestion, done = { r -> finish(r) })
+                return@LaunchedEffect
+            }
+        }
     }
 
     Column(
@@ -232,7 +251,7 @@ private fun CameraScreen(onClose: () -> Unit) {
             ) { Text("🔍 বিশ্লেষণ") }
         }
         Text(
-            "প্রিভিউ ফোনের ভেতরেই থাকে। বোতাম চাপলে শুধু একটা ছোট ছবি Gemini-কে যায় (API Key লাগে)।",
+            "প্রিভিউ ফোনের ভেতরেই থাকে। বোতাম চাপলে বা \"দেখে বলো\" বললে একটা ছোট ছবি Gemini-কে যায় (API Key লাগে)।",
             color = Color(0xFF9E9E9E), fontSize = 10.sp
         )
     }

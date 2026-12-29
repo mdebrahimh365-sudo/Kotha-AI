@@ -585,6 +585,44 @@ class Prefs(context: Context) {
     }
 
 
+    // ---------------- ফোনের Pattern / PIN আনলক (ডিফল্ট বন্ধ, ব্যাকআপে যায় না) ----------------
+    var phoneUnlockEnabled: Boolean
+        get() = sp.getBoolean("phone_unlock_on", false)
+        set(value) = sp.edit().putBoolean("phone_unlock_on", value).apply()
+
+    /** "PATTERN" অথবা "PIN" */
+    val phoneUnlockType: String
+        get() = sp.getString("phone_unlock_type", "PATTERN") ?: "PATTERN"
+
+    val hasPhoneSecret: Boolean
+        get() = sp.contains("phone_unlock_secret")
+
+    fun phoneSecret(): String? = sp.getString("phone_unlock_secret", null)?.let { Secret.decrypt(it) }
+
+    fun savePhoneSecret(type: String, value: String) {
+        sp.edit().putString("phone_unlock_type", type).putString("phone_unlock_secret", Secret.encrypt(value))
+            .putInt("phone_unlock_fails", 0).apply()
+    }
+
+    fun clearPhoneSecret() {
+        sp.edit().remove("phone_unlock_secret").putBoolean("phone_unlock_on", false).apply()
+    }
+
+    var phoneUnlockFails: Int
+        get() = sp.getInt("phone_unlock_fails", 0)
+        set(value) = sp.edit().putInt("phone_unlock_fails", value).apply()
+
+    /** প্যাটার্নের প্রতি ধাপের সময় (মিলিসেকেন্ড) আর অবস্থান (স্ক্রিনের শতাংশ) */
+    var patternStepMs: Int
+        get() = sp.getInt("pattern_step_ms", 160)
+        set(value) = sp.edit().putInt("pattern_step_ms", value.coerceIn(60, 500)).apply()
+    var patternCenterY: Int
+        get() = sp.getInt("pattern_center_y", 65)
+        set(value) = sp.edit().putInt("pattern_center_y", value.coerceIn(35, 85)).apply()
+    var patternWidth: Int
+        get() = sp.getInt("pattern_width", 75)
+        set(value) = sp.edit().putInt("pattern_width", value.coerceIn(45, 95)).apply()
+
     // ---------------- দৈনন্দিন রুটিন, জরুরি নম্বর ও খরচ ----------------
     var emergencyNumber: String
         get() = sp.getString("emergency_number", "") ?: ""

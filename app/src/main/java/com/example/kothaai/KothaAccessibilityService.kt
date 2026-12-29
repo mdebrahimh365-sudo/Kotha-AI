@@ -377,6 +377,238 @@ class KothaAccessibilityService : AccessibilityService() {
         if (!sent) after(false)
     }
 
+    // ---------------- ফোনের Pattern / PIN আনলক ----------------
+
+    /** 1..9 ঘরের কেন্দ্র; লক-স্ক্রিনের প্যাটার্ন ঘর পাওয়া গেলে সেটা ধরে, নইলে সেটিংসের শতাংশ ধরে */
+    private fun patternDots(prefs: Prefs, useNode: Boolean): List<Pair<Float, Float>> {
+        val size = screenSize()
+        var cx = size.x / 2f
+        var cy = size.y * prefs.patternCenterY / 100f
+        var side = size.x * prefs.patternWidth / 100f
+        if (useNode) {
+            val node = nodes().firstOrNull { n ->
+                n.viewIdResourceName?.endsWith("lockPatternView") == true ||
+                    n.contentDescription?.toString()?.lowercase()?.let { "pattern" in it || "প্যাটার্ন" in it } == true
+            }
+            if (node != null) {
+                val r = bounds(node)
+                val s = minOf(r.width(), r.height())
+                if (s > size.x / 3) {
+                    cx = r.exactCenterX()
+                    cy = r.exactCenterY()
+                    side = s.toFloat()
+                }
+            }
+        }
+        val gap = side / 3f
+        return (0 until 9).map { i -> (cx + (i % 3 - 1) * gap) to (cy + (i / 3 - 1) * gap) }
+    }
+
+    private fun patternPath(digits: String, dots: List<Pair<Float, Float>>): Path {
+        val path = Path()
+        digits.forEachIndexed { i, c ->
+            val p = dots[c - '1']
+            if (i == 0) path.moveTo(p.first, p.second) else path.lineTo(p.first, p.second)
+        }
+        return path
+    }
+
+    /** ঘোরানো স্ক্রিনে বিন্দু বাইরে চলে গেলে জেসচার বানানো যায় না */
+    private fun dotsOnScreen(dots: List<Pair<Float, Float>>): Boolean {
+        val size = screenSize()
+        return dots.all { it.first >= 0f && it.second >= 0f && it.first < size.x && it.second < size.y }
+    }
+
+    private fun isPhoneLocked(): Boolean =
+        (getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
+
+    @Suppress("DEPRECATION")
+    private fun wakeScreen() {
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        pm.newWakeLock(
+            android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+            "kothaai:unlock"
+        ).acquire(8000L)
+    }
+
+    /** একবারই চেষ্টা করে; পরপর দুবার ব্যর্থ হলে ফিচার বন্ধ হয়, যাতে ফোন লকআউট না হয় */
+    fun unlockPhone(done: (Reply) -> Unit) {
+        val prefs = Prefs(this)
+        if (busy) return done(Reply("একটু দাঁড়াও, আরেকটা কাজ চলছে।"))
+        val secret = prefs.phoneSecret()
+        if (!prefs.phoneUnlockEnabled || secret == null) return done(Reply("ফোন আনলক চালু নেই।", Emotion.SAD))
+        if (!isPhoneLocked()) return done(Reply("ফোন আগেই খোলা আছে বস।"))
+        busy = true
+        val finish: (Reply) -> Unit = {
+            busy = false
+            done(it)
+        }
+        wakeScreen()
+        main.postDelayed({
+            val size = screenSize()
+            val swipe = Path().apply {
+                moveTo(size.x / 2f, size.y * 0.85f)
+                lineTo(size.x / 2f, size.y * 0.2f)
+            }
+            gesture(swipe, 300) { _ ->
+                main.postDelayed({ fillPhoneLock(prefs, secret, finish) }, 1000)
+            }
+        }, 800)
+    }
+
+    private fun fillPhoneLock(prefs: Prefs, secret: String, finish: (Reply) -> Unit) {
+        val pkg = currentPackage()
+        if (!isPhoneLocked()) return finish(Reply("ফোন খুলে গেছে বস।", Emotion.HAPPY, Next.STANDBY))
+        if (pkg != null && "systemui" !in pkg && "keyguard" !in pkg) {
+            return finish(Reply("লক স্ক্রিনটা চিনতে পারলাম না, তাই কিছু বসাইনি।", Emotion.SAD))
+        }
+        fun verify() {
+            main.postDelayed({
+                if (!isPhoneLocked()) {
+                    prefs.phoneUnlockFails = 0
+                    finish(Reply("ফোন আনলক করে দিলাম।", Emotion.HAPPY, Next.STANDBY))
+                } else {
+                    prefs.phoneUnlockFails = prefs.phoneUnlockFails + 1
+                    if (prefs.phoneUnlockFails >= 2) {
+                        prefs.phoneUnlockEnabled = false
+                        finish(Reply("দুবার খুলল না, তাই লকআউট এড়াতে ফোন আনলক বন্ধ করে দিলাম। সেটিংসে মিলিয়ে দেখো।", Emotion.SAD))
+                    } else {
+                        finish(Reply("ফোন খুলল না। সেভ করা লক আর অবস্থান মিলিয়ে দেখো।", Emotion.SAD))
+                    }
+                }
+            }, 1800)
+        }
+        if (prefs.phoneUnlockType == "PIN") {
+            enterPin(secret) { r -> if (r.emotion == Emotion.SAD) finish(r) else verify() }
+        } else {
+            val dots = patternDots(prefs, true)
+            if (!dotsOnScreen(dots)) return finish(Reply("স্ক্রিন ঘোরানো আছে, তাই চাপলাম না।", Emotion.SAD))
+            val path = patternPath(secret, dots)
+            gesture(path, (prefs.patternStepMs * (secret.length - 1)).toLong()) { ok ->
+                if (ok) verify() else finish(Reply("প্যাটার্নটা আঁকতে পারলাম না।", Emotion.SAD))
+            }
+        }
+    }
+
+    /** সেটিংসের Test Unlock: অনুশীলনের পর্দায় সেভ করা প্যাটার্ন এঁকে মিলিয়ে দেখে; আসল লক ছোঁয় না */
+    fun testPhonePattern(done: (String) -> Unit) {
+        val prefs = Prefs(this)
+        if (busy) return done("আরেকটা কাজ চলছে।")
+        val secret = prefs.phoneSecret() ?: return done("আগে প্যাটার্ন বা PIN সেভ করো।")
+        if (prefs.phoneUnlockType == "PIN") {
+            return done("PIN সেভ আছে (${BanglaBrain.toBnDigits(secret.length.toString())} অঙ্ক)। আঁকার পরীক্ষা শুধু প্যাটার্নে হয়।")
+        }
+        removeOverlay()
+        val dots = patternDots(prefs, false)
+        if (!dotsOnScreen(dots)) return done("ফোন সোজা করে ধরো, অথবা অবস্থান আর চওড়া কমাও।")
+        val view = PatternTestView(this, dots)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        if (Build.VERSION.SDK_INT >= 30) params.fitInsetsTypes = 0
+        try {
+            windowManager.addView(view, params)
+        } catch (e: Exception) {
+            return done("পরীক্ষার পর্দা খুলতে পারলাম না।")
+        }
+        overlay = view
+        busy = true
+        fun close(message: String) {
+            busy = false
+            if (overlay === view) removeOverlay()
+            done(message)
+        }
+        main.postDelayed({
+            gesture(patternPath(secret, dots), (prefs.patternStepMs * (secret.length - 1)).toLong()) { ok ->
+                main.postDelayed({
+                    val expected = BanglaBrain.expandPattern(secret)
+                    close(
+                        if (ok && view.hits == expected) "পরীক্ষা সফল: সব বিন্দু ঠিক ক্রমে আঁকা হয়েছে। আসল লক-স্ক্রিনে অবস্থান মেলে কি না আলাদা করে দেখো।"
+                        else "পরীক্ষা ব্যর্থ। গতি একটু কমিয়ে আবার চেষ্টা করো।"
+                    )
+                }, 1500)
+            }
+        }, 700)
+    }
+
+    /** ৯টা বিন্দু আর আঙুলের দাগ আঁকে, কোন বিন্দু ছোঁয়া হলো মনে রাখে */
+    private class PatternTestView(context: Context, private val dots: List<Pair<Float, Float>>) : View(context) {
+        var hits = ""
+            private set
+        private val trail = Path()
+        private val offset = IntArray(2)
+        private val density = resources.displayMetrics.density
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(233, 30, 140)
+            style = Paint.Style.STROKE
+            strokeWidth = 6f * density
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val x = event.rawX
+            val y = event.rawY
+            getLocationOnScreen(offset)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    hits = ""
+                    trail.reset()
+                    trail.moveTo(x - offset[0], y - offset[1])
+                    mark(x, y)
+                }
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                    val dx = x - event.x
+                    val dy = y - event.y
+                    var lastX = x
+                    var lastY = y
+                    for (h in 0 until event.historySize) {
+                        lastX = event.getHistoricalX(h) + dx
+                        lastY = event.getHistoricalY(h) + dy
+                        mark(lastX, lastY)
+                        trail.lineTo(lastX - offset[0], lastY - offset[1])
+                    }
+                    mark(x, y)
+                    trail.lineTo(x - offset[0], y - offset[1])
+                }
+            }
+            invalidate()
+            return true
+        }
+
+        /** দুই নমুনার মাঝের বিন্দুও ধরা পড়ে, তাই আগের অবস্থান থেকে ছোট ধাপে হাঁটি */
+        private var prevX = Float.NaN
+        private var prevY = Float.NaN
+
+        private fun mark(x: Float, y: Float) {
+            val fromX = if (hits.isEmpty() || prevX.isNaN()) x else prevX
+            val fromY = if (hits.isEmpty() || prevY.isNaN()) y else prevY
+            val radius = (dots[1].first - dots[0].first) * 0.25f
+            for (step in 1..40) {
+                val px = fromX + (x - fromX) * step / 40f
+                val py = fromY + (y - fromY) * step / 40f
+                dots.forEachIndexed { i, d ->
+                    val c = ('1' + i)
+                    if (hits.indexOf(c) < 0 && kotlin.math.hypot(px - d.first, py - d.second) <= radius) hits += c
+                }
+            }
+            prevX = x
+            prevY = y
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            canvas.drawColor(Color.argb(235, 10, 10, 20))
+            getLocationOnScreen(offset)
+            dots.forEach { canvas.drawCircle(it.first - offset[0], it.second - offset[1], 10f * density, dotPaint) }
+            canvas.drawPath(trail, linePaint)
+        }
+    }
+
     // ---------------- PIN বসানো ----------------
 
     private fun enterPin(pin: String, finish: (Reply) -> Unit) {
