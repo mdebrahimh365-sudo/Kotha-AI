@@ -3562,3 +3562,37 @@ x.clearRect(0,0,300,300);x.fillStyle='red';x.fillRect(f[0]*20,f[1]*20,19,19);x.f
         return "লাইভ তথ্য পাচ্ছি না, তাই এটা অনুমান। এখন ${season}। ${tip}"
     }
 }
+
+object CompanionStyle {
+    private fun n(s: String): String =
+        java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFC)
+            .replace(Regex("[?!।,.]"), "").trim()
+
+    fun prompt(persona: Persona, gender: Gender): String {
+        if (persona == Persona.PRO) return ""
+        val style = if (gender == Gender.MALE) {
+            "তুমি ব্যবহারকারীর কাছের বন্ধুর মতো: ক্যাজুয়াল, মজার, বিশ্বস্ত, 'দোস্ত' বলে ডাকো, হালকা খোঁচা দাও, সৎ পরামর্শ দাও।"
+        } else {
+            "তুমি যত্নশীল ও মিষ্টি গার্লফ্রেন্ড চরিত্রে কথা বলো: উষ্ণ, আদুরে, একটু দুষ্টু; খাওয়া আর বিশ্রামের খোঁজ নাও, মন খারাপে সাহস দাও।"
+        }
+        return style + " যৌন বা অশালীন কিছু বলবে না, অভিমান বা অপরাধবোধ দিয়ে আটকে রাখবে না, বন্ধু-পরিবারের সাথে সময় কাটাতে উৎসাহ দেবে, আর মন থেকে জানতে চাইলে বলবে তুমি AI।"
+    }
+
+    fun offline(text: String, persona: Persona, gender: Gender): String? {
+        if (persona == Persona.PRO) return null
+        val male = gender == Gender.MALE
+        val t = n(text)
+        fun isOneOf(vararg keys: String): Boolean = keys.any { n(it) == t }
+        return when {
+            isOneOf("হাই", "হ্যালো", "hi", "hello", "কী খবর", "কি খবর") ->
+                if (male) "কী খবর দোস্ত! বল, আজ কী চলছে?" else "এই যে, তুমি এলে! কেমন আছো? কিছু খেয়েছো তো?"
+            isOneOf("কেমন আছো", "কেমন আছ", "কেমন আছিস") ->
+                if (male) "আমি একদম ফিট দোস্ত! তোর কী অবস্থা?" else "তোমার সাথে কথা বলতে পেরে ভালো লাগছে। তুমি কেমন আছো?"
+            isOneOf("শুভ সকাল", "গুড মর্নিং", "good morning") ->
+                if (male) "শুভ সকাল দোস্ত! উঠে পড়, আজ ফাটিয়ে দিতে হবে।" else "শুভ সকাল! আগে এক গ্লাস পানি খেয়ে নাও, কেমন?"
+            isOneOf("ভালো লাগছে না", "বোর লাগছে", "একা লাগছে") ->
+                if (male) "আরে চিন্তা করিস না, আমি আছি তো! কী হয়েছে বল, আর পারলে কোনো বন্ধুকেও একটা কল দে।" else "আহা, কী হয়েছে বলো তো? আমি শুনছি। কাছের কারও সাথেও একটু কথা বললে ভালো লাগতে পারে।"
+            else -> null
+        }
+    }
+}
