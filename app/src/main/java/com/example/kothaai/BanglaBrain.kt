@@ -3596,3 +3596,30 @@ object CompanionStyle {
         }
     }
 }
+
+object ListAndWordAsk {
+    private fun n(s: String): String =
+        java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC).trim().trimEnd('?', '।', '!', '.').trim()
+
+    fun shoppingItems(text: String): List<String>? {
+        val pattern = n("^বাজার(?:ের)? ?(?:লিস্টে|লিস্টের মধ্যে|তালিকায়) (.+?) (?:যোগ করো|যোগ কর|অ্যাড করো|লেখো|রাখো)$")
+        val match = Regex(pattern).find(n(text)) ?: return null
+        val items = match.groupValues[1].split(Regex(",| আর | ও | এবং ")).map { it.trim() }.filter { it.isNotEmpty() }
+        return items.ifEmpty { null }
+    }
+
+    fun isShoppingShow(text: String): Boolean {
+        val t = n(text)
+        return t.startsWith(n("বাজার")) && (n("লিস্ট") in t || n("তালিকা") in t) && (n("দেখাও") in t || n("বলো") in t)
+    }
+
+    fun word(text: String): String? {
+        val t = n(text)
+        if (n("মনে রাখ") in t) return null
+        val after = Regex(n("^(?:মানে কী|মানে কি|অর্থ বলো) (.+)$")).find(t)
+        val before = Regex(n("^(.+?)(?: শব্দের| এর)? (?:মানে|অর্থ) (?:কী|কি)$")).find(t)
+        val word = (after ?: before)?.groupValues?.get(1)?.trim() ?: return null
+        val vague = listOf("এটা", "ওটা", "এর", "ওর", "তার", "এই কথার", "এটার", "ওটার").map { n(it) }
+        return if (word in vague || word.split(" ").size > 3) null else word
+    }
+}

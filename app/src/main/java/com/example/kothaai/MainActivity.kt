@@ -2859,6 +2859,13 @@ private fun AiStudio(onSpeak: (String) -> Unit) {
                         label = { Text("যেমন: ভিন্টেজ, উজ্জ্বল, লেখা: ঈদ মোবারক") },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        listOf("ভিন্টেজ", "সাদা-কালো", "উজ্জ্বল", "কনট্রাস্ট", "উষ্ণ", "কুল").forEach { chip ->
+                            TextButton(onClick = {
+                                prompt = if (prompt.isBlank()) chip else "${chip}, ${prompt}"
+                            }) { Text(chip) }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             try {
@@ -2917,6 +2924,11 @@ private fun AiStudio(onSpeak: (String) -> Unit) {
                 }
                 edited?.let {
                     Text("পরে")
+                    TextButton(onClick = {
+                        edited = null
+                        prompt = ""
+                        status = "আসল ছবিতে ফিরে গেছেন"
+                    }) { Text("↩ Reset") }
                     androidx.compose.foundation.Image(it.asImageBitmap(), "পরে", Modifier.fillMaxWidth().heightIn(max = 260.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {

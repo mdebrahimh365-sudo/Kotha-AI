@@ -1847,6 +1847,24 @@ fun main() {
     }
 
     /** ধাপগুলো একে একে চালায়। "…বলো" ধাপ শুধু বলে; কোনো ধাপে হ্যাঁ/না লাগলে সেখানে থামে; STOP চাপলে বন্ধ */
+    private fun lookupWord(word: String, done: (Reply) -> Unit) {
+        val key = prefs.apiKey
+        val url = prefs.apiUrl
+        val model = prefs.apiModel
+        val persona = prefs.personality
+        if (key.isEmpty() || !PhoneTools.isOnline(app)) {
+            done(Reply("শব্দের অর্থ বলতে ইন্টারনেট আর সেটিংসে API key লাগবে।", Emotion.SAD))
+            return
+        }
+        Thread {
+            val answer = AiClient.ask(
+                url, key, model, word, null, persona, false,
+                task = "এই শব্দের বাংলা ও ইংরেজি অর্থ, ২টি সমার্থক শব্দ আর একটি সহজ উদাহরণ বাক্য দাও।"
+            )
+            main.post { done(answer) }
+        }.start()
+    }
+
     private fun buildHtml(request: String, kind: String, done: (Reply) -> Unit) {
         val key = prefs.apiKey
         val url = prefs.apiUrl
@@ -2077,6 +2095,22 @@ fun main() {
                 done(Reply(it, Emotion.HAPPY))
                 return true
             }
+        }
+        val taught = prefs.memories().any { it.question.trim().equals(raw.trim(), ignoreCase = true) }
+        ListAndWordAsk.shoppingItems(raw)?.let { items ->
+            val added = items.filter { prefs.addTask("বাজার: ${it}") }
+            val message = if (added.isEmpty()) "জিনিসগুলো যোগ করা গেল না, হয়তো আগে থেকেই আছে।" else "বাজারের লিস্টে যোগ করলাম: ${added.joinToString(", ")}"
+            done(Reply(message, Emotion.HAPPY))
+            return true
+        }
+        if (ListAndWordAsk.isShoppingShow(raw)) {
+            val list = prefs.tasks().filter { !it.done && it.text.startsWith("বাজার:") }
+            val message = if (list.isEmpty()) "বাজারের লিস্ট খালি।" else "বাজারের লিস্ট: ${list.joinToString(", ") { it.text.removePrefix("বাজার:").trim() }}"
+            done(Reply(message, Emotion.NORMAL))
+            return true
+        }
+        if (!taught) {
+            ListAndWordAsk.word(raw)?.let { lookupWord(it, done); return true }
         }
         HtmlApps.kind(raw)?.let { buildHtml(raw, it, done); return true }
         if (act14(raw, t, done)) return true
