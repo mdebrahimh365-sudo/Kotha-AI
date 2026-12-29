@@ -1008,6 +1008,7 @@ private fun TranscriptPanel(pal: Pal) {
                                 },
                                 fontSize = 14.sp
                             )
+                            if (!line.you) HtmlPreviewButton(line.text)
                             if (!line.you && line.text.isNotBlank()) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     TextButton(onClick = {
@@ -1250,6 +1251,7 @@ private fun ChatDialog(pal: Pal, onClose: () -> Unit) {
                             },
                             fontSize = 14.sp
                         )
+                        if (!line.you) HtmlPreviewButton(line.text)
                         if (!line.you && line.text.isNotBlank()) {
                             Row {
                                 TextButton(onClick = {
@@ -2565,6 +2567,7 @@ private fun TranscriptBox(pal: Pal, onMute: () -> Unit) {
         Text("TRANSCRIPT", color = pal.cyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
         Text("তুমি: ${you}", color = pal.text, fontSize = 13.sp, maxLines = 3)
         Text("কথা AI: ${kotha}", color = pal.text, fontSize = 14.sp, maxLines = 6)
+        HtmlPreviewButton(kotha)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = {
                 val board = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -2617,4 +2620,34 @@ private fun NewsDialog(onSpeak: (String) -> Unit) {
             }
         }
     )
+}
+
+@Composable
+private fun HtmlPreviewButton(text: String) {
+    val html = HtmlApps.extract(text) ?: return
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text("▶ Play / Preview") }
+    if (!open) return
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { open = false },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(Modifier.fillMaxSize().background(Color.Black)) {
+            TextButton(onClick = { open = false }) { Text("✖ বন্ধ") }
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { context ->
+                    android.webkit.WebView(context).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.blockNetworkLoads = true
+                        loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                    }
+                },
+                onRelease = { it.destroy() },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
 }

@@ -846,13 +846,13 @@ fun main() {
     private fun weather(done: (Reply) -> Unit) {
         val city = prefs.city
         if (city.isBlank()) {
-            return done(Reply("আবহাওয়া বলতে সেটিংসে তোমার শহরের নাম দাও।", Emotion.SAD))
+            return done(Reply("${HtmlApps.offlineWeather()} লাইভ তথ্যের জন্য সেটিংসে শহরের নাম দাও।", Emotion.NORMAL))
         }
         Thread {
             val w = PhoneTools.fetchWeather(city)
             main.post {
                 done(
-                    if (w == null) Reply("এখন আবহাওয়ার তথ্য আনতে পারলাম না। ইন্টারনেট আর শহরের নাম দেখো।", Emotion.SAD)
+                    if (w == null) Reply(HtmlApps.offlineWeather(), Emotion.NORMAL)
                     else Reply("$city এ এখন ${w.summary()}। তথ্য Open-Meteo থেকে।", Emotion.NORMAL)
                 )
             }
@@ -1847,7 +1847,32 @@ fun main() {
     }
 
     /** ধাপগুলো একে একে চালায়। "…বলো" ধাপ শুধু বলে; কোনো ধাপে হ্যাঁ/না লাগলে সেখানে থামে; STOP চাপলে বন্ধ */
+    private fun buildHtml(request: String, kind: String, done: (Reply) -> Unit) {
+        val key = prefs.apiKey
+        val url = prefs.apiUrl
+        val model = prefs.apiModel
+        val persona = prefs.personality
+        fun fallback() {
+            val note = if (kind == "other") "অনলাইনে বানাতে পারলাম না, তাই অফলাইন Snake গেম দিলাম।" else "অফলাইন সংস্করণ তৈরি।"
+            done(Reply("${note} ▶ Play চাপো।\n${HtmlApps.offline(kind)}", Emotion.HAPPY))
+        }
+        if (key.isEmpty() || !PhoneTools.isOnline(app)) return fallback()
+        Thread {
+            val answer = AiClient.ask(
+                url, key, model, request, null, persona, false,
+                task = "Return only one complete self-contained HTML file with inline CSS and JavaScript, mobile friendly with touch controls, no external links, under 250 lines.",
+                raw = true
+            )
+            val html = HtmlApps.extract(answer.text)
+            main.post {
+                if (html == null) fallback()
+                else done(Reply("তৈরি হয়ে গেছে, ▶ Play চাপো।\n${html}", Emotion.HAPPY))
+            }
+        }.start()
+    }
+
     private fun runMacro(m: Macro, done: (Reply) -> Unit) {
+        if (m.name == "ঘুমানোর সময়" || m.name == "স্লিপ মোড") UiState.softUntil = System.currentTimeMillis() + 30 * 60_000L
         macroRunning = true
         val gen = stopGen
         val parts = ArrayList<String>()
@@ -2047,6 +2072,7 @@ fun main() {
     private fun act(raw: String, t: String, done: (Reply) -> Unit): Boolean {
         val service = KothaAccessibilityService.instance
 
+        HtmlApps.kind(raw)?.let { buildHtml(raw, it, done); return true }
         if (act14(raw, t, done)) return true
 
         if (BanglaBrain.isClearRecents(t)) {
@@ -2599,12 +2625,13 @@ private object AiClient {
         task: String = DEFAULT_TASK,
         history: List<Pair<String, String>> = emptyList(),
         extra: String? = null,
-        image: String? = null
+        image: String? = null,
+        raw: Boolean = false
     ): Reply = askRaw(
         baseUrl, key, model, BanglaBrain.maskSensitive(question), context?.let { BanglaBrain.maskSensitive(it) },
         persona, bilingual, task,
         history.map { BanglaBrain.maskSensitive(it.first) to BanglaBrain.maskSensitive(it.second) },
-        extra?.let { BanglaBrain.maskSensitive(it) }, image
+        extra?.let { BanglaBrain.maskSensitive(it) }, image, raw
     )
 
     private fun askRaw(
@@ -2613,7 +2640,8 @@ private object AiClient {
         task: String,
         history: List<Pair<String, String>>,
         extra: String?,
-        image: String?
+        image: String?,
+        raw: Boolean = false
     ): Reply {
         if (!baseUrl.startsWith("https://")) {
             return Reply("নিরাপত্তার জন্য API ঠিকানা https দিয়ে শুরু হতে হবে।", Emotion.SAD)
@@ -2656,7 +2684,7 @@ private object AiClient {
             connection = c
             c.requestMethod = "POST"
             c.connectTimeout = 15000
-            c.readTimeout = 40000
+            c.readTimeout = if (raw) 90000 else 40000
             c.instanceFollowRedirects = false
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -2679,10 +2707,10 @@ private object AiClient {
                 val answer = JSONObject(text)
                     .getJSONArray("choices").getJSONObject(0)
                     .getJSONObject("message").getString("content")
-                    .replace(Regex("[*#`_]"), "")
+                    .let { if (raw) it else it.replace(Regex("[*#`_]"), "") }
                     .trim()
                 if (answer.isEmpty()) Reply("AI কোনো উত্তর দিল না।", Emotion.SAD)
-                else Reply(answer.take(1200), Emotion.NORMAL)
+                else Reply(if (raw) answer else answer.take(1200), Emotion.NORMAL)
             }
         } catch (e: Exception) {
             Reply("ইন্টারনেট থেকে উত্তর আনতে পারলাম না।", Emotion.SAD)

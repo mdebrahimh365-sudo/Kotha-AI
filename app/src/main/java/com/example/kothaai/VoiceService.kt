@@ -138,6 +138,21 @@ class VoiceService : Service() {
      * প্রতি মিনিটে: (১) মিস-মোড চালু থাকলে আর অনেকক্ষণ সাড়া না পেলে মিষ্টি খোঁজ → অভিমান → শেষ ডাক (রাত ১১টা–সকাল ৭টা বাদ);
      * (২) অটো পাইলটে দুই ঘণ্টা পরপর বাকি কাজ মনে করানো; (৩) কলের খবরের শ্রোতা চালু/বন্ধ। কথোপকথনের মাঝখানে কিছু বলে না।
      */
+    private fun startPulse(view: TextView) {
+        var small = false
+        val step = object : Runnable {
+            override fun run() {
+                if (bubble !== view) return
+                val active = UiState.orb == OrbState.LISTENING || UiState.orb == OrbState.SPEAKING
+                small = active && !small
+                val scale = if (small) 0.85f else 1f
+                view.animate().scaleX(scale).scaleY(scale).alpha(if (small) 0.7f else 1f).setDuration(450).start()
+                view.postDelayed(this, if (active) 450L else 1000L)
+            }
+        }
+        view.post(step)
+    }
+
     private fun tick() {
         syncCallListener()
         val prefs = Prefs(this)
@@ -411,6 +426,7 @@ class VoiceService : Service() {
         }
         windowManager.addView(view, params)
         bubble = view
+        startPulse(view)
         addStopButton(params, size, density)
     }
 

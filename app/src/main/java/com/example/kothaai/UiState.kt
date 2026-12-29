@@ -27,6 +27,7 @@ data class TranscriptLine(val you: Boolean, val text: String)
 object UiState {
     var dark by mutableStateOf(true)
     var muted by mutableStateOf(false)
+    var softUntil = 0L
     var showNews by mutableStateOf(false)
     var darkTheme by mutableStateOf("DARK")
     var orb by mutableStateOf(OrbState.READY)

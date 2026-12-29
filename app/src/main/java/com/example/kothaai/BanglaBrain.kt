@@ -3494,3 +3494,71 @@ object BanglaBrain {
     }
 
 }
+
+object HtmlApps {
+    private fun n(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFC)
+
+    fun kind(text: String): String? {
+        val t = n(text)
+        fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
+        if (!has("বানাও", "বানিয়ে", "তৈরি কর", "কোড দাও", "কোড লিখ", "make", "create", "build")) return null
+        if (has("python", "পাইথন", "kotlin", "কটলিন")) return null
+        return when {
+            has("স্নেক", "snake") -> "snake"
+            has("টিক ট্যাক", "tic tac", "tic-tac") -> "ttt"
+            has("ক্যালকুলেটর", "calculator") -> "calc"
+            has("html", "এইচটিএমএল", "ওয়েবসাইট", "website", "ফ্ল্যাপি", "flappy") -> "other"
+            else -> null
+        }
+    }
+
+    private fun page(body: String): String =
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
+        "<style>body{background:#111;color:#fff;text-align:center;font-family:sans-serif}button{font-size:22px;padding:14px;margin:3px;min-width:64px}</style></head><body>" +
+        body + "</body></html>"
+
+    fun offline(kind: String): String = page(
+        when (kind) {
+            "ttt" -> """<h3 id='m'>X এর চাল</h3><div id='g'></div><button onclick='location.reload()'>আবার</button>
+<script>var b=['','','','','','','','',''],p='X',over=false,w=['012','345','678','036','147','258','048','246'];
+for(var i=0;i<9;i++){var c=document.createElement('button');c.textContent='·';c.onclick=(function(k,e){return function(){
+if(b[k]||over)return;b[k]=p;e.textContent=p;over=w.some(function(l){return l.split('').every(function(j){return b[j]===p})});
+if(over){m.textContent=p+' জিতেছে!';return}p=p==='X'?'O':'X';m.textContent=b.indexOf('')<0?'ড্র':p+' এর চাল'}})(i,c);
+g.appendChild(c);if(i%3===2)g.appendChild(document.createElement('br'))}</script>"""
+            "calc" -> """<h3>ক্যালকুলেটর</h3><input id='d' readonly style='font-size:28px;width:90%'><div id='k'></div>
+<script>'789/456*123-0.=+C'.split('').forEach(function(x,i){var b=document.createElement('button');b.textContent=x;
+b.onclick=function(){if(x==='C')d.value='';else if(x==='='){try{d.value=String(Function('return '+d.value)())}catch(e){d.value='ভুল'}}else d.value+=x};
+k.appendChild(b);if(i%4===3)k.appendChild(document.createElement('br'))})</script>"""
+            else -> """<h3 id='s'>স্কোর 0</h3><canvas id='c' width='300' height='300' style='background:#222'></canvas><br>
+<button onclick='go(0,-1)'>▲</button><br><button onclick='go(-1,0)'>◀</button><button onclick='go(0,1)'>▼</button><button onclick='go(1,0)'>▶</button>
+<script>var x=c.getContext('2d'),a,v,f,n;function reset(){a=[[7,7]];v=[1,0];f=[11,7];n=0;s.textContent='স্কোর 0'}
+function go(i,j){if(i!==-v[0]||j!==-v[1])v=[i,j]}
+function hit(p){return a.some(function(q){return q[0]===p[0]&&q[1]===p[1]})}
+reset();setInterval(function(){var h=[(a[0][0]+v[0]+15)%15,(a[0][1]+v[1]+15)%15];if(hit(h))reset();else{a.unshift(h);
+if(h[0]===f[0]&&h[1]===f[1]){s.textContent='স্কোর '+(++n);do{f=[Math.random()*15|0,Math.random()*15|0]}while(hit(f))}else a.pop()}
+x.clearRect(0,0,300,300);x.fillStyle='red';x.fillRect(f[0]*20,f[1]*20,19,19);x.fillStyle='lime';a.forEach(function(q){x.fillRect(q[0]*20,q[1]*20,19,19)})},180)</script>"""
+        }
+    )
+
+    fun extract(answer: String): String? {
+        val start = answer.indexOf("<!DOCTYPE", ignoreCase = true).takeIf { it >= 0 } ?: answer.indexOf("<html", ignoreCase = true)
+        val end = answer.lastIndexOf("</html>", ignoreCase = true)
+        return if (start >= 0 && end > start) answer.substring(start, end + 7) else null
+    }
+
+    fun offlineWeather(): String {
+        val c = java.util.Calendar.getInstance()
+        val season = when (c.get(java.util.Calendar.MONTH)) {
+            11, 0, 1 -> "শীতের সময়, সাধারণত ঠান্ডা আর শুকনো থাকে, বৃষ্টি কম হয়"
+            2, 3, 4 -> "গরমের সময়, রোদ কড়া হতে পারে, মাঝে মাঝে কালবৈশাখী হয়"
+            5, 6, 7, 8 -> "বর্ষার সময়, গরম আর ভ্যাপসা, বৃষ্টির সম্ভাবনা বেশি"
+            else -> "শরৎ-হেমন্তের সময়, আবহাওয়া সাধারণত আরামদায়ক হতে থাকে"
+        }
+        val tip = when (c.get(java.util.Calendar.HOUR_OF_DAY)) {
+            in 5..10 -> "সকালে বের হলে আকাশটা একবার দেখে নিও।"
+            in 11..16 -> "দুপুরে পানি সাথে রেখো।"
+            else -> "রাতে বের হলে আবহাওয়া বুঝে কাপড় নিও।"
+        }
+        return "লাইভ তথ্য পাচ্ছি না, তাই এটা অনুমান। এখন ${season}। ${tip}"
+    }
+}
