@@ -3555,33 +3555,41 @@ object HtmlApps {
 
     fun offline(kind: String): String = page(
         when (kind) {
-            "3d", "3dspace", "3drun" -> """<h3 id='s'></h3><canvas id='c' width='320' height='420' style='background:#070714;width:100%;max-width:420px;touch-action:none'></canvas><br>
+            "3d", "3dspace", "3drun" -> """<h3 id='s' style='margin:6px'></h3><canvas id='c' style='background:linear-gradient(#12062e,#070714);height:64vh;max-width:100%;aspect-ratio:16/21;border-radius:14px;touch-action:none'></canvas><br>
 <button onclick='move(-1)'>◀</button><button onclick='jump()' id='j'>⤒</button><button onclick='move(1)'>▶</button><button onclick='reset()'>আবার</button>
-<script>var M='${kind}',x=c.getContext('2d'),lane,px,items,shots,score,over,t,jt,won,saved;if(M!='3drun')j.style.display='none';
-function reset(){lane=0;px=0;items=[];shots=[];score=0;over=false;t=0;jt=0;won=false;saved=false}
-function move(d){lane=Math.max(-1,Math.min(1,lane+d))}
-function jump(){if(M=='3drun'&&jt==0)jt=30}
+<script>var M='${kind}',x=c.getContext('2d'),R=Math.min(window.devicePixelRatio||1,2);c.width=320*R;c.height=420*R;x.scale(R,R);
+var lane,px,items,shots,fx,score=0,hi=0,over,spawn,fire,jt,won,roll=0,last=0,A;try{hi=+localStorage.getItem(M)||0}catch(e){}
+if(M!='3drun')j.style.display='none';
+function beep(f,l){try{A=A||new(window.AudioContext||window.webkitAudioContext)();A.resume();var o=A.createOscillator(),g=A.createGain();o.frequency.value=f;g.gain.value=.05;o.connect(g);g.connect(A.destination);o.start();o.stop(A.currentTime+l)}catch(e){}}
+function reset(){hi=Math.max(hi,score);lane=0;px=0;items=[];shots=[];fx=[];score=0;over=false;spawn=40;fire=0;jt=0;won=false}
+function move(n){lane=Math.max(-1,Math.min(1,lane+n));beep(440,.03)}
+function jump(){if(M=='3drun'&&jt<=0){jt=30;beep(660,.08)}}
 function P(X,Y,Z){var f=220/Z;return [160+X*f,150+Y*f]}
 function line(a,b){x.beginPath();x.moveTo(a[0],a[1]);x.lineTo(b[0],b[1]);x.stroke()}
+function boom(X,Z,col){var p=P(X,.8,Z);for(var i=0;i<18&&fx.length<90;i++)fx.push({x:p[0],y:p[1],u:Math.random()*6-3,v:Math.random()*6-3,life:28,c:col})}
 function cube(X,Z,col,h){var v=[],i;for(i=0;i<8;i++)v.push(P(X+(i&1?.35:-.35),(i&2?1.2:.5)-h,Z+(i&4?.35:-.35)));
-x.strokeStyle=col;x.lineWidth=2;for(i=0;i<8;i++)[1,2,4].forEach(function(b){if(!(i&b))line(v[i],v[i|b])})}
-var last=0;function loop(now){requestAnimationFrame(loop);if(now-last<15)return;last=now;
-var level=1+Math.floor(score/10),sp=.09+Math.min(level*.015,.14),h=jt?Math.sin(jt/30*Math.PI)*1.2:0;
-x.clearRect(0,0,320,420);x.lineWidth=1;x.fillStyle='#fff';if(M=='3dspace')for(var k=0;k<40;k++)x.fillRect((k*83)%320,(k*47+t*(1+k%3))%420,2,2);
-x.strokeStyle='#3a2a7a';[-1.8,-.6,.6,1.8].forEach(function(X){line(P(X,1.2,1),P(X,1.2,20))});
-for(var i=20;i>1;i-=2){var z=i-(t*sp%2);line(P(-1.8,1.2,z),P(1.8,1.2,z))}
-if(!over){t++;if(jt)jt--;if(t%Math.max(26,54-level*4)==0){var l=Math.floor(Math.random()*3)-1;
-if(M=='3drun'&&Math.random()<.25)[-1,0,1].forEach(function(n){items.push({l:n,z:20})});else items.push({l:l,z:20})}
-if(M=='3dspace'&&t%14==0)shots.push({l:lane,z:3.4})}
-shots.forEach(function(b){if(!over)b.z+=.5;x.strokeStyle='#ffe600';line(P(b.l*1.2,.85,b.z),P(b.l*1.2,.85,b.z+.6));
-items.forEach(function(o){if(!b.dead&&!o.dead&&o.l==b.l&&Math.abs(o.z-b.z)<.6){o.dead=b.dead=true;score++}})});
-items.forEach(function(o){if(!over)o.z-=sp;if(o.dead)return;cube(o.l*1.2,o.z,'#ff2e93',0);
-if(!over&&o.z<3.4&&o.z>2.6&&o.l==lane&&h<.6)over=true;if(!o.done&&o.z<2.6){o.done=true;if(!over&&M!='3dspace')score++}});
+x.strokeStyle=col;x.shadowColor=col;x.shadowBlur=10;x.lineWidth=2;for(i=0;i<8;i++)[1,2,4].forEach(function(b){if(!(i&b))line(v[i],v[i|b])});x.shadowBlur=0}
+function loop(now){requestAnimationFrame(loop);var d=Math.min(3,(now-last)/16.67||1);last=now;
+var level=1+Math.floor(score/10),sp=.09+Math.min(level*.015,.14),h=jt>0?Math.sin(jt/30*Math.PI)*1.2:0;
+x.clearRect(0,0,320,420);x.lineWidth=1;x.fillStyle='#8af';for(var k=0;k<30;k++)x.fillRect((k*83)%320,(k*47)%140,2,2);
+x.strokeStyle='#4b36a8';[-1.8,-.6,.6,1.8].forEach(function(X){line(P(X,1.2,1),P(X,1.2,20))});
+if(!over){roll=(roll+sp*d)%2;jt-=d;spawn-=d;fire-=d;
+if(spawn<=0){spawn=Math.max(26,54-level*4);if(M=='3drun'&&Math.random()<.25)[-1,0,1].forEach(function(n){items.push({l:n,z:20})});else items.push({l:Math.floor(Math.random()*3)-1,z:20})}
+if(M=='3dspace'&&fire<=0){fire=14;shots.push({l:lane,z:3.4})}}
+for(var i=20;i>1;i-=2){line(P(-1.8,1.2,i-roll),P(1.8,1.2,i-roll))}
+shots.forEach(function(b){if(!over)b.z+=.5*d;x.strokeStyle='#ffe600';line(P(b.l*1.2,.85,b.z),P(b.l*1.2,.85,b.z+.6));
+items.forEach(function(o){if(!b.dead&&!o.dead&&o.l==b.l&&Math.abs(o.z-b.z)<.7){o.dead=b.dead=true;score++;boom(o.l*1.2,o.z,'#ffe600');beep(880,.05)}})});
+items.slice().reverse().forEach(function(o){if(!over)o.z-=sp*d;if(o.dead)return;cube(o.l*1.2,o.z,'#ff2e93',0);
+if(!over&&o.z<3.4&&o.z>2.6&&o.l==lane&&h<.6){over=true;boom(px,3,'#00e5ff');beep(120,.3);best(M,score)}
+if(!o.done&&o.z<2.6){o.done=true;if(!over&&M!='3dspace')score++}});
 items=items.filter(function(o){return o.z>1.2&&!o.dead});shots=shots.filter(function(b){return b.z<20&&!b.dead});
-px+=(lane*1.2-px)*.25;cube(px,3,'#00e5ff',h);
-if(over&&!saved){best(M,score);saved=true}if(!over&&score>=30&&!won){kotha('win',score);won=true}
-s.textContent=(over?'গেম শেষ! ':'')+'স্কোর '+score+' | লেভেল '+level}
-c.addEventListener('pointerdown',function(e){var r=c.getBoundingClientRect(),q=(e.clientX-r.left)/r.width;if(q<.33)move(-1);else if(q>.67)move(1);else jump()});
+px+=(lane*1.2-px)*Math.min(1,.25*d);if(!over)cube(px,3,'#00e5ff',h);
+fx.forEach(function(p){p.x+=p.u*d;p.y+=p.v*d;p.life-=d;x.fillStyle=p.c;x.fillRect(p.x,p.y,3,3)});fx=fx.filter(function(p){return p.life>0});
+if(!over&&score>=30&&!won){kotha('win',score);won=true}
+s.textContent=(over?'গেম শেষ! ':'')+'স্কোর '+score+' | সেরা '+Math.max(hi,score)+' | লেভেল '+level}
+function touch(e){var r=c.getBoundingClientRect(),q=(e.clientX-r.left)/r.width,n=q<.33?-1:q>.67?1:0;
+if(M=='3drun'){if(e.type=='pointerdown'){if(n)move(n);else jump()}}else if(n!=lane&&(e.type=='pointerdown'||e.buttons))move(n-lane)}
+c.addEventListener('pointerdown',touch);c.addEventListener('pointermove',touch);
 reset();requestAnimationFrame(loop)</script>"""
             "ttt" -> """<h3 id='m'>X এর চাল</h3><div id='g'></div><button onclick='location.reload()'>আবার</button>
 <script>var b=['','','','','','','','',''],p='X',over=false,w=['012','345','678','036','147','258','048','246'];

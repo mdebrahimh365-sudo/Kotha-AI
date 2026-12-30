@@ -190,7 +190,7 @@ private class Pal(val dark: Boolean, val gaming: Boolean = false, theme: String 
     val bgBottom = Color(colors[1])
     val card = Color(colors[2])
     val text = if (dark || gaming) Color.White else Color(0xFF1E1E2A)
-    val sub = text.copy(alpha = 0.7f)
+    val sub = text.copy(alpha = 0.82f)
     val pink = Color(colors[3])
     val cyan = Color(colors[4])
 }
@@ -688,7 +688,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
             }
         }
         if (studioOpen) {
-            AiStudioChat(pal, studioChat, chatScope, onSpeak = { voice.speak(Reply(it)) }, onClose = { studioOpen = false })
+            AiStudioChat(pal, studioChat, chatScope, commands, onSpeak = { voice.speak(Reply(it)) }, onClose = { studioOpen = false })
         }
         if (builderOpen) {
             GameBuilderChat(pal, gameChat, commands, onSpeak = { voice.speak(Reply(it)) }, onClose = { builderOpen = false })
@@ -1622,20 +1622,8 @@ private fun HomeTab(
         Button(onClick = onAskMic, modifier = Modifier.fillMaxWidth()) { Text("🎤 মাইক্রোফোনের অনুমতি দাও") }
     }
 
-    // ---- Super-AI Quick Tools ----
-    Section(pal, "✨ SUPER AI TOOLS") {
-        Text("যে কাজটি চাও, বোতাম চাপো; এরপর বিষয়টি লিখে SEND করো।", fontSize = 11.sp, color = pal.sub)
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-            listOf("✍️ লেখালেখি" to "লেখালেখি: ", "💻 কোডিং" to "কোডিং: ", "📚 টিউটর" to "পড়াশোনা: ", "📝 সারাংশ" to "সারাংশ: ", "💡 প্ল্যান" to "প্ল্যান: ").forEach { (label, prefix) ->
-                OutlinedButton(onClick = { input = prefix }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 5.dp)) {
-                    Text(label, fontSize = 9.sp, maxLines = 1)
-                }
-            }
-        }
-    }
-
     // ---- Frequently used apps: usage is counted locally on this device ----
-    val frequentApps = AppLauncher.frequentlyUsed(context, 6)
+    val frequentApps = remember(UiState.chat.size) { AppLauncher.frequentlyUsed(context, 6) }
     if (frequentApps.isNotEmpty()) {
         Section(pal, "📱 FREQUENT APPS") {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1651,17 +1639,6 @@ private fun HomeTab(
     }
 
     // ---- লেখার ঘর আর নিচের কন্ট্রোল বার ----
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        listOf(
-            "ছবির ক্যাপশন" to "একটা সুন্দর ছবির ক্যাপশন লেখো: ",
-            "ইউটিউব স্ক্রিপ্ট" to "একটা ইউটিউব স্ক্রিপ্ট লেখো, বিষয়: ",
-            "স্টাডি প্ল্যান" to "আমার জন্য একটা স্টাডি প্ল্যান বানাও, বিষয়: ",
-            "ইমেইল" to "একটা ভদ্র ইমেইল লিখে দাও, বিষয়: ",
-            "গল্প লেখো" to "একটা ছোট গল্প লেখো, বিষয়: "
-        ).forEach { (label, prompt) ->
-            TextButton(onClick = { input = prompt }) { Text(label, color = pal.cyan) }
-        }
-    }
     OutlinedTextField(
         value = input,
         onValueChange = { input = it },
@@ -3000,6 +2977,7 @@ private data class ChatMsg(
 private class ChatSession {
     val messages = mutableStateListOf<ChatMsg>()
     var draft by mutableStateOf("")
+    var mode by mutableStateOf("")
     var busy by mutableStateOf(false)
     var pendingPhoto by mutableStateOf<android.graphics.Bitmap?>(null)
     var pendingVideo by mutableStateOf<Uri?>(null)
@@ -3034,6 +3012,7 @@ private class ChatSession {
     fun clear() {
         messages.clear()
         draft = ""
+        mode = ""
         pendingPhoto = null
         pendingVideo = null
         original = null
@@ -3327,13 +3306,27 @@ private fun VideoPreview(uri: Uri, look: VideoLook, active: Boolean, onActivate:
     }
 }
 
+private val studioModes = listOf(
+    "✍️ লেখালেখি" to "লেখালেখি: ",
+    "💻 কোডিং" to "কোডিং: ",
+    "📚 টিউটর" to "পড়াশোনা: ",
+    "📝 সারাংশ" to "সারাংশ: ",
+    "💡 প্ল্যান" to "প্ল্যান: ",
+    "ছবির ক্যাপশন" to "একটা সুন্দর ছবির ক্যাপশন লেখো: ",
+    "ইউটিউব স্ক্রিপ্ট" to "একটা ইউটিউব স্ক্রিপ্ট লেখো, বিষয়: ",
+    "স্টাডি প্ল্যান" to "আমার জন্য একটা স্টাডি প্ল্যান বানাও, বিষয়: ",
+    "ইমেইল" to "একটা ভদ্র ইমেইল লিখে দাও, বিষয়: ",
+    "গল্প লেখো" to "একটা ছোট গল্প লেখো, বিষয়: "
+)
+
 @Composable
-private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, onSpeak: (String) -> Unit, onClose: () -> Unit) {
+private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, commands: Commands, onSpeak: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     var attachMenu by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
+            session.mode = ""
             if (context.contentResolver.getType(uri)?.startsWith("video") == true) {
                 session.pendingPhoto = null
                 session.pendingVideo = uri
@@ -3425,11 +3418,36 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
         }
     }
 
+    fun textReply(full: String) {
+        val history = session.messages.zipWithNext()
+            .filter { it.first.you && !it.second.you }
+            .takeLast(3)
+            .map { it.first.text to it.second.text.take(1500) }
+        session.say(true, full)
+        session.busy = true
+        if ((session.mode.isEmpty() || session.mode == "কোডিং: ") && HtmlApps.kind(full) != null) {
+            commands.buildGame(full, null) { answer, html ->
+                session.busy = false
+                session.say(false, answer, html = html)
+            }
+        } else {
+            commands.studioAsk(full, history) { answer ->
+                session.busy = false
+                session.say(false, answer, spoken = true)
+            }
+        }
+    }
+
     fun send(text: String) {
         if (session.busy) return
         val words = text.trim()
         val newPhoto = session.pendingPhoto
         val newVideo = session.pendingVideo
+        val noMedia = newPhoto == null && newVideo == null && session.current == null && session.video == null
+        if (words.isNotEmpty() && words != BanglaBrain.CAPTION_CHIP && (session.mode.isNotEmpty() || noMedia)) {
+            textReply(session.mode + words)
+            return
+        }
         if (words.isEmpty() && newPhoto == null && newVideo == null) return
         if (newPhoto != null) {
             session.original = newPhoto
@@ -3478,16 +3496,9 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
         title = "🎨 AI স্টুডিও",
         session = session,
         greeting = "হাই! আজকে কী তৈরি করব?",
-        hint = "ছবি বা ভিডিও দিয়ে বলুন কী করতে হবে...",
+        hint = if (session.mode.isEmpty()) "কিছু লিখুন, বা ছবি/ভিডিও দিন..." else "${session.mode}বিষয়টি লিখুন...",
         busyText = "কাজ করছি…",
-        starters = listOf(
-            "🖼 ছবি এডিট" to { picker.launch("image/*") },
-            "🎬 ভিডিও এডিট" to { picker.launch("video/*") },
-            "✨ স্টাইল বদলাও" to {
-                session.say(false, "একটা ছবি দিন, তারপর নিচের স্টাইল থেকে বেছে নিন।")
-                picker.launch("image/*")
-            }
-        ),
+        starters = emptyList(),
         onClose = onClose,
         onSend = {
             if (!session.busy) {
@@ -3506,6 +3517,40 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
             }
         },
         aboveInput = {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ChatChip("🖼 ছবি এডিট") { session.mode = ""; picker.launch("image/*") }
+                ChatChip("🎬 ভিডিও এডিট") { session.mode = ""; picker.launch("video/*") }
+                ChatChip("✨ স্টাইল বদলাও") {
+                    session.mode = ""
+                    if (session.current == null && session.pendingPhoto == null) {
+                        session.say(false, "একটা ছবি দিন, তারপর নিচের স্টাইল থেকে বেছে নিন।")
+                        picker.launch("image/*")
+                    } else {
+                        session.say(false, "নিচের স্টাইল থেকে বেছে নিন।")
+                    }
+                }
+                studioModes.forEach { (label, prefix) ->
+                    ChatChip(if (session.mode == prefix) "✓ ${label}" else label) {
+                        val typed = session.draft.trim()
+                        if (label == "ছবির ক্যাপশন" && (session.current != null || session.pendingPhoto != null)) {
+                            session.mode = ""
+                            send(BanglaBrain.CAPTION_CHIP)
+                        } else if (session.mode == prefix) {
+                            session.mode = ""
+                        } else if (!session.busy) {
+                            session.mode = prefix
+                            if (typed.isNotEmpty()) {
+                                session.draft = ""
+                                send(typed)
+                            }
+                        }
+                        Unit
+                    }
+                }
+            }
             val waitingPhoto = session.pendingPhoto
             if (waitingPhoto != null || session.pendingVideo != null) {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -3590,6 +3635,10 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
                     }
                 }
             }
+            msg.html?.let { code ->
+                PlayGameButton(code)
+                StudioButton(code)
+            }
             if (msg.spoken) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChatChip("🔊 শোনাও") { onSpeak(msg.text) }
@@ -3671,7 +3720,7 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
         session = session,
         greeting = "হাই! আজকে কী গেম বানাব?",
         hint = "কী গেম বানাবেন বা কী বদলাবেন বলুন...",
-        busyText = "গেম বানাচ্ছি… দেড় মিনিট পর্যন্ত লাগতে পারে",
+        busyText = "গেম বানাচ্ছি… আড়াই মিনিট পর্যন্ত লাগতে পারে",
         starters = listOf("সাপ গেম", "3D কিউব রান", "3D স্পেস শুটার", "কার রেসিং", "কুইজ গেম").map { name -> name to { send(if ("গেম" in name) "${name} বানাও" else "${name} গেম বানাও") } } +
             listOf<Pair<String, () -> Unit>>("📂 সেভ করা গেম" to { showSaved = true }),
         onClose = onClose,

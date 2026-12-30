@@ -1982,6 +1982,36 @@ fun main() {
      * গেম বিল্ডার চ্যাট: সরাসরি AI দিয়ে পুরো গেম বানায় (অন্য কোনো কমান্ডে ধরা পড়ে না)।
      * previous = আগের গেমের কোড, যাতে "আরও দ্রুত করো" জাতীয় বদল করা যায়। done মেইন থ্রেডে আসে।
      */
+    /** AI স্টুডিওর লেখার কাজ: ফোনের কোনো কমান্ড চালায় না, শুধু উত্তর দেয় */
+    fun studioAsk(input: String, history: List<Pair<String, String>>, done: (String) -> Unit) {
+        val key = prefs.apiKey
+        val url = prefs.apiUrl
+        val model = prefs.apiModel
+        val persona = prefs.personality
+        prefs.recordUse()
+        if (key.isEmpty() || !PhoneTools.isOnline(app)) {
+            val tool = listOf("লেখালেখি:", "কোডিং:", "পড়াশোনা:", "সারাংশ:", "প্ল্যান:").any { input.startsWith(it) }
+            return done(
+                if (tool) offlineSuperTool(input, BanglaBrain.norm(input)).text
+                else "এর উত্তর দিতে ইন্টারনেট আর সেটিংসে API key লাগবে।"
+            )
+        }
+        val code = input.startsWith("কোডিং:")
+        val task = when {
+            code -> "ব্যাখ্যা আর সঠিক কোড ব্লকসহ কোডিং সহায়তা দাও।"
+            input.startsWith("পড়াশোনা:") -> "শিক্ষকের মতো সহজ বাংলায় ধাপে ধাপে বুঝিয়ে দাও।"
+            input.startsWith("সারাংশ:") -> "লেখাটির মূল কথা ৫টি সংক্ষিপ্ত বুলেটে দাও।"
+            input.startsWith("প্ল্যান:") -> "বাস্তবসম্মত পরিকল্পনা ও চেকলিস্ট দাও।"
+            else -> "অনুরোধটি প্রাঞ্জল বাংলায় গোছানো ও সম্পূর্ণভাবে করে দাও।"
+        }
+        Thread {
+            val answer = runCatching {
+                AiClient.ask(url, key, model, input, null, persona, false, task = task, history = history, raw = code).text
+            }.getOrNull()
+            main.post { done(if (answer.isNullOrBlank()) "উত্তর পাওয়া গেল না, আবার চেষ্টা করো।" else answer) }
+        }.start()
+    }
+
     fun isGameQuestion(text: String): Boolean =
         BanglaBrain.has(text, "কীভাবে", "কিভাবে", "কন্ট্রোল", "বুঝিয়ে", "how to") &&
             !BanglaBrain.has(text, "করো", "করে দাও", "বানাও", "যোগ")
@@ -2802,8 +2832,13 @@ fun main() {
 internal object AiClient {
 
     const val GAME_SYSTEM =
-        "You are an expert HTML5 game developer. Reply with exactly one complete, working, single-file HTML document and nothing else. " +
-            "Visible text in the game should be in Bangla."
+        "You are an expert HTML5 3D game developer. Reply with exactly one complete, working, single-file HTML document and nothing else. " +
+            "Visible text in the game is Bangla. Make every game 3D unless the user asks for 2D, using Canvas perspective projection, CSS 3D " +
+            "or small procedural WebGL. Use a requestAnimationFrame loop with delta-time physics capped at 0.05s, a canvas fitted to a phone screen " +
+            "with devicePixelRatio up to 2, touch, drag and tap controls with large buttons and touch-action:none, neon cinematic visuals, " +
+            "capped particle effects, a HUD with score, high score (localStorage inside try/catch) and level, speed that rises with level, " +
+            "and a Restart button that resets all state without reloading. Optional Web Audio sounds start only after the first touch. " +
+            "Before answering, check that every variable and function you use is defined."
 
     fun gameTask(request: String): String =
         if (HtmlApps.is3d(request)) {
@@ -2813,7 +2848,7 @@ internal object AiClient {
 
     const val GAME_TASK =
         "Return only one complete self-contained HTML file (<!DOCTYPE html> to </html>) with inline CSS and JavaScript, " +
-            "mobile friendly with large touch controls, a restart button, no external links or assets, under 400 lines. Show a scoreboard and levels that get faster. " +
+            "mobile friendly with large touch controls, a restart button, no external links or assets, under 500 lines. Show a scoreboard and levels that get faster. " +
             "When the player wins call if(window.KothaBridge)KothaBridge.onGameEvent('win',score); " +
             "on a new high score call it once at game over with 'highscore'."
 
@@ -2908,14 +2943,14 @@ internal object AiClient {
                 )
             // Gemini 3: চিন্তার সময় ন্যূনতম, যাতে ১-২ সেকেন্ডে উত্তর আসে
             if (baseUrl.contains("generativelanguage.googleapis.com") && model.startsWith("gemini-3")) {
-                body.put("reasoning_effort", "minimal")
+                body.put("reasoning_effort", if (systemOverride == GAME_SYSTEM) "low" else "minimal")
             }
             val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
             val c = URL(endpoint).openConnection() as HttpURLConnection
             connection = c
             c.requestMethod = "POST"
             c.connectTimeout = 15000
-            c.readTimeout = if (raw || question.contains("html", ignoreCase = true)) 90000 else 40000
+            c.readTimeout = if (systemOverride == GAME_SYSTEM) 150000 else if (raw || question.contains("html", ignoreCase = true)) 90000 else 40000
             c.instanceFollowRedirects = false
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
