@@ -1,0 +1,37 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Use the permanent signing key
+        run: |
+          test -f debug.keystore || { echo "debug.keystore is missing from the repo root"; exit 1; }
+          mkdir -p "$HOME/.android"
+          cp debug.keystore "$HOME/.android/debug.keystore"
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
+      - name: Set version 3.5 (35)
+        run: |
+          F=$(ls app/build.gradle app/build.gradle.kts 2>/dev/null | head -1)
+          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 35/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"3.5\"/" "$F"
+          grep -q "versionCode = 35" "$F" || { echo "versionCode not found in $F"; exit 1; }
+      - run: gradle assembleDebug
+      - name: Check the APK signature
+        run: |
+          SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$SIGNER" verify --print-certs app/build/outputs/apk/debug/*.apk | grep -q "4a7c412c74461d4b00b7aeb21569c625d42d7ca4327cc6afd70047dc36219cb7" || { echo "APK was not signed with the repo key"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KothaAI-v35
+          path: app/build/outputs/apk/debug/*.apk
