@@ -1,0 +1,24 @@
+// Release APK signed with the same key as v4.0, so updates install over it.
+// The workflow applies this file at the end of app/build.gradle(.kts).
+android {
+    signingConfigs {
+        kothaRelease {
+            storeFile rootProject.file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.kothaRelease
+            debuggable false
+            // Off on purpose: R8 could strip the game's @JavascriptInterface bridge and similar code
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+    lint {
+        checkReleaseBuilds = false
+    }
+}
