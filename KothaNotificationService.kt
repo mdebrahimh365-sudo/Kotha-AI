@@ -1,0 +1,176 @@
+package com.example.kothaai
+
+import android.app.Notification
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+
+/**
+ * নোটিফিকেশনের মেসেজ জমানোর ছোট খাতা। শুধু মেমোরিতে (অ্যাপ বন্ধ হলে মুছে যায়), সর্বোচ্চ ১২০টা,
+ * ওটিপি/কোড/গোপন মেসেজ কখনো ঢোকে না। "গ্রুপ মেসেজের সারাংশ", "আজকের ব্রিফিং" এখান থেকেই বানায়।
+ */
+object NotifyBuffer {
+    private val list = ArrayList<NotifMsg>()
+    private const val MAX = 120
+
+    @Synchronized
+    fun add(m: NotifMsg) {
+        if (list.any { it.conversation == m.conversation && it.text == m.text && it.time == m.time }) return
+        list.add(m)
+        while (list.size > MAX) list.removeAt(0)
+    }
+
+    @Synchronized
+    fun all(): List<NotifMsg> = list.toList()
+
+    /** গ্রুপের মেসেজ (groupOnly) অথবা সব, নতুন থেকে পুরোনো নয়, সময়ের ক্রমে */
+    @Synchronized
+    fun recent(groupOnly: Boolean): List<NotifMsg> = list.filter { !groupOnly || it.group }
+
+    @Synchronized
+    fun clear() = list.clear()
+
+    fun unreadBriefing(): String = briefing()
+
+    @Synchronized
+    fun count(): Int = list.size
+
+    @Synchronized
+    fun briefing(): String {
+        val grouped = list.groupBy { it.app to it.conversation }
+        if (grouped.isEmpty()) return "নতুন কোনো অপঠিত নোটিফিকেশন নেই।"
+        return grouped.entries.sortedByDescending { entry -> entry.value.maxOfOrNull { it.time } ?: 0L }
+            .take(8).joinToString("। ") { (key, messages) ->
+                val latest = messages.maxByOrNull { it.time }!!
+                "${key.first}, ${key.second}: ${messages.size}টি মেসেজ। সর্বশেষ: ${latest.text.take(100)}"
+            }
+    }
+}
+
+/**
+ * স্মার্ট নোটিফিকেশন পাঠক: সেটিংসে "নোটিফিকেশন পড়ো" বা অটো পাইলট চালু থাকলে (আর বাবল সার্ভিস চললে) নতুন নোটিফিকেশন পড়ে শোনায়।
+ * একই সুইচে মেসেজগুলো শুধু মেমোরির খাতায় জমে, যাতে গ্রুপ-সারাংশ আর ব্রিফিং দেওয়া যায়; কলের নোটিফিকেশন থেকে কলারের নাম ধরা হয়।
+ * ওটিপি বা কোড-জাতীয় লেখা, গোপন নোটিফিকেশন আর চলমান/মিডিয়া নোটিফিকেশন পড়ে না, জমাও করে না।
+ * কিছুই ডিস্কে সংরক্ষণ বা বাইরে পাঠানো হয় না।
+ */
+class KothaNotificationService : NotificationListenerService() {
+
+    private var lastSpoken = 0L
+    private val main = Handler(Looper.getMainLooper())
+
+    private val skipCategories = setOf(
+        Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_PROGRESS, Notification.CATEGORY_SERVICE,
+        Notification.CATEGORY_SYSTEM, Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM,
+        Notification.CATEGORY_NAVIGATION, Notification.CATEGORY_STATUS
+    )
+
+    private val secretWords = listOf(
+        "otp", "ওটিপি", "verification", "ভেরিফিকেশন", "passcode", "পাসকোড", "পাসওয়ার্ড", "password",
+        "pin", "পিন", "code", "কোড", "cvv"
+    ).map { BanglaBrain.norm(it) }
+
+    private fun isSecret(title: String, text: String): Boolean {
+        val lower = BanglaBrain.norm("$title $text")
+        val words = lower.split(" ")
+        val hasCode = Regex("\\d{4,8}").containsMatchIn(BanglaBrain.toAsciiDigits(lower))
+        if (hasCode && secretWords.any { it in words || lower.contains(it) }) return true
+        // কড়া প্রাইভেসি শিল্ড: কোড না থাকলেও পাসওয়ার্ড/ব্যাংকিং মেসেজ বাদ
+        if (!Prefs(this).privacyShield) return false
+        return shieldWords.any { it in words } || shieldPhrases.any { lower.contains(it) }
+    }
+
+    private val shieldWords = listOf("otp", "pin", "cvv", "পিন", "bank", "card", "debit", "credit", "a/c", "txn", "tk")
+        .map { BanglaBrain.norm(it) }
+
+    private val shieldPhrases = listOf(
+        "ওটিপি", "password", "পাসওয়ার্ড", "passcode", "পাসকোড", "verification", "ভেরিফিকেশন",
+        "ব্যাংক", "ব্যাঙ্ক", "account", "অ্যাকাউন্ট", "balance", "ব্যালেন্স", "transaction", "লেনদেন",
+        "bkash", "বিকাশ", "nagad", "নগদ", "rocket", "cash in", "cash out"
+    ).map { BanglaBrain.norm(it) }
+
+    private fun appLabel(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) {
+        "একটা অ্যাপ"
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        sbn ?: return
+        val prefs = Prefs(this)
+        if (!(prefs.readNotifications || prefs.autopilot)) return
+        if (sbn.packageName == packageName) return
+        if (BanglaBrain.isSensitiveApp(sbn.packageName)) return
+        val n = sbn.notification ?: return
+        val extras = n.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().trim()
+
+        // কলের নোটিফিকেশন: শুধু কলারের নাম/নম্বর মনে রাখি (গানের মতো চলমান জিনিস বাদ)
+        if (n.category == Notification.CATEGORY_CALL) {
+            if (title.isNotEmpty()) {
+                UiState.lastCaller = title.take(60)
+                UiState.lastCallerAt = System.currentTimeMillis()
+            }
+            return
+        }
+
+        if (sbn.isOngoing) return
+        if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if (n.category in skipCategories || n.visibility == Notification.VISIBILITY_SECRET) return
+
+        val app = appLabel(sbn.packageName)
+        val grabbed = collect(app, extras, title, text)
+
+        if (text.isEmpty()) return
+        if (isSecret(title, text)) return
+        // পড়াশোনার মোডে বিরক্ত করি না; মেসেজ জমা থাকে, পরে সারাংশে শোনা যাবে
+        if (UiState.studyEnd > System.currentTimeMillis()) return
+        if (prefs.replyPopupOn && grabbed >= 0) main.post {
+            ReplyPopup.show(applicationContext, app, title.take(60), text.take(160)) {
+                VoiceService.instance?.announce("${title.take(60)}। ${text.take(160)}")
+            }
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSpoken < 6000) return
+        lastSpoken = now
+
+        val line = "$app থেকে নতুন নোটিফিকেশন। ${title.take(60)}। ${text.take(160)}"
+        if (grabbed >= 0) main.post { VoiceService.instance?.announce(line) }
+    }
+
+    /** মেসেজ-স্টাইল নোটিফিকেশন থেকে সব মেসেজ, নইলে শিরোনাম+লেখা খাতায় তোলে। ফেরত: জমা হওয়া সংখ্যা */
+    private fun collect(app: String, extras: Bundle, title: String, text: String): Int {
+        var added = 0
+        try {
+            val group = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+            val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty().ifBlank { title }
+            @Suppress("DEPRECATION")
+            val raw = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            val bundles = raw?.filterIsInstance<Bundle>()?.toTypedArray()
+            if (bundles != null && bundles.isNotEmpty()) {
+                val msgs = Notification.MessagingStyle.Message.getMessagesFromBundleArray(bundles)
+                for (m in msgs) {
+                    val body = m.text?.toString().orEmpty().trim()
+                    if (body.isEmpty() || isSecret(convTitle, body)) continue
+                    val sender = if (Build.VERSION.SDK_INT >= 28) m.senderPerson?.name?.toString().orEmpty()
+                    else {
+                        @Suppress("DEPRECATION")
+                        m.sender?.toString().orEmpty()
+                    }
+                    NotifyBuffer.add(NotifMsg(app, convTitle.take(60), sender.take(40), BanglaBrain.maskSensitive(body).take(300), m.timestamp, group))
+                    added++
+                }
+            } else if (text.isNotEmpty() && !isSecret(title, text)) {
+                NotifyBuffer.add(NotifMsg(app, title.take(60), title.take(40), BanglaBrain.maskSensitive(text).take(300), System.currentTimeMillis() / 1000 * 1000, group))
+                added++
+            }
+        } catch (e: Exception) {
+            return if (text.isNotEmpty()) 0 else -1
+        }
+        return added
+    }
+}
