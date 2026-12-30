@@ -23,11 +23,11 @@ jobs:
           mkdir -p "$HOME/.android"
           cp debug.keystore "$HOME/.android/debug.keystore"
           echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
-      - name: Set version 3.8 (38)
+      - name: Set version 3.9 (39)
         run: |
           F=$(ls app/build.gradle app/build.gradle.kts 2>/dev/null | head -1)
-          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 38/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"3.8\"/" "$F"
-          grep -q "versionCode = 38" "$F" || { echo "versionCode not found in $F"; exit 1; }
+          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 39/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"3.9\"/" "$F"
+          grep -q "versionCode = 39" "$F" || { echo "versionCode not found in $F"; exit 1; }
       - run: gradle assembleDebug
       - name: Check the APK signature
         run: |
@@ -35,17 +35,18 @@ jobs:
           "$SIGNER" verify --print-certs app/build/outputs/apk/debug/*.apk | grep -q "4a7c412c74461d4b00b7aeb21569c625d42d7ca4327cc6afd70047dc36219cb7" || { echo "APK was not signed with the repo key"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
-          name: KothaAI-v38
+          name: KothaAI-v39
           path: app/build/outputs/apk/debug/*.apk
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.8
-          name: কথা AI v3.8
+          tag_name: v3.9
+          name: কথা AI v3.9
           make_latest: 'true'
           files: app/build/outputs/apk/debug/app-debug.apk
           body: |
-            • নতুন গেম স্টুডিও
-            • হালকা 3D গেম, অফলাইনেও
-            • আরও মানবিক কথা বলার ধরন
+            • আরও 3D গেম, জিতলে উদযাপন
+            • গেম সেভ করে রাখা
+            • ছবিতে নতুন স্টাইল ও বাংলা লেখা
+            • সাইলেন্ট/নরমাল ভয়েস কমান্ড
