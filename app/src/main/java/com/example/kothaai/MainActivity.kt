@@ -390,6 +390,17 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     fun ask(text: String) = commands.handle(text) { r ->
         voice.speak(r)
         onChanged()
+        if (BanglaBrain.has(text, "গেম", "game")) HtmlApps.extract(r.text)?.let { studioSeed = it }
+    }
+    LaunchedEffect(studioSeed) {
+        val seed = studioSeed ?: return@LaunchedEffect
+        if (gameChat.lastHtml != seed) {
+            gameChat.lastHtml = seed
+            gameChat.say(false, "গেম তৈরি! খেলে দেখো, আর কী বদলাতে চাও বলো।", html = seed)
+        }
+        studioOpen = false
+        builderOpen = true
+        studioSeed = null
     }
 
     UpdateChecker()
@@ -1068,7 +1079,7 @@ private fun TranscriptPanel(pal: Pal) {
                                 },
                                 fontSize = 14.sp
                             )
-                            if (line !== latestGame) line.html?.let { PlayGameButton(it) }
+                            if (line !== latestGame) line.html?.let { PlayGameButton(it); StudioButton(it) }
                             if (!line.you && line.text.isNotBlank()) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     TextButton(onClick = {
@@ -1087,7 +1098,7 @@ private fun TranscriptPanel(pal: Pal) {
                 }
             }
             if (latestGame != null && latestGame !== UiState.chat.lastOrNull { !it.you }) {
-                latestGame.html?.let { PlayGameButton(it) }
+                latestGame.html?.let { PlayGameButton(it); StudioButton(it) }
             }
         }
     }
@@ -2694,7 +2705,7 @@ private fun TranscriptBox(pal: Pal, onMute: () -> Unit) {
         Text("TRANSCRIPT", color = pal.cyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
         Text("তুমি: ${you}", color = pal.text, fontSize = 13.sp, maxLines = 3)
         Text("কথা AI: ${kotha}", color = pal.text, fontSize = 14.sp, maxLines = 6)
-        last?.html?.let { PlayGameButton(it) }
+        last?.html?.let { PlayGameButton(it); StudioButton(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = {
                 val board = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -3041,6 +3052,7 @@ private fun GeminiChat(
     hint: String,
     busyText: String,
     starters: List<Pair<String, () -> Unit>>,
+    icon: String = "✨",
     onClose: () -> Unit,
     onSend: () -> Unit,
     attach: @Composable () -> Unit,
@@ -3083,7 +3095,10 @@ private fun GeminiChat(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
                     ) {
-                        Text("✨", fontSize = 34.sp)
+                        Box(
+                            Modifier.size(76.dp).background(pal.cyan.copy(alpha = 0.18f), RoundedCornerShape(50)),
+                            contentAlignment = Alignment.Center
+                        ) { Text(icon, fontSize = 34.sp) }
                         Text(greeting, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                         starters.forEach { (label, action) -> ChatChip(label, action) }
                     }
@@ -3543,7 +3558,16 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
         if (session.busy || words.isEmpty()) return
         session.say(true, words)
         session.busy = true
-        commands.buildGame(words, session.lastHtml) { answer, html ->
+        val current = session.lastHtml
+        if (current != null && commands.isGameQuestion(words)) {
+            commands.gameTalk(words, current) { answer ->
+                session.busy = false
+                session.say(false, answer)
+                onSpeak(answer)
+            }
+            return
+        }
+        commands.buildGame(words, current) { answer, html ->
             session.busy = false
             if (html != null) session.lastHtml = html
             session.say(false, answer, html = html)
@@ -3553,12 +3577,13 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
 
     GeminiChat(
         pal = pal,
-        title = "🎮 গেম বানান",
+        title = "🎮 গেম স্টুডিও",
+        icon = "🎮",
         session = session,
-        greeting = "কোন গেম বানাবো, বলো!",
-        hint = "যে গেম চান লিখুন বা বলুন...",
+        greeting = "হাই! আজকে কী গেম বানাব?",
+        hint = "কী গেম বানাবেন বা কী বদলাবেন বলুন...",
         busyText = "গেম বানাচ্ছি… দেড় মিনিট পর্যন্ত লাগতে পারে",
-        starters = listOf("সাপ গেম", "কার রেসিং", "কুইজ গেম", "টিক-ট্যাক-টো").map { name -> name to { send("${name} বানাও") } },
+        starters = listOf("সাপ গেম", "3D কিউব রান", "কার রেসিং", "কুইজ গেম").map { name -> name to { send("${name} বানাও") } },
         onClose = onClose,
         onSend = {
             if (!session.busy) {
@@ -3568,7 +3593,18 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
             }
         },
         attach = {},
-        aboveInput = {}
+        aboveInput = {
+            if (session.messages.any { it.html != null }) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ChatChip("🔄 আপডেট করো") { send("গেমটা আরও সুন্দর আর মজাদার করে আপডেট করো") }
+                    listOf("আরও দ্রুত করো", "রঙ বদলাও", "লেভেল যোগ করো", "কীভাবে খেলব?")
+                        .forEach { tip -> ChatChip(tip) { send(tip) } }
+                }
+            }
+        }
     ) { msg ->
         ChatBubble(msg) {
             Text(msg.text, fontSize = 15.sp)
@@ -4071,4 +4107,11 @@ private fun UpdateChecker() {
         },
         dismissButton = { TextButton(enabled = progress == null, onClick = { release = null }) { Text("এখন না") } }
     )
+}
+
+private var studioSeed by mutableStateOf<String?>(null)
+
+@Composable
+private fun StudioButton(html: String) {
+    TextButton(onClick = { studioSeed = html }) { Text("🎮 গেম স্টুডিওতে খুলুন") }
 }

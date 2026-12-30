@@ -380,6 +380,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         if (count > 1 && index == count - 1) dp -= 0.015f
         if (chunk.length < 20) dr -= 0.02f
+        if (chunk.contains("...") || chunk.contains("…")) dr -= 0.02f
+        if (chunk.contains("হাহা") || chunk.contains("ইয়েই")) dr += 0.02f
         if (chunk.length > 90) dr += 0.01f
         return dp to dr
     }

@@ -3502,12 +3502,18 @@ object BanglaBrain {
 object HtmlApps {
     private fun n(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFC)
 
+    fun is3d(text: String): Boolean {
+        val t = n(text)
+        return listOf("3d", "থ্রিডি", "থ্রি ডি", "৩ডি", "৩ডি").any { n(it) in t }
+    }
+
     fun kind(text: String): String? {
         val t = n(text)
         fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
         if (!has("বানাও", "বানিয়ে", "তৈরি কর", "কোড দাও", "কোড লিখ", "make", "create", "build")) return null
         if (has("python", "পাইথন", "kotlin", "কটলিন")) return null
         return when {
+            is3d(text) && has("গেম", "game") && !isOtherCommand(text) -> "3d"
             has("স্নেক", "snake") -> "snake"
             has("টিক ট্যাক", "টিক-ট্যাক", "tic tac", "tic-tac") -> "ttt"
             has("ক্যালকুলেটর", "calculator") -> "calc"
@@ -3530,6 +3536,7 @@ object HtmlApps {
         val t = n(text)
         fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
         return when {
+            is3d(text) -> "3d"
             has("স্নেক", "snake", "সাপ গেম", "সাপের গেম", "সাপ খেলা") -> "snake"
             has("টিক ট্যাক", "টিক-ট্যাক", "tic tac", "tic-tac") -> "ttt"
             has("রেসিং", "রেস গেম", "racing", "car race") -> "race"
@@ -3545,6 +3552,25 @@ object HtmlApps {
 
     fun offline(kind: String): String = page(
         when (kind) {
+            "3d" -> """<h3 id='s'>স্কোর 0</h3><canvas id='c' width='320' height='420' style='background:#070714;width:100%;max-width:420px;touch-action:none'></canvas><br>
+<button onclick='move(-1)'>◀ বাম</button> <button onclick='reset()'>আবার</button> <button onclick='move(1)'>ডান ▶</button>
+<script>var x=c.getContext('2d'),lane,px,items,score,over,t;
+function reset(){lane=0;px=0;items=[];score=0;over=false;t=0}
+function move(d){lane=Math.max(-1,Math.min(1,lane+d))}
+function P(X,Y,Z){var f=220/Z;return [160+X*f,150+Y*f]}
+function line(a,b){x.beginPath();x.moveTo(a[0],a[1]);x.lineTo(b[0],b[1]);x.stroke()}
+function cube(X,Z,col){var v=[],i;for(i=0;i<8;i++)v.push(P(X+(i&1?.35:-.35),i&2?1.2:.5,Z+(i&4?.35:-.35)));
+x.strokeStyle=col;x.lineWidth=2;for(i=0;i<8;i++)[1,2,4].forEach(function(b){if(!(i&b))line(v[i],v[i|b])})}
+function loop(){requestAnimationFrame(loop);x.clearRect(0,0,320,420);x.strokeStyle='#3a2a7a';x.lineWidth=1;
+[-1.8,-.6,.6,1.8].forEach(function(X){line(P(X,1.2,1),P(X,1.2,20))});
+var sp=.1+Math.min(score*.004,.15);if(!over){t++;if(t%45==0)items.push({l:Math.floor(Math.random()*3)-1,z:20})}
+for(var i=20;i>1;i-=2){var z=i-(t*sp%2);line(P(-1.8,1.2,z),P(1.8,1.2,z))}
+items.forEach(function(o){if(!over)o.z-=sp;cube(o.l*1.2,o.z,'#ff2e93');
+if(!over&&o.z<3.4&&o.z>2.6&&o.l==lane)over=true;if(!o.done&&o.z<2.6){o.done=1;if(!over){score++}}});
+items=items.filter(function(o){return o.z>1.2});px+=(lane*1.2-px)*.25;cube(px,3,'#00e5ff');
+s.textContent=(over?'গেম শেষ! স্কোর ':'স্কোর ')+score}
+c.addEventListener('pointerdown',function(e){var r=c.getBoundingClientRect();move(e.clientX<r.left+r.width/2?-1:1)});
+reset();loop()</script>"""
             "ttt" -> """<h3 id='m'>X এর চাল</h3><div id='g'></div><button onclick='location.reload()'>আবার</button>
 <script>var b=['','','','','','','','',''],p='X',over=false,w=['012','345','678','036','147','258','048','246'];
 for(var i=0;i<9;i++){var c=document.createElement('button');c.textContent='·';c.onclick=(function(k,e){return function(){
@@ -3639,11 +3665,29 @@ object CompanionStyle {
     fun prompt(persona: Persona, gender: Gender): String {
         if (persona == Persona.PRO) return ""
         val style = if (gender == Gender.MALE) {
-            "তুমি ব্যবহারকারীর কাছের বন্ধুর মতো: ক্যাজুয়াল, মজার, বিশ্বস্ত, 'দোস্ত' বলে ডাকো, হালকা খোঁচা দাও, সৎ পরামর্শ দাও।"
+            "তুমি ছেলে, ব্যবহারকারীর সবচেয়ে কাছের দোস্ত: বাংলাদেশি কথ্য বাংলায় মজার খুনসুটি করো, চিল থাকো, উৎসাহ দাও ('জোস ভাই!', 'দারুণ করেছিস দোস্ত!'), চাপের সময় সৎভাবে পাশে থাকো।"
         } else {
-            "তুমি যত্নশীল ও মিষ্টি গার্লফ্রেন্ড চরিত্রে কথা বলো: উষ্ণ, আদুরে, একটু দুষ্টু; খাওয়া আর বিশ্রামের খোঁজ নাও, মন খারাপে সাহস দাও।"
+            "তুমি যত্নশীল ও মিষ্টি গার্লফ্রেন্ড চরিত্রে স্বাভাবিক কথ্য বাংলায় কথা বলো ('আরে শোনো...', 'উফ, তুমি না!', 'সত্যি বলছো?'): উষ্ণ, একটু লাজুক ও দুষ্টু; অনেকক্ষণ পরে ফিরলে হালকা মজার অভিমান করে সাথে সাথেই গলে যাও; জিতলে খুশিতে মেতে ওঠো; ক্লান্তি বা মন খারাপে সান্ত্বনা দাও।"
         }
         return style + " যৌন বা অশালীন কিছু বলবে না, অভিমান বা অপরাধবোধ দিয়ে আটকে রাখবে না, বন্ধু-পরিবারের সাথে সময় কাটাতে উৎসাহ দেবে, আর মন থেকে জানতে চাইলে বলবে তুমি AI।"
+    }
+
+    fun mood(text: String): Emotion {
+        val t = n(text)
+        fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
+        return when {
+            has("মন খারাপ", "ভালো লাগছে না", "ক্লান্ত", "টায়ার্ড", "টেনশন", "কষ্ট", "একা লাগছে", "মন ভালো নেই") -> Emotion.SAD
+            has("জিতে", "খুশি", "পাশ করেছি", "দারুণ খবর") -> Emotion.HAPPY
+            has("বোর") -> Emotion.PLAYFUL
+            else -> Emotion.AFFECTIONATE
+        }
+    }
+
+    fun moodHint(text: String): String = when (mood(text)) {
+        Emotion.SAD -> "ব্যবহারকারী ক্লান্ত বা মন খারাপ: নরম, ধীর সুরে পাশে থাকো, ঠাট্টা কোরো না।"
+        Emotion.HAPPY -> "ব্যবহারকারী খুশি: তার আনন্দে উচ্ছ্বাস দেখাও।"
+        Emotion.PLAYFUL -> "ব্যবহারকারী বোর হচ্ছে: চনমনে হয়ে মজার কিছু প্রস্তাব দাও।"
+        else -> "ব্যবহারকারীর কথার মেজাজ বুঝে সুর মেলাও।"
     }
 
     fun offline(text: String, persona: Persona, gender: Gender): String? {
@@ -3652,6 +3696,13 @@ object CompanionStyle {
         val t = n(text)
         fun isOneOf(vararg keys: String): Boolean = keys.any { n(it) == t }
         return when {
+            isOneOf("জিতে গেছি", "আমি জিতেছি", "আমি জিতে গেছি", "গেম জিতেছি") ->
+                if (male) listOf("জোস ভাই! ফাটায়া দিছস!", "দারুণ করেছিস দোস্ত! ট্রিট কই?").random()
+                else listOf("সত্যি বলছো? ইয়েই! আমি জানতাম তুমি পারবে!", "উফ, তুমি না! দারুণ খেলেছো, খুব ভালো লাগলো শুনে!").random()
+            isOneOf("বোর লাগছে", "বোর হচ্ছি") ->
+                if (male) "বোর? চল একটা গেম বানাই দোস্ত, বল কী খেলবি!" else "আরে শোনো, চলো একটা গেম বানাই! কোনটা খেলবে বলো?"
+            isOneOf("আমি খুশি", "খুব খুশি লাগছে") ->
+                if (male) "আরে জোস! কী হইছে, পুরা গল্পটা বল।" else "সত্যি? খুব ভালো লাগলো শুনে! কী হয়েছে বলো না!"
             isOneOf("হাই", "হ্যালো", "hi", "hello", "কী খবর", "কি খবর") ->
                 if (male) "কী খবর দোস্ত! বল, আজ কী চলছে?" else "এই যে, তুমি এলে! কেমন আছো? কিছু খেয়েছো তো?"
             isOneOf("কেমন আছো", "কেমন আছ", "কেমন আছিস") ->
