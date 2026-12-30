@@ -3505,10 +3505,32 @@ object HtmlApps {
         if (has("python", "পাইথন", "kotlin", "কটলিন")) return null
         return when {
             has("স্নেক", "snake") -> "snake"
-            has("টিক ট্যাক", "tic tac", "tic-tac") -> "ttt"
+            has("টিক ট্যাক", "টিক-ট্যাক", "tic tac", "tic-tac") -> "ttt"
             has("ক্যালকুলেটর", "calculator") -> "calc"
             has("html", "এইচটিএমএল", "ওয়েবসাইট", "website", "ফ্ল্যাপি", "flappy") -> "other"
+            // "গেম" বলা থাকলেও মেসেজ/সার্চ/রিমাইন্ডারের কথা হলে গেম বানানো হবে না
+            isOtherCommand(text) -> null
+            has("গেম", "game") -> gameKind(text)
             else -> null
+        }
+    }
+
+    /** মেসেজ, কল, সার্চ, রিমাইন্ডারের মতো অন্য কাজের কথা কি না */
+    fun isOtherCommand(text: String): Boolean {
+        val t = n(text)
+        return listOf("মেসেজ", "message", "whatsapp", "হোয়াটসঅ্যাপ", "ইউটিউব", "youtube", "সার্চ", "মনে রাখ", "রিমাইন্ড", "কল কর").any { n(it) in t }
+    }
+
+    /** গেম বিল্ডারের অনুরোধ থেকে কোন অফলাইন টেমপ্লেট সবচেয়ে কাছের */
+    fun gameKind(text: String): String {
+        val t = n(text)
+        fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
+        return when {
+            has("স্নেক", "snake", "সাপ গেম", "সাপের গেম", "সাপ খেলা") -> "snake"
+            has("টিক ট্যাক", "টিক-ট্যাক", "tic tac", "tic-tac") -> "ttt"
+            has("রেসিং", "রেস গেম", "racing", "car race") -> "race"
+            has("কুইজ", "quiz") -> "quiz"
+            else -> "other"
         }
     }
 
@@ -3525,6 +3547,24 @@ for(var i=0;i<9;i++){var c=document.createElement('button');c.textContent='·';c
 if(b[k]||over)return;b[k]=p;e.textContent=p;over=w.some(function(l){return l.split('').every(function(j){return b[j]===p})});
 if(over){m.textContent=p+' জিতেছে!';return}p=p==='X'?'O':'X';m.textContent=b.indexOf('')<0?'ড্র':p+' এর চাল'}})(i,c);
 g.appendChild(c);if(i%3===2)g.appendChild(document.createElement('br'))}</script>"""
+            "race" -> """<h3 id='s'>স্কোর 0</h3><canvas id='c' width='300' height='380' style='background:#333'></canvas><br>
+<button onclick='go(-1)'>◀</button><button onclick='go(1)'>▶</button>
+<script>var x=c.getContext('2d'),lane,cars,score,tick,over;function reset(){lane=1;cars=[];score=0;tick=0;over=false;s.textContent='স্কোর 0'}
+function go(d){if(over){reset();return}lane=Math.max(0,Math.min(2,lane+d))}
+function car(l,y,col){x.fillStyle=col;x.fillRect(l*100+25,y,50,70);x.fillStyle='#111';x.fillRect(l*100+33,y+12,34,18)}
+reset();setInterval(function(){if(over)return;tick++;var v=5+Math.min(9,score/4);if(tick%Math.max(22,45-score)===0)cars.push({l:Math.random()*3|0,y:-70});
+cars.forEach(function(q){q.y+=v;if(q.l===lane&&q.y+70>295&&q.y<365)over=true});
+cars=cars.filter(function(q){if(q.y>380){s.textContent='স্কোর '+(++score);return false}return true});
+x.clearRect(0,0,300,380);x.fillStyle='#fff';for(var y=(tick*v)%60-60;y<380;y+=60){x.fillRect(98,y,4,30);x.fillRect(198,y,4,30)}
+cars.forEach(function(q){car(q.l,q.y,'#f44')});car(lane,295,'#0cf');
+if(over)s.textContent='ধাক্কা! স্কোর '+score+' - আবার খেলতে ◀ বা ▶ চাপো'},33)</script>"""
+            "quiz" -> """<h3 id='s'></h3><h2 id='q'></h2><div id='o'></div>
+<script>var Q=[['বাংলাদেশের রাজধানী কোনটি?',['ঢাকা','চট্টগ্রাম','খুলনা'],0],['বাংলাদেশের জাতীয় ফুল কোনটি?',['গোলাপ','শাপলা','পদ্ম'],1],
+['সূর্য কোন দিকে ওঠে?',['পশ্চিম','উত্তর','পূর্ব'],2],['এক বছরে কত মাস?',['১০','১২','১৪'],1],['পানির রাসায়নিক সংকেত কী?',['H2O','CO2','O2'],0]],i=0,n=0;
+function show(){o.innerHTML='';if(i>=Q.length){q.textContent='শেষ! তুমি '+n+'/'+Q.length+' পেয়েছো';s.textContent='';add('আবার খেলো',function(){i=0;n=0;show()});return}
+s.textContent='প্রশ্ন '+(i+1)+'/'+Q.length+' | স্কোর '+n;q.textContent=Q[i][0];Q[i][1].forEach(function(a,k){add(a,function(){if(k===Q[i][2])n++;i++;show()})})}
+function add(t,f){var b=document.createElement('button');b.textContent=t;b.style.display='block';b.style.width='90%';b.style.margin='8px auto';b.onclick=f;o.appendChild(b)}
+show()</script>"""
             "calc" -> """<h3>ক্যালকুলেটর</h3><input id='d' readonly style='font-size:28px;width:90%'><div id='k'></div>
 <script>'789/456*123-0.=+C'.split('').forEach(function(x,i){var b=document.createElement('button');b.textContent=x;
 b.onclick=function(){if(x==='C')d.value='';else if(x==='='){try{d.value=String(Function('return '+d.value)())}catch(e){d.value='ভুল'}}else d.value+=x};
@@ -3540,10 +3580,34 @@ x.clearRect(0,0,300,300);x.fillStyle='red';x.fillRect(f[0]*20,f[1]*20,19,19);x.f
         }
     )
 
+    private val fence = Regex("```[ \\t]*html[^\\n]*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+
+    private fun document(text: String): IntRange? {
+        val start = text.indexOf("<!DOCTYPE", ignoreCase = true).takeIf { it >= 0 } ?: text.indexOf("<html", ignoreCase = true)
+        val end = text.lastIndexOf("</html>", ignoreCase = true)
+        return if (start >= 0 && end > start) start until end + 7 else null
+    }
+
+    /** উত্তর থেকে চালানোর মতো HTML বের করে; ```html ব্লকে শুধু অংশবিশেষ থাকলে পুরো পেজে মুড়ে দেয় */
     fun extract(answer: String): String? {
-        val start = answer.indexOf("<!DOCTYPE", ignoreCase = true).takeIf { it >= 0 } ?: answer.indexOf("<html", ignoreCase = true)
-        val end = answer.lastIndexOf("</html>", ignoreCase = true)
-        return if (start >= 0 && end > start) answer.substring(start, end + 7) else null
+        val block = fence.find(answer)?.groupValues?.get(1)?.trim()
+        if (!block.isNullOrEmpty()) {
+            document(block)?.let { if (block.contains("<html", ignoreCase = true)) return block.substring(it) }
+            val body = block.replace(Regex("<!DOCTYPE[^>]*>", RegexOption.IGNORE_CASE), "")
+            if (body.contains("<html", ignoreCase = true)) return null
+            return "<!DOCTYPE html><html><head><meta charset='utf-8'>" +
+                "<meta name='viewport' content='width=device-width,initial-scale=1'></head><body>" + body + "</body></html>"
+        }
+        val whole = document(answer)?.let { answer.substring(it) } ?: return null
+        return if (whole.contains("<html", ignoreCase = true)) whole
+        else whole.replaceFirst(Regex("<!DOCTYPE[^>]*>", RegexOption.IGNORE_CASE), "$0<html>")
+    }
+
+    /** ট্রান্সক্রিপ্টে দেখানোর জন্য কোড বাদ দেওয়া লেখা */
+    fun withoutCode(answer: String): String {
+        var text = fence.replace(answer, "")
+        document(text)?.let { text = text.removeRange(it) }
+        return text.trim().ifEmpty { "কোড তৈরি হয়েছে, নিচের বোতামে চাপো।" }
     }
 
     fun offlineWeather(): String {

@@ -649,7 +649,7 @@ class VoiceService : Service() {
     private fun deliver(reply: Reply, g: Int, toast: Boolean = true) {
         if (!alive) return
         face(reply.emotion.emoji)
-        if (toast) Toast.makeText(this, reply.text, Toast.LENGTH_LONG).show()
+        if (toast) Toast.makeText(this, if (HtmlApps.extract(reply.text) != null) HtmlApps.withoutCode(reply.text) else reply.text, Toast.LENGTH_LONG).show()
         voice.speak(reply) {
             if (g != gen || !alive) return@speak
             when (reply.next) {

@@ -1,6 +1,16 @@
 package com.example.kothaai
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.heightIn
@@ -301,7 +311,19 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     DisposableEffect(Unit) { onDispose { voice.shutdown() } }
 
     var tab by rememberSaveable { mutableStateOf(0) }
-    LaunchedEffect(UiState.openStudio) { if (UiState.openStudio) tab = 0 }
+    var studioOpen by rememberSaveable { mutableStateOf(false) }
+    var builderOpen by rememberSaveable { mutableStateOf(false) }
+    val studioChat = remember { ChatSession() }
+    val gameChat = remember { ChatSession() }
+    val chatScope = rememberCoroutineScope()
+    LaunchedEffect(UiState.openStudio) {
+        if (UiState.openStudio) {
+            tab = 0
+            builderOpen = false
+            studioOpen = true
+            UiState.openStudio = false
+        }
+    }
 
     val permissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -548,7 +570,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                     if (tab == 0) {
                         LiveChips(pal)
                         QuickChips(prefs)
-                        AiStudio(onSpeak = { voice.speak(Reply(it)) })
+                        OutlinedButton(onClick = { studioOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("🎨 AI স্টুডিও") }
                         TranscriptBox(pal, onMute = { voice.stop() })
                         if (UiState.showNews) NewsDialog(onSpeak = { voice.speak(Reply(it)) })
                     }
@@ -598,7 +620,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                             },
                             onAskMic = { permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }
                         )
-                        1 -> GamingTab(pal, prefs, onSend = { ask(it) }, onChanged = onChanged)
+                        1 -> GamingTab(pal, prefs, onSend = { ask(it) }, onChanged = onChanged, onBuildGame = { builderOpen = true })
                         2 -> MemoriesTab(pal, prefs, memories, onChanged)
                         3 -> {
                             LockTab(pal, prefs, locks, onChanged)
@@ -621,6 +643,12 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                     }
                 }
             }
+        }
+        if (studioOpen) {
+            AiStudioChat(pal, studioChat, chatScope, onSpeak = { voice.speak(Reply(it)) }, onClose = { studioOpen = false })
+        }
+        if (builderOpen) {
+            GameBuilderChat(pal, gameChat, commands, onSpeak = { voice.speak(Reply(it)) }, onClose = { builderOpen = false })
         }
         // সংবেদনশীল কাজের আগে Allow / Deny (মুখে "হ্যাঁ"/"না" বললেও একই কাজ হয়)
         val confirmReq = UiState.confirm
@@ -989,6 +1017,7 @@ private fun TranscriptPanel(pal: Pal) {
             }
             val scroll = rememberScrollState()
             val lines = UiState.transcript
+            val latestGame = lines.lastOrNull { it.html != null }
             LaunchedEffect(lines.size, UiState.reply) { scroll.animateScrollTo(scroll.maxValue) }
             Column(
                 Modifier
@@ -1018,16 +1047,16 @@ private fun TranscriptPanel(pal: Pal) {
                                 },
                                 fontSize = 14.sp
                             )
-                            if (!line.you) HtmlPreviewButton(line.text)
+                            if (line !== latestGame) line.html?.let { PlayGameButton(it) }
                             if (!line.you && line.text.isNotBlank()) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     TextButton(onClick = {
                                         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kotha AI", line.text))
+                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kotha AI", line.html ?: line.text))
                                         Toast.makeText(context, "উত্তর কপি হয়েছে", Toast.LENGTH_SHORT).show()
                                     }) { Text("📋 কপি", fontSize = 10.sp) }
                                     TextButton(onClick = {
-                                        val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, line.text) }
+                                        val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, line.html ?: line.text) }
                                         context.startActivity(Intent.createChooser(share, "উত্তর শেয়ার করো"))
                                     }) { Text("↗ শেয়ার", fontSize = 10.sp) }
                                 }
@@ -1035,6 +1064,9 @@ private fun TranscriptPanel(pal: Pal) {
                         }
                     }
                 }
+            }
+            if (latestGame != null && latestGame !== UiState.chat.lastOrNull { !it.you }) {
+                latestGame.html?.let { PlayGameButton(it) }
             }
         }
     }
@@ -1261,16 +1293,16 @@ private fun ChatDialog(pal: Pal, onClose: () -> Unit) {
                             },
                             fontSize = 14.sp
                         )
-                        if (!line.you) HtmlPreviewButton(line.text)
+                        line.html?.let { PlayGameButton(it) }
                         if (!line.you && line.text.isNotBlank()) {
                             Row {
                                 TextButton(onClick = {
                                     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kotha AI", line.text))
+                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kotha AI", line.html ?: line.text))
                                     Toast.makeText(context, "উত্তর কপি হয়েছে", Toast.LENGTH_SHORT).show()
                                 }) { Text("📋 কপি", fontSize = 10.sp) }
                                 TextButton(onClick = {
-                                    val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, line.text) }
+                                    val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, line.html ?: line.text) }
                                     context.startActivity(Intent.createChooser(share, "উত্তর শেয়ার করো"))
                                 }) { Text("↗ শেয়ার", fontSize = 10.sp) }
                             }
@@ -1971,7 +2003,7 @@ private fun Stepper(pal: Pal, label: String, value: Int, delta: Int, onChange: (
 // ---------------- সেটিংস ----------------
 
 @Composable
-private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChanged: () -> Unit) {
+private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChanged: () -> Unit, onBuildGame: () -> Unit) {
     var board by remember { mutableStateOf(List(9) { "" }) }
     var boardMessage by remember { mutableStateOf("তুমি X, কথা AI O। ঘর বেছে নাও!") }
     var difficulty by rememberSaveable { mutableStateOf(prefs.ticTacToeDifficulty) }
@@ -2014,6 +2046,10 @@ private fun GamingTab(pal: Pal, prefs: Prefs, onSend: (String) -> Unit, onChange
         return winningMove("O") ?: winningMove("X") ?: listOf(4, 0, 2, 6, 8, 1, 3, 5, 7).filter { b[it].isEmpty() }.randomOrNull()
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Section(pal, "🛠️ AI GAME BUILDER") {
+            Text("যে গেম চাও লিখে বা বলে দাও, বানিয়ে দেবো।", color = pal.sub)
+            Button(onClick = onBuildGame, modifier = Modifier.fillMaxWidth()) { Text("🎮 গেম বানান (AI Game Builder)") }
+        }
         Section(pal, "🎮 NEON GAMING MODE") {
             Text(if (UiState.gamingMode) "গেমিং মোড চালু — ব্যাকগ্রাউন্ড উত্তর সংক্ষিপ্ত থাকবে" else "গেমিং মোড বন্ধ", color = pal.sub)
             Button(onClick = { onSend(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো") }, modifier = Modifier.fillMaxWidth()) { Text(if (UiState.gamingMode) "গেমিং মোড বন্ধ" else "গেমিং মোড চালু") }
@@ -2621,7 +2657,8 @@ private fun LiveChips(pal: Pal) {
 private fun TranscriptBox(pal: Pal, onMute: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val you = UiState.chat.lastOrNull { it.you }?.text ?: "…"
-    val kotha = UiState.chat.lastOrNull { !it.you }?.text ?: "…"
+    val last = UiState.chat.lastOrNull { !it.you }
+    val kotha = last?.text ?: "…"
     Column(
         Modifier.fillMaxWidth()
             .background(pal.card, RoundedCornerShape(18.dp))
@@ -2632,16 +2669,16 @@ private fun TranscriptBox(pal: Pal, onMute: () -> Unit) {
         Text("TRANSCRIPT", color = pal.cyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
         Text("তুমি: ${you}", color = pal.text, fontSize = 13.sp, maxLines = 3)
         Text("কথা AI: ${kotha}", color = pal.text, fontSize = 14.sp, maxLines = 6)
-        HtmlPreviewButton(kotha)
+        last?.html?.let { PlayGameButton(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = {
                 val board = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                board.setPrimaryClip(android.content.ClipData.newPlainText("kotha", kotha))
+                board.setPrimaryClip(android.content.ClipData.newPlainText("kotha", last?.html ?: kotha))
             }) { Text("কপি") }
             TextButton(onClick = {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND)
                     .setType("text/plain")
-                    .putExtra(android.content.Intent.EXTRA_TEXT, kotha)
+                    .putExtra(android.content.Intent.EXTRA_TEXT, last?.html ?: kotha)
                 context.startActivity(android.content.Intent.createChooser(send, "শেয়ার"))
             }) { Text("শেয়ার") }
             TextButton(onClick = {
@@ -2685,36 +2722,6 @@ private fun NewsDialog(onSpeak: (String) -> Unit) {
             }
         }
     )
-}
-
-@Composable
-private fun HtmlPreviewButton(text: String) {
-    val html = HtmlApps.extract(text) ?: return
-    var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("▶ Play / Preview") }
-    if (!open) return
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = { open = false },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(Modifier.fillMaxSize().background(Color.Black)) {
-            TextButton(onClick = { open = false }) { Text("✖ বন্ধ") }
-            androidx.compose.ui.viewinterop.AndroidView(
-                factory = { context ->
-                    android.webkit.WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        settings.blockNetworkLoads = true
-                        loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-                    }
-                },
-                onRelease = { it.destroy() },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-    }
 }
 
 private fun loadPhoto(context: android.content.Context, uri: android.net.Uri): android.graphics.Bitmap? {
@@ -2834,31 +2841,449 @@ private fun shareMedia(context: android.content.Context, uri: android.net.Uri, t
     context.startActivity(android.content.Intent.createChooser(send, "শেয়ার"))
 }
 
+// ---------------- HTML গেম: জ্বলজ্বলে প্লে বোতাম আর ফুল-স্ক্রিন WebView ----------------
+
 @Composable
-private fun AiStudio(onSpeak: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    LaunchedEffect(UiState.openStudio) {
-        if (UiState.openStudio) {
-            open = true
-            UiState.openStudio = false
+private fun PlayGameButton(html: String) {
+    var open by remember(html) { mutableStateOf(false) }
+    val pulse = rememberInfiniteTransition()
+    val glow by pulse.animateFloat(
+        initialValue = 0.2f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse)
+    )
+    val shape = RoundedCornerShape(30.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .border(3.dp, Color(0xFF00E5FF).copy(alpha = glow), shape)
+            .padding(5.dp)
+            .clip(shape)
+            .background(Brush.horizontalGradient(listOf(Color(0xFF7C4DFF), Color(0xFFFF2E93))))
+            .clickable { open = true }
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("🎮 গেমটি খেলুন (Play Game)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+    if (open) GameDialog(html) { open = false }
+}
+
+@Composable
+private fun GameDialog(html: String, onClose: () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(Modifier.fillMaxSize().background(Color.Black)) {
+            TextButton(onClick = onClose) { Text("✖ বন্ধ করুন", color = Color.White, fontSize = 16.sp) }
+            AndroidView(
+                factory = { context ->
+                    android.webkit.WebView(context).apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.blockNetworkLoads = true
+                        // গেম থেকে অন্য পাতায় যাওয়া বন্ধ
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: android.webkit.WebView,
+                                request: android.webkit.WebResourceRequest
+                            ): Boolean = true
+                        }
+                        // গেমের alert()/confirm() দেখানোর জন্য
+                        webChromeClient = android.webkit.WebChromeClient()
+                        // নিজস্ব ঠিকানা না দিলে localStorage (হাই-স্কোর) গেম ভেঙে দেয়
+                        loadDataWithBaseURL("https://game.kotha.invalid/", html, "text/html", "UTF-8", null)
+                    }
+                },
+                onRelease = { it.destroy() },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
         }
     }
-    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("🎨 AI স্টুডিও") }
-    if (!open) return
+}
 
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var photo by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var edited by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var video by remember { mutableStateOf<android.net.Uri?>(null) }
-    var prompt by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("ছবি বা ভিডিও বেছে নিন") }
-    var aiText by remember { mutableStateOf("") }
+// ---------------- Gemini-ধাঁচের চ্যাট (স্টুডিও আর গেম বিল্ডার) ----------------
+
+private val ChatBg = Color(0xFF0E0F13)
+private val ChatSurface = Color(0xFF1E1F26)
+
+/** ভিডিওর প্রিভিউ ইফেক্ট (ভিডিও ফাইল বদলায় না) */
+private data class VideoLook(val tint: Long = 0L, val gray: Boolean = false, val caption: String = "")
+
+private data class ChatMsg(
+    val id: Long,
+    val you: Boolean,
+    val text: String,
+    val before: android.graphics.Bitmap? = null,
+    val photo: android.graphics.Bitmap? = null,
+    val video: Uri? = null,
+    val look: VideoLook = VideoLook(),
+    val html: String? = null,
+    val spoken: Boolean = false // AI-এর লম্বা উত্তর: শোনাও/কপি বোতাম
+)
+
+/** এক চ্যাটের অবস্থা; স্ক্রিন বন্ধ করে আবার খুললেও থাকে */
+private class ChatSession {
+    val messages = mutableStateListOf<ChatMsg>()
+    var draft by mutableStateOf("")
+    var busy by mutableStateOf(false)
+    var pendingPhoto by mutableStateOf<android.graphics.Bitmap?>(null)
+    var pendingVideo by mutableStateOf<Uri?>(null)
+    var original by mutableStateOf<android.graphics.Bitmap?>(null)
+    var current by mutableStateOf<android.graphics.Bitmap?>(null)
+    var video by mutableStateOf<Uri?>(null)
+    var look by mutableStateOf(VideoLook())
+    var activeVideo by mutableStateOf(0L)
+    var lastHtml: String? = null
+    private var lastId = 0L
+
+    fun say(
+        you: Boolean,
+        text: String,
+        before: android.graphics.Bitmap? = null,
+        photo: android.graphics.Bitmap? = null,
+        video: Uri? = null,
+        look: VideoLook = VideoLook(),
+        html: String? = null,
+        spoken: Boolean = false
+    ) {
+        lastId += 1
+        messages.add(ChatMsg(lastId, you, text, before, photo, video, look, html, spoken))
+        if (video != null && !you) activeVideo = lastId
+        // মেমোরি বাঁচাতে শুধু শেষ ৮টা ছবিওয়ালা মেসেজে ছবি থাকে
+        val withPhoto = messages.indices.filter { messages[it].photo != null }
+        withPhoto.dropLast(8).forEach { i ->
+            messages[i] = messages[i].copy(before = null, photo = null, text = "পুরোনো ছবি সরানো হয়েছে")
+        }
+    }
+
+    fun clear() {
+        messages.clear()
+        draft = ""
+        pendingPhoto = null
+        pendingVideo = null
+        original = null
+        current = null
+        video = null
+        look = VideoLook()
+        lastHtml = null
+    }
+}
+
+@Composable
+private fun RoundIcon(glyph: String, color: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(if (enabled) color else color.copy(alpha = 0.35f))
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(glyph, fontSize = 18.sp, color = Color.White)
+    }
+}
+
+@Composable
+private fun ChatChip(label: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Text(
+        label,
+        Modifier
+            .clip(shape)
+            .background(ChatSurface)
+            .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        fontSize = 13.sp,
+        color = Color.White
+    )
+}
+
+@Composable
+private fun GeminiChat(
+    pal: Pal,
+    title: String,
+    session: ChatSession,
+    greeting: String,
+    hint: String,
+    busyText: String,
+    starters: List<Pair<String, () -> Unit>>,
+    onClose: () -> Unit,
+    onSend: () -> Unit,
+    attach: @Composable () -> Unit,
+    aboveInput: @Composable () -> Unit,
+    message: @Composable (ChatMsg) -> Unit
+) {
+    val context = LocalContext.current
+    BackHandler { onClose() }
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val words = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+        words?.firstOrNull()?.let { session.draft = it }
+    }
+    val list = rememberLazyListState()
+    LaunchedEffect(session.messages.size, session.busy) {
+        val count = session.messages.size + if (session.busy) 1 else 0
+        if (count > 0) list.animateScrollToItem(count - 1)
+    }
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = pal.pink, onPrimary = Color.White, secondary = pal.cyan,
+            background = ChatBg, onBackground = Color.White, surface = ChatSurface, onSurface = Color.White
+        )
+    ) {
+        // pointerInput: পেছনের ড্যাশবোর্ডে যেন চাপ না পড়ে
+        Surface(
+            color = ChatBg,
+            contentColor = Color.White,
+            modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onClose) { Text("✖ বন্ধ", color = Color.White) }
+                    Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center)
+                    TextButton(onClick = { session.clear() }, enabled = !session.busy) { Text("＋ নতুন", color = pal.cyan) }
+                }
+                if (session.messages.isEmpty() && !session.busy) {
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                    ) {
+                        Text("✨", fontSize = 34.sp)
+                        Text(greeting, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        starters.forEach { (label, action) -> ChatChip(label, action) }
+                    }
+                } else {
+                    LazyColumn(
+                        state = list,
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(session.messages, key = { it.id }) { item -> message(item) }
+                        if (session.busy) {
+                            item {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), color = pal.cyan, strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(busyText, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                aboveInput()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .background(ChatSurface, RoundedCornerShape(30.dp))
+                        .padding(6.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    attach()
+                    BasicTextField(
+                        value = session.draft,
+                        onValueChange = { session.draft = it },
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 11.dp),
+                        textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                        cursorBrush = SolidColor(pal.cyan),
+                        maxLines = 4,
+                        decorationBox = { field ->
+                            Box {
+                                if (session.draft.isEmpty()) Text(hint, color = Color.White.copy(alpha = 0.5f), fontSize = 14.sp)
+                                field()
+                            }
+                        }
+                    )
+                    RoundIcon("🎤", ChatBg) {
+                        try {
+                            speech.launch(
+                                Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+                            )
+                        } catch (e: ActivityNotFoundException) {
+                            toast(context, "এই ফোনে ভয়েস টাইপিং পাওয়া গেল না")
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    RoundIcon("➤", pal.pink, enabled = !session.busy, onClick = onSend)
+                }
+            }
+        }
+    }
+}
+
+/** কার কথা অনুযায়ী বাবল: ব্যবহারকারী ডানে, কথা AI বাঁয়ে */
+@Composable
+private fun ChatBubble(msg: ChatMsg, content: @Composable ColumnScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.you) Arrangement.End else Arrangement.Start) {
+        Column(
+            if (msg.you) Modifier.fillMaxWidth(0.82f).background(ChatSurface, RoundedCornerShape(20.dp)).padding(12.dp)
+            else Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content
+        )
+    }
+}
+
+// ---------------- AI স্টুডিও চ্যাট ----------------
+
+/** মুখে বলা "লেখা ঈদ মোবারক" বা "ঈদ মোবারক লেখো"-কে "লেখা: ঈদ মোবারক" বানায় */
+private fun studioCommand(words: String): String {
+    val text = words.trim()
+    if (hasCaption(text) || BanglaBrain.has(text, "লেখা পড়", "আইডিয়া", "ক্যাপশন")) return text
+    Regex("^(?:লেখা|লেখো|লিখো)\\s+(.+)$").find(text)?.let { return "লেখা: ${it.groupValues[1]}" }
+    Regex("^(.+?)\\s+(?:লেখো|লিখো|লিখে দাও)$").find(text)?.let { return "লেখা: ${it.groupValues[1]}" }
+    return text
+}
+
+private val captionPattern = Regex("(?:লেখা|ক্যাপশন|caption|text)\\s*:\\s*(.+)", RegexOption.IGNORE_CASE)
+
+private fun hasCaption(text: String): Boolean = captionPattern.containsMatchIn(text)
+
+private fun isUndo(text: String): Boolean =
+    !hasCaption(text) && text.length < 30 && BanglaBrain.has(text, "আসল", "রিসেট", "reset", "আগের মতো")
+
+/** ক্রপের অনুপাত থাকলে আগে কেটে তারপর বাকি এডিট; কিছুই না বুঝলে null */
+private fun applyPhoto(source: android.graphics.Bitmap, command: String): android.graphics.Bitmap? {
+    val ratio = when {
+        "9:16" in command -> 9 to 16
+        "16:9" in command -> 16 to 9
+        "1:1" in command -> 1 to 1
+        else -> null
+    }
+    val base = if (ratio == null) source else cropRatio(source, ratio.first, ratio.second)
+    return editPhoto(base, command) ?: if (ratio == null) null else base
+}
+
+/** নতুন ভিডিও ইফেক্ট; কিছু না বুঝলে null */
+private fun videoLook(old: VideoLook, command: String): VideoLook? {
+    var look = old
+    var changed = false
+    val caption = captionPattern.find(command)?.groupValues?.get(1)?.trim()
+    val words = captionPattern.replace(command, "")
+    val tint = when {
+        BanglaBrain.has(words, "ভিন্টেজ", "সেপিয়া", "vintage", "sepia") -> 0x55A0702AL
+        BanglaBrain.has(words, "উষ্ণ", "warm") -> 0x40FF8A00L
+        BanglaBrain.has(words, "কুল", "শীতল", "cool") -> 0x40007BFFL
+        BanglaBrain.has(words, "অন্ধকার", "dark") -> 0x66000000L
+        BanglaBrain.has(words, "উজ্জ্বল", "bright") -> 0x30FFFFFFL
+        else -> null
+    }
+    if (tint != null) {
+        look = look.copy(tint = tint)
+        changed = true
+    }
+    if (BanglaBrain.has(words, "সাদা-কালো", "সাদা কালো", "grayscale", "black and white")) {
+        look = look.copy(gray = true)
+        changed = true
+    }
+    if (caption != null) {
+        look = look.copy(caption = caption)
+        changed = true
+    }
+    return if (changed) look else null
+}
+
+private fun saveVideo(context: Context, source: Uri): Uri? {
+    if (Build.VERSION.SDK_INT < 29) return null
+    val resolver = context.contentResolver
+    var target: Uri? = null
+    return try {
+        val values = android.content.ContentValues()
+        values.put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, "kotha_${System.currentTimeMillis()}")
+        values.put(android.provider.MediaStore.Video.Media.MIME_TYPE, resolver.getType(source) ?: "video/mp4")
+        values.put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, "Movies/KothaAI")
+        target = resolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+        val output = target?.let { resolver.openOutputStream(it) }
+        val input = resolver.openInputStream(source)
+        if (input == null || output == null) throw java.io.IOException("open failed")
+        input.use { from -> output.use { to -> from.copyTo(to) } }
+        target
+    } catch (e: Exception) {
+        target?.let { resolver.delete(it, null, null) }
+        null
+    }
+}
+
+@Composable
+private fun VideoPreview(uri: Uri, look: VideoLook, active: Boolean, onActivate: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    if (!active) {
+        Box(
+            Modifier.fillMaxWidth().height(80.dp).clip(shape).background(Color(0xFF2A2B33)).clickable { onActivate() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("▶ ভিডিও দেখুন", color = Color.White)
+        }
+        return
+    }
+    Box(Modifier.fillMaxWidth().height(260.dp)) {
+        androidx.compose.runtime.key(uri, look.gray) {
+            if (look.gray) GrayVideo(uri) else
+                AndroidView(
+                    factory = { ctx ->
+                        android.widget.VideoView(ctx).apply {
+                            val controls = android.widget.MediaController(ctx)
+                            controls.setAnchorView(this)
+                            setMediaController(controls)
+                            setVideoURI(uri)
+                            start()
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+        }
+        Box(Modifier.fillMaxSize().background(Color(look.tint)))
+        if (look.caption.isNotEmpty()) {
+            Text(
+                look.caption,
+                Modifier.align(Alignment.TopCenter).background(Color(0x99000000)).padding(8.dp),
+                color = Color.White, fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, onSpeak: (String) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var attachMenu by remember { mutableStateOf(false) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            if (context.contentResolver.getType(uri)?.startsWith("video") == true) {
+                session.pendingPhoto = null
+                session.pendingVideo = uri
+            } else {
+                session.busy = true
+                scope.launch {
+                    val bitmap = withContext(Dispatchers.IO) { runCatching { loadPhoto(context, uri) }.getOrNull() }
+                    session.busy = false
+                    if (bitmap == null) {
+                        session.say(false, "ছবিটি খোলা গেল না। আরেকটা দিন।")
+                    } else {
+                        session.pendingVideo = null
+                        session.pendingPhoto = bitmap
+                    }
+                }
+            }
+        }
+    }
 
     fun askPhoto(bitmap: android.graphics.Bitmap, question: String, offline: String) {
-        status = "AI দেখছে…"
+        session.busy = true
         scope.launch {
-            aiText = withContext(Dispatchers.IO) {
+            val answer = withContext(Dispatchers.IO) {
                 val prefs = Prefs(context.applicationContext)
                 if (prefs.apiKey.isEmpty() || !PhoneTools.isOnline(context.applicationContext)) {
                     offline
@@ -2872,185 +3297,262 @@ private fun AiStudio(onSpeak: (String) -> Unit) {
                     ).text
                 }
             }
-            status = "হয়ে গেছে"
+            session.busy = false
+            session.say(false, answer, spoken = true)
         }
     }
 
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            edited = null
-            aiText = ""
-            prompt = ""
-            if (context.contentResolver.getType(uri)?.startsWith("video") == true) {
-                photo = null
-                video = uri
-                status = "ভিডিও দেখা ও শেয়ার করা যায়; ভিডিও এডিট এখনও নেই"
-            } else {
-                video = null
-                photo = loadPhoto(context, uri)
-                status = if (photo == null) "ছবিটি খোলা গেল না" else "কী বদলাবেন লিখুন"
+    fun photoReply(words: String, source: android.graphics.Bitmap) {
+        val command = studioCommand(words)
+        when {
+            command.isEmpty() ->
+                session.say(false, "ছবি পেয়েছি। কী করব বলুন, বা নিচের স্টাইল থেকে বেছে নিন।")
+            isUndo(command) -> {
+                val first = session.original ?: source
+                session.current = first
+                session.say(false, "আসল ছবিতে ফিরে গেলাম।", photo = first)
+            }
+            !hasCaption(command) && BanglaBrain.has(command, "লেখা পড়", "লেখাগুলো পড়", "ocr") ->
+                askPhoto(
+                    source,
+                    "ছবিতে যে লেখা আছে শুধু সেটুকু হুবহু তুলে দাও। লেখা না থাকলে তা বলো।",
+                    "লেখা পড়তে ইন্টারনেট আর সেটিংসে API key লাগবে।"
+                )
+            !hasCaption(command) && BanglaBrain.has(command, "আইডিয়া", "ক্যাপশন", "আরও সাজাও", "হ্যাশট্যাগ") ->
+                askPhoto(
+                    source,
+                    "এই ছবির জন্য ৩টি এডিট আইডিয়া, ৩টি সোশ্যাল ক্যাপশন আর কিছু হ্যাশট্যাগ দাও।",
+                    "অফলাইন টিপস: উজ্জ্বল আর কনট্রাস্ট একটু বাড়িয়ে দেখুন। ক্যাপশন: সুন্দর একটি মুহূর্ত। #স্মৃতি #বাংলাদেশ"
+                )
+            else -> {
+                session.busy = true
+                scope.launch {
+                    val result = withContext(Dispatchers.Default) { runCatching { applyPhoto(source, command) }.getOrNull() }
+                    session.busy = false
+                    if (result == null) {
+                        session.say(false, "নির্দেশটি বুঝিনি। বলতে পারেন: সাদা-কালো, ভিন্টেজ, উজ্জ্বল, কনট্রাস্ট, উষ্ণ, কুল, ঝাপসা, ঘোরাও, ক্রপ, অথবা লেখা: ঈদ মোবারক")
+                    } else {
+                        session.current = result
+                        session.say(false, "হয়ে গেছে।", before = source, photo = result)
+                    }
+                }
             }
         }
     }
-    val speech = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val words = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
-        words?.firstOrNull()?.let { prompt = it }
+
+    fun videoReply(words: String, uri: Uri) {
+        val command = studioCommand(words)
+        val note = "ভিডিওতে ইফেক্ট শুধু প্রিভিউ: সেভ বা শেয়ার করলে আসল ভিডিওটাই যাবে।"
+        val next = if (command.isEmpty() || isUndo(command)) VideoLook() else videoLook(session.look, command)
+        if (next == null) {
+            session.say(false, "ভিডিওতে প্রিভিউ করা যায়: সাদা-কালো, ভিন্টেজ, উষ্ণ, কুল, অন্ধকার, উজ্জ্বল আর লেখা: আমার ভিডিও")
+        } else {
+            session.look = next
+            session.say(false, note, video = uri, look = next)
+        }
     }
 
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = { open = false },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TextButton(onClick = { open = false }) { Text("✖ বন্ধ") }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { picker.launch("image/*") }) { Text("🖼 ছবি") }
-                    OutlinedButton(onClick = { picker.launch("video/*") }) { Text("🎬 ভিডিও") }
+    fun send(text: String) {
+        if (session.busy) return
+        val words = text.trim()
+        val newPhoto = session.pendingPhoto
+        val newVideo = session.pendingVideo
+        if (words.isEmpty() && newPhoto == null && newVideo == null) return
+        if (newPhoto != null) {
+            session.original = newPhoto
+            session.current = newPhoto
+            session.video = null
+            session.pendingPhoto = null
+        }
+        if (newVideo != null) {
+            session.video = newVideo
+            session.look = VideoLook()
+            session.original = null
+            session.current = null
+            session.pendingVideo = null
+        }
+        session.say(true, words, photo = newPhoto, video = newVideo)
+        val clip = session.video
+        val picture = session.current
+        when {
+            clip != null -> videoReply(words, clip)
+            picture != null -> photoReply(words, picture)
+            else -> session.say(false, "আগে + চেপে একটা ছবি বা ভিডিও দিন।")
+        }
+    }
+
+    GeminiChat(
+        pal = pal,
+        title = "🎨 AI স্টুডিও",
+        session = session,
+        greeting = "হাই! আজকে কী তৈরি করব?",
+        hint = "ছবি বা ভিডিও দিয়ে বলুন কী করতে হবে...",
+        busyText = "কাজ করছি…",
+        starters = listOf(
+            "🖼 ছবি এডিট" to { picker.launch("image/*") },
+            "🎬 ভিডিও এডিট" to { picker.launch("video/*") },
+            "✨ স্টাইল বদলাও" to {
+                session.say(false, "একটা ছবি দিন, তারপর নিচের স্টাইল থেকে বেছে নিন।")
+                picker.launch("image/*")
+            }
+        ),
+        onClose = onClose,
+        onSend = {
+            if (!session.busy) {
+                val text = session.draft
+                session.draft = ""
+                send(text)
+            }
+        },
+        attach = {
+            Box {
+                RoundIcon("+", ChatBg) { attachMenu = true }
+                DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                    DropdownMenuItem(text = { Text("🖼 ছবি") }, onClick = { attachMenu = false; picker.launch("image/*") })
+                    DropdownMenuItem(text = { Text("🎬 ভিডিও") }, onClick = { attachMenu = false; picker.launch("video/*") })
                 }
-                Text(status)
-                photo?.let {
-                    Text("আগে")
-                    androidx.compose.foundation.Image(it.asImageBitmap(), "আগে", Modifier.fillMaxWidth().heightIn(max = 260.dp))
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { text -> prompt = text },
-                        label = { Text("যেমন: ভিন্টেজ, উজ্জ্বল, লেখা: ঈদ মোবারক") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        listOf("ভিন্টেজ", "সাদা-কালো", "উজ্জ্বল", "কনট্রাস্ট", "উষ্ণ", "কুল").forEach { chip ->
-                            TextButton(onClick = {
-                                prompt = if (prompt.isBlank()) chip else "${chip}, ${prompt}"
-                            }) { Text(chip) }
-                        }
+            }
+        },
+        aboveInput = {
+            val waitingPhoto = session.pendingPhoto
+            if (waitingPhoto != null || session.pendingVideo != null) {
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (waitingPhoto != null) {
+                        androidx.compose.foundation.Image(waitingPhoto.asImageBitmap(), "যোগ করা ছবি", Modifier.size(56.dp))
+                    } else {
+                        Text("🎬 ভিডিও যোগ হয়েছে", fontSize = 13.sp)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            try {
-                                speech.launch(
-                                    android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
-                                )
-                            } catch (e: android.content.ActivityNotFoundException) {
-                                status = "এই ফোনে ভয়েস টাইপিং পাওয়া গেল না"
-                            }
-                        }) { Text("🎤 বলুন") }
-                        OutlinedButton(onClick = {
-                            scope.launch {
-                                val result = withContext(Dispatchers.Default) { editPhoto(it, prompt) }
-                                edited = result
-                                status = if (result == null) "নির্দেশটি বুঝিনি" else "এডিট হয়েছে"
-                            }
-                        }) { Text("✨ এডিট করুন") }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        listOf(
-                            Triple("1:1 (প্রোফাইল)", 1, 1),
-                            Triple("9:16 (রিলস/স্টোরি)", 9, 16),
-                            Triple("16:9 (ইউটিউব)", 16, 9)
-                        ).forEach { (label, w, h) ->
-                            TextButton(onClick = {
-                                edited = cropRatio(edited ?: it, w, h)
-                                status = "ক্রপ হয়েছে"
-                            }) { Text(label) }
-                        }
-                    }
-                    OutlinedButton(onClick = {
-                        askPhoto(
-                            it,
-                            "এই ছবির জন্য ৩টি এডিট আইডিয়া, ৩টি সোশ্যাল ক্যাপশন আর কিছু হ্যাশট্যাগ দাও।",
-                            "অফলাইন টিপস: উজ্জ্বল আর কনট্রাস্ট একটু বাড়িয়ে দেখুন। ক্যাপশন: সুন্দর একটি মুহূর্ত। #স্মৃতি #বাংলাদেশ"
-                        )
-                    }) { Text("✨ AI দিয়ে আরও সাজাও") }
-                    OutlinedButton(onClick = {
-                        askPhoto(
-                            it,
-                            "ছবিতে যে লেখা আছে শুধু সেটুকু হুবহু তুলে দাও। লেখা না থাকলে তা বলো।",
-                            "লেখা পড়তে ইন্টারনেট আর সেটিংসে API key লাগবে।"
-                        )
-                    }) { Text("📖 লেখা পড়ো") }
-                    if (aiText.isNotEmpty()) {
-                        Text(aiText)
-                        Row {
-                            TextButton(onClick = { onSpeak(aiText) }) { Text("🔊 শোনাও") }
-                            TextButton(onClick = {
-                                val board = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                board.setPrimaryClip(android.content.ClipData.newPlainText("studio", aiText))
-                            }) { Text("কপি") }
-                        }
-                    }
-                }
-                edited?.let {
-                    Text("পরে")
                     TextButton(onClick = {
-                        edited = null
-                        prompt = ""
-                        status = "আসল ছবিতে ফিরে গেছেন"
-                    }) { Text("↩ Reset") }
-                    androidx.compose.foundation.Image(it.asImageBitmap(), "পরে", Modifier.fillMaxWidth().heightIn(max = 260.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            status = if (savePhoto(context, it) == null) "সেভ করা গেল না (Android 10+ লাগবে)" else "গ্যালারিতে সেভ হয়েছে"
-                        }) { Text("💾 সেভ") }
-                        OutlinedButton(onClick = {
-                            val uri = savePhoto(context, it)
-                            if (uri == null) status = "শেয়ার করা গেল না (Android 10+ লাগবে)" else shareMedia(context, uri, "image/jpeg")
-                        }) { Text("📤 সেভ করে শেয়ার") }
-                    }
+                        session.pendingPhoto = null
+                        session.pendingVideo = null
+                    }) { Text("✕ সরাও") }
                 }
-                video?.let { uri ->
-                    val tint = when {
-                        "ভিন্টেজ" in prompt || "vintage" in prompt -> Color(0x55A0702A)
-                        "উষ্ণ" in prompt || "warm" in prompt -> Color(0x40FF8A00)
-                        "কুল" in prompt || "cool" in prompt -> Color(0x40007BFF)
-                        "অন্ধকার" in prompt || "dark" in prompt -> Color(0x66000000)
-                        else -> Color.Transparent
-                    }
-                    val caption = prompt.substringAfter("লেখা:", "").trim()
-                    var gray by remember(uri) { mutableStateOf(false) }
-                    androidx.compose.runtime.key(uri) {
-                        ToggleRow("⚫⚪ সাদা-কালো প্রিভিউ (ট্যাপে চালু/বিরতি)", false) { gray = it }
-                    }
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(280.dp)) {
-                    androidx.compose.runtime.key(uri, gray) {
-                        if (gray) GrayVideo(uri) else
-                        androidx.compose.ui.viewinterop.AndroidView(
-                            factory = { ctx ->
-                                android.widget.VideoView(ctx).apply {
-                                    val controls = android.widget.MediaController(ctx)
-                                    controls.setAnchorView(this)
-                                    setMediaController(controls)
-                                    setVideoURI(uri)
-                                    start()
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(tint))
-                        if (caption.isNotEmpty()) {
-                            Text(
-                                caption,
-                                Modifier.align(Alignment.TopCenter).background(Color(0x99000000)).padding(8.dp),
-                                color = Color.White, fontWeight = FontWeight.Bold
-                            )
+            }
+            val isVideo = session.pendingVideo != null || (waitingPhoto == null && session.video != null)
+            val isPhoto = waitingPhoto != null || (session.pendingVideo == null && session.current != null)
+            val tools = when {
+                isVideo -> listOf("সাদা-কালো", "ভিন্টেজ", "উষ্ণ", "কুল", "অন্ধকার", "উজ্জ্বল", "আসল ভিডিও")
+                isPhoto -> listOf(
+                    "ভিন্টেজ", "সাদা-কালো", "উজ্জ্বল", "কনট্রাস্ট", "উষ্ণ", "কুল",
+                    "1:1 প্রোফাইল", "9:16 রিলস", "16:9 ইউটিউব", "AI আইডিয়া", "লেখা পড়ো", "আসল ছবি"
+                )
+                else -> emptyList()
+            }
+            if (tools.isNotEmpty()) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    tools.forEach { tool -> ChatChip(tool) { send(tool) } }
+                }
+            }
+        }
+    ) { msg ->
+        ChatBubble(msg) {
+            if (msg.text.isNotEmpty()) Text(msg.text, fontSize = 15.sp)
+            msg.before?.let {
+                Text("আগে", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+                androidx.compose.foundation.Image(it.asImageBitmap(), "আগে", Modifier.fillMaxWidth().heightIn(max = 220.dp))
+                Text("পরে", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+            }
+            msg.photo?.let { picture ->
+                androidx.compose.foundation.Image(picture.asImageBitmap(), "ছবি", Modifier.fillMaxWidth().heightIn(max = 280.dp))
+                if (!msg.you) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ChatChip("💾 সেভ করো") {
+                            scope.launch {
+                                val saved = withContext(Dispatchers.IO) { savePhoto(context, picture) }
+                                toast(context, if (saved == null) "সেভ করা গেল না (Android 10+ লাগবে)" else "গ্যালারিতে সেভ হয়েছে")
+                            }
+                        }
+                        ChatChip("📤 শেয়ার করো") {
+                            scope.launch {
+                                val saved = withContext(Dispatchers.IO) { savePhoto(context, picture) }
+                                if (saved == null) toast(context, "শেয়ার করা গেল না (Android 10+ লাগবে)")
+                                else shareMedia(context, saved, "image/jpeg")
+                            }
                         }
                     }
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { text -> prompt = text },
-                        label = { Text("যেমন: ভিন্টেজ, উষ্ণ, লেখা: আমার ভিডিও") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(onClick = { shareMedia(context, uri, "video/*") }) { Text("📤 ভিডিও শেয়ার") }
+                }
+            }
+            msg.video?.let { uri ->
+                VideoPreview(uri, msg.look, session.activeVideo == msg.id) { session.activeVideo = msg.id }
+                if (!msg.you) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ChatChip("💾 সেভ করো") {
+                            scope.launch {
+                                val saved = withContext(Dispatchers.IO) { saveVideo(context, uri) }
+                                toast(context, if (saved == null) "সেভ করা গেল না (Android 10+ লাগবে)" else "আসল ভিডিও সেভ হয়েছে")
+                            }
+                        }
+                        ChatChip("📤 শেয়ার করো") { shareMedia(context, uri, "video/*") }
+                    }
+                }
+            }
+            if (msg.spoken) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChatChip("🔊 শোনাও") { onSpeak(msg.text) }
+                    ChatChip("📋 কপি") { copyText(context, msg.text) }
+                }
+            }
+        }
+    }
+}
+
+private fun copyText(context: Context, text: String) {
+    val board = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    board.setPrimaryClip(android.content.ClipData.newPlainText("Kotha AI", text))
+    toast(context, "কপি হয়েছে")
+}
+
+// ---------------- AI গেম বিল্ডার চ্যাট ----------------
+
+@Composable
+private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, onSpeak: (String) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+
+    fun send(text: String) {
+        val words = text.trim()
+        if (session.busy || words.isEmpty()) return
+        session.say(true, words)
+        session.busy = true
+        commands.buildGame(words, session.lastHtml) { answer, html ->
+            session.busy = false
+            if (html != null) session.lastHtml = html
+            session.say(false, answer, html = html)
+            onSpeak(answer)
+        }
+    }
+
+    GeminiChat(
+        pal = pal,
+        title = "🎮 গেম বানান",
+        session = session,
+        greeting = "কোন গেম বানাবো, বলো!",
+        hint = "যে গেম চান লিখুন বা বলুন...",
+        busyText = "গেম বানাচ্ছি… দেড় মিনিট পর্যন্ত লাগতে পারে",
+        starters = listOf("সাপ গেম", "কার রেসিং", "কুইজ গেম", "টিক-ট্যাক-টো").map { name -> name to { send("${name} বানাও") } },
+        onClose = onClose,
+        onSend = {
+            if (!session.busy) {
+                val text = session.draft
+                session.draft = ""
+                send(text)
+            }
+        },
+        attach = {},
+        aboveInput = {}
+    ) { msg ->
+        ChatBubble(msg) {
+            Text(msg.text, fontSize = 15.sp)
+            msg.html?.let { code ->
+                PlayGameButton(code)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChatChip("📋 কোড কপি") { copyText(context, code) }
+                    ChatChip("📤 শেয়ার করো") {
+                        val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, code) }
+                        context.startActivity(Intent.createChooser(share, "গেম শেয়ার করো"))
+                    }
                 }
             }
         }

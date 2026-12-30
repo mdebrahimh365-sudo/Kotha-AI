@@ -20,8 +20,8 @@ data class ResearchPanel(val title: String, val summary: String, val items: List
 /** Ask মোডে সংবেদনশীল কাজের আগে Allow/Deny ডায়ালগ */
 data class ConfirmRequest(val title: String, val detail: String)
 
-/** কথোপকথনের এক লাইন: you = ব্যবহারকারী, নইলে কথা AI */
-data class TranscriptLine(val you: Boolean, val text: String)
+/** কথোপকথনের এক লাইন: you = ব্যবহারকারী, নইলে কথা AI। html = উত্তরে থাকা পুরো গেম/পেজ (থাকলে) */
+data class TranscriptLine(val you: Boolean, val text: String, val html: String? = null)
 
 /** সার্ভিস আর স্ক্রিন একই অবস্থা দেখায়: থিম, অরবের অবস্থা, শেষ উত্তর, ট্রান্সক্রিপ্ট, কণ্ঠ */
 object UiState {
@@ -112,8 +112,11 @@ object UiState {
     fun addLine(you: Boolean, text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        // HTML আলাদা রাখা হয় পুরোটা, নইলে ৫০০ অক্ষরে কেটে গেলে Play বোতাম আসে না
+        val html = if (you) null else HtmlApps.extract(clean)
+        val shown = if (html == null) clean else HtmlApps.withoutCode(clean)
         main.post {
-            val line = TranscriptLine(you, clean.take(500))
+            val line = TranscriptLine(you, shown.take(500), html)
             transcript.add(line)
             chat.add(line)
             while (chat.size > 30) chat.removeAt(0)
