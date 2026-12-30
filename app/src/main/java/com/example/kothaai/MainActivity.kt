@@ -3,6 +3,7 @@ package com.example.kothaai
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -141,11 +142,23 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UiState.load(Prefs(this))
+        if (savedInstanceState == null) takeShared(intent)
         setContent {
             val pal = Pal(UiState.dark, UiState.gamingMode, UiState.darkTheme)
             MaterialTheme(colorScheme = scheme(pal)) {
                 KothaApp(pal, refresh) { refresh++ }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeShared(intent)
+    }
+
+    private fun takeShared(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) {
+            readerText = intent.getStringExtra(Intent.EXTRA_TEXT)
         }
     }
 
@@ -377,6 +390,14 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     fun ask(text: String) = commands.handle(text) { r ->
         voice.speak(r)
         onChanged()
+    }
+
+    UpdateChecker()
+    readerText?.let { initial ->
+        ReaderDialog(initial, onClose = { readerText = null }) { words ->
+            readerText = null
+            ask(words)
+        }
     }
 
     fun onOrbTap() {
@@ -2151,6 +2172,10 @@ private fun SettingsTab(
     QuickSwitchSection(pal, prefs, onChanged)
     BriefingSection(pal, prefs, voice)
     BackupSection(pal, prefs, onChanged)
+    MacroSection(pal, prefs, onChanged)
+    Section(pal, "⬆ অ্যাপ আপডেট") {
+        Button(onClick = { manualCheck++ }) { Text("আপডেট চেক করো") }
+    }
     PhoneUnlockSection(pal, prefs)
 
     Section(pal, "🛡 অনুমতি-মোড: Ask / Auto") {
@@ -3068,7 +3093,7 @@ private fun GeminiChat(
                         modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(session.messages, key = { it.id }) { item -> message(item) }
+                        items(session.messages, key = { it.id }, contentType = { it.you }) { item -> message(item) }
                         if (session.busy) {
                             item {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3376,6 +3401,8 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
         val picture = session.current
         when {
             clip != null -> videoReply(words, clip)
+            picture != null && words == BanglaBrain.CAPTION_CHIP ->
+                askPhoto(picture, BanglaBrain.CAPTION_PROMPT, BanglaBrain.CAPTION_OFFLINE)
             picture != null -> photoReply(words, picture)
             else -> session.say(false, "আগে + চেপে একটা ছবি বা ভিডিও দিন।")
         }
@@ -3433,7 +3460,7 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
             val tools = when {
                 isVideo -> listOf("সাদা-কালো", "ভিন্টেজ", "উষ্ণ", "কুল", "অন্ধকার", "উজ্জ্বল", "আসল ভিডিও")
                 isPhoto -> listOf(
-                    "ভিন্টেজ", "সাদা-কালো", "উজ্জ্বল", "কনট্রাস্ট", "উষ্ণ", "কুল",
+                    BanglaBrain.CAPTION_CHIP, "ভিন্টেজ", "সাদা-কালো", "উজ্জ্বল", "কনট্রাস্ট", "উষ্ণ", "কুল",
                     "1:1 প্রোফাইল", "9:16 রিলস", "16:9 ইউটিউব", "AI আইডিয়া", "লেখা পড়ো", "আসল ছবি"
                 )
                 else -> emptyList()
@@ -3591,10 +3618,11 @@ private fun QuickChips(prefs: Prefs) {
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        listOf("🔋 ${battery}%", "💧 ${water} গ্লাস", "💸 ${spent} টাকা", "🎙 ${mode}").forEach { chip ->
+        listOf("🔋 ${battery}%", "💧 ${water} গ্লাস", "💸 ${spent} টাকা", "🎙 ${mode}", "📖 পড়ে শোনাও").forEach { chip ->
             Text(
                 chip,
-                Modifier.background(Color.Gray.copy(alpha = 0.2f), RoundedCornerShape(50))
+                Modifier.clickable(enabled = chip.startsWith("📖")) { readerText = "" }
+                    .background(Color.Gray.copy(alpha = 0.2f), RoundedCornerShape(50))
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 fontSize = 12.sp
             )
@@ -3843,5 +3871,204 @@ private fun GrayVideo(uri: android.net.Uri) {
             }
         },
         modifier = Modifier.fillMaxSize()
+    )
+}
+
+// ---------------- v37: পড়ে শোনানো, রুটিন, আপডেট ----------------
+
+private var readerText by mutableStateOf<String?>(null)
+private var manualCheck by mutableIntStateOf(0)
+
+@Composable
+private fun ReaderDialog(initial: String, onClose: () -> Unit, onRun: (String) -> Unit) {
+    var text by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("📖 পড়ে শোনাও") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                text, { text = it }, Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                placeholder = { Text("বাংলা বা ইংরেজি লেখা পেস্ট করো") }
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = text.isNotBlank(), onClick = { onRun("পড়ে শোনাও: ${text}") }) { Text("পড়ে শোনাও") }
+        },
+        dismissButton = {
+            TextButton(enabled = text.isNotBlank(), onClick = { onRun("সারসংক্ষেপ করো: ${text}") }) { Text("সারসংক্ষেপ করো") }
+        }
+    )
+}
+
+@Composable
+private fun MacroSection(pal: Pal, prefs: Prefs, onChanged: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var steps by remember { mutableStateOf("") }
+    var version by remember { mutableIntStateOf(0) }
+    val saved = remember(version) { prefs.macros() }
+    Section(pal, "⚡ কাস্টম ভয়েস শর্টকাট") {
+        androidx.compose.material3.OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("ট্রিগার কথা, যেমন: পড়ার মোড") })
+        androidx.compose.material3.OutlinedTextField(
+            steps, { steps = it }, Modifier.fillMaxWidth(),
+            label = { Text("কাজ (প্রতি লাইনে একটি)") },
+            placeholder = { Text("২৫ মিনিট স্টাডি মোড চালু করো\nআমার টাস্ক দেখাও\nতুমি পারবে বলো") }
+        )
+        Button(enabled = name.isNotBlank() && steps.isNotBlank(), onClick = {
+            prefs.saveMacro(Macro(name.trim(), steps.lines().map { it.trim() }.filter { it.isNotEmpty() }))
+            name = ""
+            steps = ""
+            version++
+            onChanged()
+        }) { Text("সেভ করো") }
+        saved.forEach { macro ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${macro.name}: ${macro.steps.joinToString(", ")}", Modifier.weight(1f), color = pal.text, fontSize = 13.sp)
+                TextButton(onClick = { prefs.deleteMacro(macro.name); version++ }) { Text("মুছো") }
+            }
+        }
+    }
+}
+
+private class Release(val version: String, val notes: String, val apk: String)
+
+private fun newer(remote: String, local: String): Boolean {
+    val a = remote.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+    val b = local.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+    for (i in 0 until maxOf(a.size, b.size)) {
+        val x = a.getOrElse(i) { 0 }
+        val y = b.getOrElse(i) { 0 }
+        if (x != y) return x > y
+    }
+    return false
+}
+
+private fun latestRelease(): Release? {
+    val link = java.net.URL("https://api.github.com/repos/mdebrahimh365-sudo/Kotha-AI/releases/latest")
+    val c = link.openConnection() as java.net.HttpURLConnection
+    c.connectTimeout = 10_000
+    c.readTimeout = 10_000
+    return try {
+        val json = org.json.JSONObject(c.inputStream.bufferedReader().readText())
+        val assets = json.getJSONArray("assets")
+        val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
+            .firstOrNull { it.getString("name").endsWith(".apk") }
+        apk?.let { Release(json.getString("tag_name"), json.optString("body"), it.getString("browser_download_url")) }
+    } finally {
+        c.disconnect()
+    }
+}
+
+private fun downloadApk(context: Context, url: String, onProgress: (Int) -> Unit): java.io.File {
+    val file = java.io.File(java.io.File(context.cacheDir, "updates").apply { mkdirs() }, "kotha-update.apk")
+    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    c.connectTimeout = 15_000
+    c.readTimeout = 30_000
+    try {
+        val total = c.contentLength.toLong()
+        var done = 0L
+        var last = -1
+        c.inputStream.use { input ->
+            file.outputStream().use { out ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    done += n
+                    val percent = if (total > 0) (done * 100 / total).toInt() else 0
+                    if (percent != last) {
+                        last = percent
+                        onProgress(percent)
+                    }
+                }
+            }
+        }
+        check(total <= 0 || done == total)
+    } finally {
+        c.disconnect()
+    }
+    return file
+}
+
+private fun installApk(context: Context, file: java.io.File) {
+    if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+        toast(context, "অনুমতি চালু করে ফিরে এসে আবার বাটন চাপো")
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+        )
+        return
+    }
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
+    context.startActivity(
+        Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+}
+
+@Composable
+private fun UpdateChecker() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var release by remember { mutableStateOf<Release?>(null) }
+    var progress by remember { mutableStateOf<Int?>(null) }
+    var file by remember { mutableStateOf<java.io.File?>(null) }
+    var handled by rememberSaveable { mutableStateOf(-1) }
+
+    LaunchedEffect(manualCheck) {
+        if (handled == manualCheck) return@LaunchedEffect
+        handled = manualCheck
+        val result = withContext(Dispatchers.IO) { runCatching { latestRelease() } }
+        val local = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
+        val found = result.getOrNull()?.takeIf { newer(it.version, local) }
+        if (found != null) {
+            file = null
+            release = found
+        } else if (manualCheck > 0) {
+            toast(context, if (result.isFailure) "আপডেট চেক করা গেল না" else "তুমি সর্বশেষ ভার্সনেই আছো")
+        }
+    }
+
+    val update = release ?: return
+    AlertDialog(
+        onDismissRequest = { if (progress == null) release = null },
+        containerColor = Color(0xFF15151F),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text("নতুন ভার্সন এসেছে: ${update.version}") },
+        text = {
+            Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { Text(update.notes) }
+        },
+        confirmButton = {
+            Box(
+                Modifier.fillMaxWidth().height(48.dp)
+                    .shadow(14.dp, RoundedCornerShape(24.dp), spotColor = Color(0xFF00E5FF))
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF3A1030))
+                    .clickable(enabled = progress == null) {
+                        val ready = file
+                        if (ready != null) {
+                            installApk(context, ready)
+                        } else {
+                            progress = 0
+                            scope.launch {
+                                val got = withContext(Dispatchers.IO) {
+                                    runCatching { downloadApk(context, update.apk) { progress = it } }.getOrNull()
+                                }
+                                progress = null
+                                file = got
+                                if (got == null) toast(context, "ডাউনলোড হলো না, আবার চেষ্টা করো") else installApk(context, got)
+                            }
+                        }
+                    }
+            ) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth((progress ?: 100) / 100f).background(Color(0xFFFF2E93)))
+                Text(
+                    progress?.let { "${it}%" } ?: if (file != null) "ইনস্টল করো" else "ডাউনলোড ও আপডেট করুন",
+                    Modifier.align(Alignment.Center), color = Color.White
+                )
+            }
+        },
+        dismissButton = { TextButton(enabled = progress == null, onClick = { release = null }) { Text("এখন না") } }
     )
 }
