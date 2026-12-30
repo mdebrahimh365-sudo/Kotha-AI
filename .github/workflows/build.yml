@@ -17,35 +17,56 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Use the permanent signing key
+      - name: Set version 4.1 (41) and release signing
         run: |
           test -f debug.keystore || { echo "debug.keystore is missing from the repo root"; exit 1; }
-          mkdir -p "$HOME/.android"
-          cp debug.keystore "$HOME/.android/debug.keystore"
-          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
-      - name: Set version 4.0 (40)
-        run: |
           F=$(ls app/build.gradle app/build.gradle.kts 2>/dev/null | head -1)
-          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 40/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.0\"/" "$F"
-          grep -q "versionCode = 40" "$F" || { echo "versionCode not found in $F"; exit 1; }
-      - run: gradle assembleDebug
-      - name: Check the APK signature
+          test -n "$F" || { echo "app/build.gradle(.kts) not found"; exit 1; }
+          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 41/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.1\"/" "$F"
+          grep -q "versionCode = 41" "$F" || { echo "versionCode not found in $F"; exit 1; }
+          if ! grep -q "release-signing.gradle" "$F"; then
+            case "$F" in
+              *.kts) printf '\napply(from = "release-signing.gradle")\n' >> "$F" ;;
+              *)     printf "\napply from: 'release-signing.gradle'\n" >> "$F" ;;
+            esac
+          fi
+      - run: gradle assembleRelease
+      - name: Check the APK (signature, not debuggable, same app as v4.0)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
-          "$SIGNER" verify --print-certs app/build/outputs/apk/debug/*.apk | grep -q "4a7c412c74461d4b00b7aeb21569c625d42d7ca4327cc6afd70047dc36219cb7" || { echo "APK was not signed with the repo key"; exit 1; }
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "Signed release APK not found"; exit 1; }
+          CERTS=$("$TOOLS/apksigner" verify --print-certs "$APK")
+          grep -q "4a7c412c74461d4b00b7aeb21569c625d42d7ca4327cc6afd70047dc36219cb7" <<< "$CERTS" || { echo "APK was not signed with the repo key"; exit 1; }
+          INFO=$("$TOOLS/aapt2" dump badging "$APK")
+          if grep -q "application-debuggable" <<< "$INFO"; then echo "APK is still debuggable"; exit 1; fi
+          grep -q "versionCode='41' versionName='4.1'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
+          if gh release download v4.0 --pattern '*.apk' --dir old; then
+            NEW_ID=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$INFO")
+            OLD_ID=$("$TOOLS/aapt2" dump badging old/*.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            test "$NEW_ID" = "$OLD_ID" || { echo "Package name changed: $OLD_ID -> $NEW_ID (update would not install over v4.0)"; exit 1; }
+          else
+            echo "::warning::v4.0 release APK not found, package name was not compared"
+          fi
+          if grep -qs 'isAccessibilityTool="true"' app/src/main/res/xml/accessibility_service_config.xml; then
+            echo "::warning::isAccessibilityTool=true can trigger a Play Protect 'deceptive accessibility tool' warning"
+          fi
+          cp "$APK" KothaAI-v4.1.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: KothaAI-v40
-          path: app/build/outputs/apk/debug/*.apk
+          name: KothaAI-v41
+          path: KothaAI-v4.1.apk
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.0
-          name: কথা AI v4.0
+          tag_name: v4.1
+          name: কথা AI v4.1
           make_latest: 'true'
-          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          files: KothaAI-v4.1.apk
           body: |
-            • পরিষ্কার হোম স্ক্রিন
-            • সব AI টুল এখন AI স্টুডিওতে
-            • উন্নত 3D গেম, শব্দ ও পার্টিকল
+            • এখন সাইন করা রিলিজ APK (ডিবাগ বিল্ড নয়)
+            • v4.0-এর ওপর সরাসরি আপডেট হবে, আনইনস্টল করতে হবে না
