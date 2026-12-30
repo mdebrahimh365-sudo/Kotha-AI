@@ -384,6 +384,15 @@ class VoiceService : Service() {
                 commands.handle("স্ক্রিনে কী আছে") { deliver(it, g) }
                 true
             }
+            menu.menu.add("📷 ক্যামেরা").setOnMenuItemClickListener {
+                startActivity(Intent(this, CameraActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }
+            menu.menu.add("🎨 AI Studio").setOnMenuItemClickListener {
+                UiState.openStudio = true
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }
             menu.menu.add("🎮 Gaming Mode").setOnMenuItemClickListener {
                 val g = gen
                 commands.handle(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো") { deliver(it, g) }
@@ -629,6 +638,9 @@ class VoiceService : Service() {
                     g
                 )
             }
+            silentTurns == 1 -> deliver(
+                Reply("ঠিক বুঝিনি, আবার বলো। যেমন: সময় কত, বা ক্যামেরা খোলো।", Emotion.NORMAL, Next.LISTEN), g
+            )
             else -> main.postDelayed({ listenOnce(g) }, 300)
         }
     }

@@ -693,6 +693,14 @@ class Prefs(context: Context) {
 
     fun wipeVault() = sp.edit().remove("vault_pin").remove("vault_notes").remove("vault_fails").apply()
 
+    var voiceSpeed: Float
+        get() = sp.getFloat("voice_speed", 1.0f)
+        set(value) = sp.edit().putFloat("voice_speed", value.coerceIn(0.8f, 1.4f)).apply()
+
+    var voicePitch: Float
+        get() = sp.getFloat("voice_pitch", 1.0f)
+        set(value) = sp.edit().putFloat("voice_pitch", value.coerceIn(0.8f, 1.2f)).apply()
+
     var studyRoutineHour: Int
         get() = sp.getInt("study_routine_hour", 17)
         set(value) = sp.edit().putInt("study_routine_hour", value.coerceIn(0, 23)).apply()
@@ -886,6 +894,7 @@ class Prefs(context: Context) {
             .put("waterGlasses", waterGlasses)
             .put("moodHistory", JSONArray(moodHistory()))
             .put("expenses", JSONArray().also { a -> expenses().forEach { a.put(JSONObject().put("amount", it.amount).put("category", it.category).put("note", it.note).put("at", it.at)) } })
+            .put("notes", JSONArray().also { a -> notes().forEach { a.put(JSONObject().put("text", it.text).put("tag", it.tag)) } })
             .put("tasks", JSONArray().also { a -> tasks().forEach { a.put(JSONObject().put("text", it.text).put("done", it.done)) } })
             .put("memories", JSONArray().also { a -> memories().forEach { a.put(JSONObject().put("question", it.question).put("answer", it.answer)) } })
         return safe.toString(2)
@@ -929,6 +938,9 @@ class Prefs(context: Context) {
             o.optJSONArray("memories")?.let { a ->
                 val out = JSONArray(); for (i in 0 until minOf(a.length(), 100)) { val m = a.optJSONObject(i) ?: continue; if (m.optString("q").isNotBlank() || m.optString("question").isNotBlank()) out.put(JSONObject().put("q", m.optString("question", m.optString("q")).take(300)).put("a", m.optString("answer", m.optString("a")).take(600))) }
                 sp.edit().putString("memories", out.toString()).apply()
+            }
+            o.optJSONArray("notes")?.let { a ->
+                for (i in 0 until a.length()) a.optJSONObject(i)?.let { addNote(it.optString("text"), it.optString("tag")) }
             }
             UiState.load(this); true
         } catch (_: Exception) { false }

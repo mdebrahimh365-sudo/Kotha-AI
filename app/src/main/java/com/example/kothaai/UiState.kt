@@ -62,6 +62,7 @@ object UiState {
 
     var tasks by mutableStateOf<List<TaskItem>>(emptyList())
 
+    var openStudio by mutableStateOf(false)
     var batterySaver by mutableStateOf(false)
 
     var noteCount by mutableStateOf(0)

@@ -301,6 +301,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     DisposableEffect(Unit) { onDispose { voice.shutdown() } }
 
     var tab by rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(UiState.openStudio) { if (UiState.openStudio) tab = 0 }
 
     val permissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -377,7 +378,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
             onResult = { ask(it.first()) },
             onFail = { message, _ ->
                 UiState.emotion = Emotion.SAD
-                UiState.reply = message
+                UiState.reply = "${message} যেমন বলো: সময় কত।"
             }
         )
     }
@@ -2113,6 +2114,7 @@ private fun SettingsTab(
 
     QuickSwitchSection(pal, prefs, onChanged)
     BriefingSection(pal, prefs, voice)
+    BackupSection(pal, prefs, onChanged)
     PhoneUnlockSection(pal, prefs)
 
     Section(pal, "🛡 অনুমতি-মোড: Ask / Auto") {
@@ -2245,6 +2247,8 @@ private fun SettingsTab(
                 voice.speak(Reply("আমি কথা। তোমার সাথে কথা বলতে খুব ভালো লাগে।", Emotion.AFFECTIONATE))
             }) { Text("শুনে দেখো") }
         }
+        VoiceSlider("কথার গতি", prefs.voiceSpeed, 0.8f..1.4f) { prefs.voiceSpeed = it }
+        VoiceSlider("কণ্ঠের পিচ", prefs.voicePitch, 0.8f..1.2f) { prefs.voicePitch = it }
         Text("পুরুষ কণ্ঠ শোনালে \"পরের কণ্ঠ\" চাপো।", fontSize = 12.sp, color = pal.sub)
     }
 
@@ -2833,6 +2837,12 @@ private fun shareMedia(context: android.content.Context, uri: android.net.Uri, t
 @Composable
 private fun AiStudio(onSpeak: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    LaunchedEffect(UiState.openStudio) {
+        if (UiState.openStudio) {
+            open = true
+            UiState.openStudio = false
+        }
+    }
     OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("🎨 AI স্টুডিও") }
     if (!open) return
 
@@ -3005,8 +3015,13 @@ private fun AiStudio(onSpeak: (String) -> Unit) {
                         else -> Color.Transparent
                     }
                     val caption = prompt.substringAfter("লেখা:", "").trim()
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(280.dp)) {
+                    var gray by remember(uri) { mutableStateOf(false) }
                     androidx.compose.runtime.key(uri) {
+                        ToggleRow("⚫⚪ সাদা-কালো প্রিভিউ (ট্যাপে চালু/বিরতি)", false) { gray = it }
+                    }
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(280.dp)) {
+                    androidx.compose.runtime.key(uri, gray) {
+                        if (gray) GrayVideo(uri) else
                         androidx.compose.ui.viewinterop.AndroidView(
                             factory = { ctx ->
                                 android.widget.VideoView(ctx).apply {
@@ -3247,4 +3262,84 @@ private fun VaultSection(pal: Pal, prefs: Prefs) {
             }) { Text("লক করো") }
         }
     }
+}
+
+// ---------------- v35: কণ্ঠ স্লাইডার, ব্যাকআপ, সাদা-কালো ভিডিও ----------------
+
+@Composable
+private fun VoiceSlider(label: String, initial: Float, range: ClosedFloatingPointRange<Float>, onSet: (Float) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    Text("${label}: ${String.format(java.util.Locale.US, "%.2f", value)}x", fontSize = 12.sp)
+    androidx.compose.material3.Slider(
+        value = value,
+        onValueChange = { value = it },
+        onValueChangeFinished = { onSet(value) },
+        valueRange = range
+    )
+}
+
+@Composable
+private fun BackupSection(pal: Pal, prefs: Prefs, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var sure by remember { mutableStateOf(false) }
+    Section(pal, "💾 ব্যাকআপ ও রিস্টোর") {
+        Text("কপি করা ব্যাকআপটা কোথাও পেস্ট করে রাখো। ভল্টের নোট, PIN আর API Key এতে থাকে না।", fontSize = 12.sp, color = pal.sub)
+        Button(onClick = {
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString(prefs.exportBackupJson()))
+            toast(context, "ব্যাকআপ কপি হয়েছে")
+        }) { Text("ব্যাকআপ কপি করো") }
+        OutlinedButton(onClick = {
+            if (!sure) {
+                sure = true
+            } else {
+                sure = false
+                val ok = prefs.importBackupJson(clipboard.getText()?.text.orEmpty())
+                if (ok) onChanged()
+                toast(context, if (ok) "রিস্টোর হয়েছে" else "ক্লিপবোর্ডে সঠিক ব্যাকআপ নেই")
+            }
+        }) { Text(if (sure) "নিশ্চিত? ক্লিপবোর্ড থেকে রিস্টোর" else "রিস্টোর করো") }
+    }
+}
+
+@Composable
+private fun GrayVideo(uri: android.net.Uri) {
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            var player: android.media.MediaPlayer? = null
+            android.view.TextureView(ctx).apply {
+                val matrix = android.graphics.ColorMatrix().apply { setSaturation(0f) }
+                setLayerPaint(android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(matrix) })
+                surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                        try {
+                            player = android.media.MediaPlayer().apply {
+                                setDataSource(ctx, uri)
+                                setSurface(android.view.Surface(st))
+                                isLooping = true
+                                setOnPreparedListener { it.start() }
+                                prepareAsync()
+                            }
+                        } catch (e: Exception) {
+                            toast(ctx, "ভিডিওটা চালানো গেল না")
+                        }
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, width: Int, height: Int) {}
+
+                    override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                        player?.release()
+                        player = null
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                }
+                setOnClickListener {
+                    player?.let { if (it.isPlaying) it.pause() else it.start() }
+                }
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
 }

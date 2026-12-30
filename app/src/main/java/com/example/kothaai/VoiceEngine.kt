@@ -347,10 +347,10 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
                 p.coerceIn(0.72f, 0.80f)
             }
             val soft = System.currentTimeMillis() < UiState.softUntil
-            tts.setPitch(if (soft) boundedPitch * 0.95f else boundedPitch)
+            tts.setPitch((if (soft) boundedPitch * 0.95f else boundedPitch) * prefs.voicePitch)
             val gamingLift = if (prefs.gamingMode && reply.emotion == Emotion.PLAYFUL) 0.025f else 0f
             val genderRate = if (prefs.voiceGender == Gender.MALE) -0.03f else 0f
-            tts.setSpeechRate(if (soft) 0.88f else (baseRate + dr + gamingLift + genderRate).coerceIn(0.92f, 1.08f))
+            tts.setSpeechRate((if (soft) 0.88f else (baseRate + dr + gamingLift + genderRate).coerceIn(0.92f, 1.08f)) * prefs.voiceSpeed)
             val cid = if (i == chunks.lastIndex) id else "$id-$i"
             val r = tts.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), cid)
             if (r != TextToSpeech.SUCCESS) failed = true
