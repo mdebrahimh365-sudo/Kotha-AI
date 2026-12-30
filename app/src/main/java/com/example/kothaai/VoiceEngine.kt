@@ -57,6 +57,9 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     /** বসানো কণ্ঠটা আসল পুরুষ কণ্ঠ কি না (নইলে নারী কণ্ঠ নিচু পিচে) */
     private var maleReal = false
 
+    /** শেষবার বসানোর সময় সেভ থাকা কণ্ঠের নাম (অন্য স্ক্রিনে বদলালে আবার বসাতে হয়) */
+    private var appliedPick: String? = null
+
     /** ছেলে-কণ্ঠ চালুর পর একবার সৎভাবে জানানো হয়েছে কি না */
     private var maleNoticeGiven = false
 
@@ -120,20 +123,55 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             parts(n).any { it == "bab" || it == "bnm" }
     }
 
-    /** MALE হলে শুধু পুরুষ কণ্ঠ (না থাকলে ফাঁকা); FEMALE হলে পুরুষ বাদ, নারী কণ্ঠ আগে, তারপর অফলাইন, তারপর bn-BD */
-    private fun candidates(gender: Gender = Gender.FEMALE): List<Voice> {
-        val voices = try {
-            tts.voices ?: emptySet()
+    /** একই কণ্ঠের -local আর -network রূপকে একটাই ধরা হয় */
+    private fun voiceKey(name: String) =
+        name.lowercase(Locale.ROOT).replace('_', '-').removeSuffix("-local").removeSuffix("-network")
+
+    /**
+     * ইনস্টল থাকা সব বাংলা কণ্ঠ (bn-BD ও bn-IN), প্রতিটা একবার, নামের ক্রমে।
+     * অফলাইন কণ্ঠ থাকলে শুধু-অনলাইন কণ্ঠ বাদ। আসল কণ্ঠ থাকলে সাধারণ "-language" নামটা বাদ।
+     */
+    private fun bengaliVoices(): List<Voice> {
+        val installed = try {
+            (tts.voices ?: emptySet()).filter {
+                (it.locale.language == "bn" || it.locale.language == "ben") &&
+                    it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+            }
         } catch (e: Exception) {
-            emptySet<Voice>()
+            emptyList<Voice>()
         }
-        return voices
-            .filter { it.locale.language == "bn" || it.locale.language == "ben" }
-            .filter { it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true }
-            .filter { if (gender == Gender.MALE) isMale(it.name) else !isMale(it.name) }
+        val distinct = installed.groupBy { voiceKey(it.name) }.values
+            .map { same -> same.sortedBy { it.isNetworkConnectionRequired }.first() }
+        val local = distinct.filter { !it.isNetworkConnectionRequired }
+        val usable = if (local.isNotEmpty()) local else distinct
+        val named = usable.filter { !voiceKey(it.name).endsWith("-language") }
+        return (if (named.isNotEmpty()) named else usable).sortedBy { voiceKey(it.name) }
+    }
+
+    /** ছেলে-কণ্ঠের ডিফল্ট: স্পষ্ট male নাম → পরিচিত প্যাটার্ন → দ্বিতীয় বাংলা কণ্ঠ (Voice II) */
+    private fun defaultMale(all: List<Voice>): Voice? {
+        all.firstOrNull { isMale(it.name) }?.let { return it }
+        val hints = listOf("bng-m", "bng-l", "bn-in-x-bng", "bn-in-x-bnd")
+        val hintParts = setOf("man", "iie", "iic", "iib", "d", "e")
+        all.firstOrNull { v ->
+            val n = voiceKey(v.name)
+            !isFemale(v.name) && (hints.any { it in n } || parts(n).any { it in hintParts })
+        }?.let { return it }
+        if (all.size < 2) return null
+        val india = all.filter { it.locale.country.equals("IN", ignoreCase = true) }
+        val group = if (india.size >= 2) india else all
+        // bn-bd-x-ban-ও বিকল্প ছেলে-কণ্ঠ হিসেবে "পরের কণ্ঠ" দিয়ে বাছা যায়
+        return group[1]
+    }
+
+    /** MALE: সব বাংলা কণ্ঠ (পছন্দমতো ঘোরানো যায়); FEMALE: ডিফল্ট ছেলে-কণ্ঠ বাদে, নারী কণ্ঠ আগে */
+    private fun candidates(gender: Gender = Gender.FEMALE): List<Voice> {
+        val all = bengaliVoices()
+        if (gender == Gender.MALE) return if (all.size >= 2) all else all.filter { isMale(it.name) }
+        val male = if (all.size >= 2) defaultMale(all)?.name else null
+        return all.filter { it.name != male && !isMale(it.name) }
             .sortedWith(
                 compareByDescending<Voice> { isFemale(it.name) }
-                    .thenBy { it.isNetworkConnectionRequired }
                     .thenByDescending { it.locale.country.equals("BD", ignoreCase = true) }
                     .thenBy { it.name }
             )
@@ -143,17 +181,19 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         val gender = prefs.voiceGender
         if (gender == Gender.MALE) {
             val males = candidates(Gender.MALE)
-            val chosen = males.firstOrNull { it.name == prefs.maleVoiceName } ?: males.firstOrNull()
+            val chosen = males.firstOrNull { it.name == prefs.maleVoiceName } ?: defaultMale(bengaliVoices())
             maleReal = chosen != null
             UiState.maleVoiceReal = maleReal
-            // আসল পুরুষ কণ্ঠ না থাকলে নারী কণ্ঠই থাকে, শুধু পিচ নিচে নামানো হয় (speak-এ)
-            val voice = chosen ?: candidates(Gender.FEMALE).let { f -> f.firstOrNull { it.name == prefs.voiceName } ?: f.firstOrNull() }
+            // একটাই বাংলা কণ্ঠ থাকলে সেটাই থাকে, শুধু পিচ নিচে নামানো হয় (speak-এ)
+            val voice = chosen ?: candidates(Gender.FEMALE).firstOrNull()
             if (voice != null) tts.voice = voice
+            appliedPick = prefs.maleVoiceName
         } else {
             maleReal = false
             val list = candidates(Gender.FEMALE)
             val chosen = list.firstOrNull { it.name == prefs.voiceName } ?: list.firstOrNull()
             if (chosen != null) tts.voice = chosen
+            appliedPick = prefs.voiceName
         }
         appliedGender = gender
     }
@@ -166,8 +206,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         if (list.isEmpty()) return null
         val index = list.indexOfFirst { it.name == tts.voice?.name }
         val next = list[(index + 1) % list.size]
-        tts.voice = next
         if (male) prefs.maleVoiceName = next.name else prefs.voiceName = next.name
+        applyVoice()
         speak(Reply("আমার এই কণ্ঠটা কেমন লাগছে?", Emotion.HAPPY))
         return next.name
     }
@@ -260,7 +300,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         // ড্যাশবোর্ডের ছেলে/মেয়ে সুইচ বদলালে সাথে সাথে ভয়েস বদলে নেওয়া
         val gender = prefs.voiceGender
-        if (gender != appliedGender) {
+        val pick = if (gender == Gender.MALE) prefs.maleVoiceName else prefs.voiceName
+        if (gender != appliedGender || pick != appliedPick) {
             applyVoice()
             if (gender == Gender.FEMALE) maleNoticeGiven = false
         }
@@ -301,7 +342,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             val boundedPitch = if (prefs.voiceGender != Gender.MALE) {
                 p.coerceIn(1.18f, 1.28f)
             } else if (maleReal) {
-                p.coerceIn(0.84f, 0.92f)
+                1.0f
             } else {
                 p.coerceIn(0.72f, 0.80f)
             }
