@@ -4130,8 +4130,11 @@ private fun latestRelease(): Release? {
     return try {
         val json = org.json.JSONObject(c.inputStream.bufferedReader().readText())
         val assets = json.getJSONArray("assets")
-        val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
-            .firstOrNull { it.getString("name").endsWith(".apk") }
+        val apks = (0 until assets.length()).map { assets.getJSONObject(it) }
+            .filter { it.getString("name").endsWith(".apk", ignoreCase = true) }
+        // রিলিজ APK আগে, না থাকলে যেকোনো APK
+        val apk = apks.firstOrNull { !it.getString("name").contains("debug", ignoreCase = true) }
+            ?: apks.firstOrNull()
         apk?.let { Release(json.getString("tag_name"), json.optString("body"), it.getString("browser_download_url")) }
     } finally {
         c.disconnect()
