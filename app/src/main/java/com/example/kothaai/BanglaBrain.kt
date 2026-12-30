@@ -3513,7 +3513,7 @@ object HtmlApps {
         if (!has("বানাও", "বানিয়ে", "তৈরি কর", "কোড দাও", "কোড লিখ", "make", "create", "build")) return null
         if (has("python", "পাইথন", "kotlin", "কটলিন")) return null
         return when {
-            is3d(text) && has("গেম", "game") && !isOtherCommand(text) -> "3d"
+            is3d(text) && has("গেম", "game") && !isOtherCommand(text) -> gameKind(text)
             has("স্নেক", "snake") -> "snake"
             has("টিক ট্যাক", "টিক-ট্যাক", "tic tac", "tic-tac") -> "ttt"
             has("ক্যালকুলেটর", "calculator") -> "calc"
@@ -3536,6 +3536,8 @@ object HtmlApps {
         val t = n(text)
         fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
         return when {
+            is3d(text) && has("স্পেস", "space", "শুটার", "shooter") -> "3dspace"
+            is3d(text) && has("রান", "run", "রানার") -> "3drun"
             is3d(text) -> "3d"
             has("স্নেক", "snake", "সাপ গেম", "সাপের গেম", "সাপ খেলা") -> "snake"
             has("টিক ট্যাক", "টিক-ট্যাক", "tic tac", "tic-tac") -> "ttt"
@@ -3547,35 +3549,45 @@ object HtmlApps {
 
     private fun page(body: String): String =
         "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
-        "<style>body{background:#111;color:#fff;text-align:center;font-family:sans-serif}button{font-size:22px;padding:14px;margin:3px;min-width:64px}</style></head><body>" +
+        "<style>body{background:#111;color:#fff;text-align:center;font-family:sans-serif}button{font-size:22px;padding:14px;margin:3px;min-width:64px}</style><script>function kotha(t,s){if(window.KothaBridge)KothaBridge.onGameEvent(t,s)}" +
+        "function best(k,s){try{var b=+localStorage.getItem(k)||0;if(s>b){localStorage.setItem(k,s);if(b>0||s>=10)kotha('highscore',s)}}catch(e){}}</script></head><body>" +
         body + "</body></html>"
 
     fun offline(kind: String): String = page(
         when (kind) {
-            "3d" -> """<h3 id='s'>স্কোর 0</h3><canvas id='c' width='320' height='420' style='background:#070714;width:100%;max-width:420px;touch-action:none'></canvas><br>
-<button onclick='move(-1)'>◀ বাম</button> <button onclick='reset()'>আবার</button> <button onclick='move(1)'>ডান ▶</button>
-<script>var x=c.getContext('2d'),lane,px,items,score,over,t;
-function reset(){lane=0;px=0;items=[];score=0;over=false;t=0}
+            "3d", "3dspace", "3drun" -> """<h3 id='s'></h3><canvas id='c' width='320' height='420' style='background:#070714;width:100%;max-width:420px;touch-action:none'></canvas><br>
+<button onclick='move(-1)'>◀</button><button onclick='jump()' id='j'>⤒</button><button onclick='move(1)'>▶</button><button onclick='reset()'>আবার</button>
+<script>var M='${kind}',x=c.getContext('2d'),lane,px,items,shots,score,over,t,jt,won,saved;if(M!='3drun')j.style.display='none';
+function reset(){lane=0;px=0;items=[];shots=[];score=0;over=false;t=0;jt=0;won=false;saved=false}
 function move(d){lane=Math.max(-1,Math.min(1,lane+d))}
+function jump(){if(M=='3drun'&&jt==0)jt=30}
 function P(X,Y,Z){var f=220/Z;return [160+X*f,150+Y*f]}
 function line(a,b){x.beginPath();x.moveTo(a[0],a[1]);x.lineTo(b[0],b[1]);x.stroke()}
-function cube(X,Z,col){var v=[],i;for(i=0;i<8;i++)v.push(P(X+(i&1?.35:-.35),i&2?1.2:.5,Z+(i&4?.35:-.35)));
+function cube(X,Z,col,h){var v=[],i;for(i=0;i<8;i++)v.push(P(X+(i&1?.35:-.35),(i&2?1.2:.5)-h,Z+(i&4?.35:-.35)));
 x.strokeStyle=col;x.lineWidth=2;for(i=0;i<8;i++)[1,2,4].forEach(function(b){if(!(i&b))line(v[i],v[i|b])})}
-function loop(){requestAnimationFrame(loop);x.clearRect(0,0,320,420);x.strokeStyle='#3a2a7a';x.lineWidth=1;
-[-1.8,-.6,.6,1.8].forEach(function(X){line(P(X,1.2,1),P(X,1.2,20))});
-var sp=.1+Math.min(score*.004,.15);if(!over){t++;if(t%45==0)items.push({l:Math.floor(Math.random()*3)-1,z:20})}
+var last=0;function loop(now){requestAnimationFrame(loop);if(now-last<15)return;last=now;
+var level=1+Math.floor(score/10),sp=.09+Math.min(level*.015,.14),h=jt?Math.sin(jt/30*Math.PI)*1.2:0;
+x.clearRect(0,0,320,420);x.lineWidth=1;x.fillStyle='#fff';if(M=='3dspace')for(var k=0;k<40;k++)x.fillRect((k*83)%320,(k*47+t*(1+k%3))%420,2,2);
+x.strokeStyle='#3a2a7a';[-1.8,-.6,.6,1.8].forEach(function(X){line(P(X,1.2,1),P(X,1.2,20))});
 for(var i=20;i>1;i-=2){var z=i-(t*sp%2);line(P(-1.8,1.2,z),P(1.8,1.2,z))}
-items.forEach(function(o){if(!over)o.z-=sp;cube(o.l*1.2,o.z,'#ff2e93');
-if(!over&&o.z<3.4&&o.z>2.6&&o.l==lane)over=true;if(!o.done&&o.z<2.6){o.done=1;if(!over){score++}}});
-items=items.filter(function(o){return o.z>1.2});px+=(lane*1.2-px)*.25;cube(px,3,'#00e5ff');
-s.textContent=(over?'গেম শেষ! স্কোর ':'স্কোর ')+score}
-c.addEventListener('pointerdown',function(e){var r=c.getBoundingClientRect();move(e.clientX<r.left+r.width/2?-1:1)});
-reset();loop()</script>"""
+if(!over){t++;if(jt)jt--;if(t%Math.max(26,54-level*4)==0){var l=Math.floor(Math.random()*3)-1;
+if(M=='3drun'&&Math.random()<.25)[-1,0,1].forEach(function(n){items.push({l:n,z:20})});else items.push({l:l,z:20})}
+if(M=='3dspace'&&t%14==0)shots.push({l:lane,z:3.4})}
+shots.forEach(function(b){if(!over)b.z+=.5;x.strokeStyle='#ffe600';line(P(b.l*1.2,.85,b.z),P(b.l*1.2,.85,b.z+.6));
+items.forEach(function(o){if(!b.dead&&!o.dead&&o.l==b.l&&Math.abs(o.z-b.z)<.6){o.dead=b.dead=true;score++}})});
+items.forEach(function(o){if(!over)o.z-=sp;if(o.dead)return;cube(o.l*1.2,o.z,'#ff2e93',0);
+if(!over&&o.z<3.4&&o.z>2.6&&o.l==lane&&h<.6)over=true;if(!o.done&&o.z<2.6){o.done=true;if(!over&&M!='3dspace')score++}});
+items=items.filter(function(o){return o.z>1.2&&!o.dead});shots=shots.filter(function(b){return b.z<20&&!b.dead});
+px+=(lane*1.2-px)*.25;cube(px,3,'#00e5ff',h);
+if(over&&!saved){best(M,score);saved=true}if(!over&&score>=30&&!won){kotha('win',score);won=true}
+s.textContent=(over?'গেম শেষ! ':'')+'স্কোর '+score+' | লেভেল '+level}
+c.addEventListener('pointerdown',function(e){var r=c.getBoundingClientRect(),q=(e.clientX-r.left)/r.width;if(q<.33)move(-1);else if(q>.67)move(1);else jump()});
+reset();requestAnimationFrame(loop)</script>"""
             "ttt" -> """<h3 id='m'>X এর চাল</h3><div id='g'></div><button onclick='location.reload()'>আবার</button>
 <script>var b=['','','','','','','','',''],p='X',over=false,w=['012','345','678','036','147','258','048','246'];
 for(var i=0;i<9;i++){var c=document.createElement('button');c.textContent='·';c.onclick=(function(k,e){return function(){
 if(b[k]||over)return;b[k]=p;e.textContent=p;over=w.some(function(l){return l.split('').every(function(j){return b[j]===p})});
-if(over){m.textContent=p+' জিতেছে!';return}p=p==='X'?'O':'X';m.textContent=b.indexOf('')<0?'ড্র':p+' এর চাল'}})(i,c);
+if(over){m.textContent=p+' জিতেছে!';kotha('win',1);return}p=p==='X'?'O':'X';m.textContent=b.indexOf('')<0?'ড্র':p+' এর চাল'}})(i,c);
 g.appendChild(c);if(i%3===2)g.appendChild(document.createElement('br'))}</script>"""
             "race" -> """<h3 id='s'>স্কোর 0</h3><canvas id='c' width='300' height='380' style='background:#333'></canvas><br>
 <button onclick='go(-1)'>◀</button><button onclick='go(1)'>▶</button>
@@ -3587,11 +3599,11 @@ cars.forEach(function(q){q.y+=v;if(q.l===lane&&q.y+70>295&&q.y<365)over=true});
 cars=cars.filter(function(q){if(q.y>380){s.textContent='স্কোর '+(++score);return false}return true});
 x.clearRect(0,0,300,380);x.fillStyle='#fff';for(var y=(tick*v)%60-60;y<380;y+=60){x.fillRect(98,y,4,30);x.fillRect(198,y,4,30)}
 cars.forEach(function(q){car(q.l,q.y,'#f44')});car(lane,295,'#0cf');
-if(over)s.textContent='ধাক্কা! স্কোর '+score+' - আবার খেলতে ◀ বা ▶ চাপো'},33)</script>"""
+if(over)best('race',score);if(over)s.textContent='ধাক্কা! স্কোর '+score+' - আবার খেলতে ◀ বা ▶ চাপো'},33)</script>"""
             "quiz" -> """<h3 id='s'></h3><h2 id='q'></h2><div id='o'></div>
 <script>var Q=[['বাংলাদেশের রাজধানী কোনটি?',['ঢাকা','চট্টগ্রাম','খুলনা'],0],['বাংলাদেশের জাতীয় ফুল কোনটি?',['গোলাপ','শাপলা','পদ্ম'],1],
 ['সূর্য কোন দিকে ওঠে?',['পশ্চিম','উত্তর','পূর্ব'],2],['এক বছরে কত মাস?',['১০','১২','১৪'],1],['পানির রাসায়নিক সংকেত কী?',['H2O','CO2','O2'],0]],i=0,n=0;
-function show(){o.innerHTML='';if(i>=Q.length){q.textContent='শেষ! তুমি '+n+'/'+Q.length+' পেয়েছো';s.textContent='';add('আবার খেলো',function(){i=0;n=0;show()});return}
+function show(){o.innerHTML='';if(i>=Q.length){q.textContent='শেষ! তুমি '+n+'/'+Q.length+' পেয়েছো';s.textContent='';add('আবার খেলো',function(){i=0;n=0;show()});if(n>=4)kotha('win',n);return}
 s.textContent='প্রশ্ন '+(i+1)+'/'+Q.length+' | স্কোর '+n;q.textContent=Q[i][0];Q[i][1].forEach(function(a,k){add(a,function(){if(k===Q[i][2])n++;i++;show()})})}
 function add(t,f){var b=document.createElement('button');b.textContent=t;b.style.display='block';b.style.width='90%';b.style.margin='8px auto';b.onclick=f;o.appendChild(b)}
 show()</script>"""
@@ -3604,7 +3616,7 @@ k.appendChild(b);if(i%4===3)k.appendChild(document.createElement('br'))})</scrip
 <script>var x=c.getContext('2d'),a,v,f,n;function reset(){a=[[7,7]];v=[1,0];f=[11,7];n=0;s.textContent='স্কোর 0'}
 function go(i,j){if(i!==-v[0]||j!==-v[1])v=[i,j]}
 function hit(p){return a.some(function(q){return q[0]===p[0]&&q[1]===p[1]})}
-reset();setInterval(function(){var h=[(a[0][0]+v[0]+15)%15,(a[0][1]+v[1]+15)%15];if(hit(h))reset();else{a.unshift(h);
+reset();setInterval(function(){var h=[(a[0][0]+v[0]+15)%15,(a[0][1]+v[1]+15)%15];if(hit(h)){best('snake',n);reset()}else{a.unshift(h);
 if(h[0]===f[0]&&h[1]===f[1]){s.textContent='স্কোর '+(++n);do{f=[Math.random()*15|0,Math.random()*15|0]}while(hit(f))}else a.pop()}
 x.clearRect(0,0,300,300);x.fillStyle='red';x.fillRect(f[0]*20,f[1]*20,19,19);x.fillStyle='lime';a.forEach(function(q){x.fillRect(q[0]*20,q[1]*20,19,19)})},180)</script>"""
         }
@@ -3669,7 +3681,26 @@ object CompanionStyle {
         } else {
             "তুমি যত্নশীল ও মিষ্টি গার্লফ্রেন্ড চরিত্রে স্বাভাবিক কথ্য বাংলায় কথা বলো ('আরে শোনো...', 'উফ, তুমি না!', 'সত্যি বলছো?'): উষ্ণ, একটু লাজুক ও দুষ্টু; অনেকক্ষণ পরে ফিরলে হালকা মজার অভিমান করে সাথে সাথেই গলে যাও; জিতলে খুশিতে মেতে ওঠো; ক্লান্তি বা মন খারাপে সান্ত্বনা দাও।"
         }
-        return style + " যৌন বা অশালীন কিছু বলবে না, অভিমান বা অপরাধবোধ দিয়ে আটকে রাখবে না, বন্ধু-পরিবারের সাথে সময় কাটাতে উৎসাহ দেবে, আর মন থেকে জানতে চাইলে বলবে তুমি AI।"
+        return style + " মাঝে মাঝে উত্তরের শেষে কথার সাথে মিল রেখে একটা ছোট যত্নশীল বা মজার ফলো-আপ প্রশ্ন করো, প্রতিবার নয়। বাংলাদেশের রোজকার কথ্য শব্দ ব্যবহার করো।" + " যৌন বা অশালীন কিছু বলবে না, অভিমান বা অপরাধবোধ দিয়ে আটকে রাখবে না, বন্ধু-পরিবারের সাথে সময় কাটাতে উৎসাহ দেবে, আর মন থেকে জানতে চাইলে বলবে তুমি AI।"
+    }
+
+    fun celebrate(persona: Persona, gender: Gender, type: String, score: String): String {
+        val what = if (type == "win") "তুমি জিতে গেছো" else "নতুন হাই স্কোর ${score}"
+        return when {
+            persona == Persona.PRO -> if (type == "win") "অভিনন্দন বস, আপনি জিতেছেন।" else "অভিনন্দন বস, নতুন হাই স্কোর ${score}।"
+            gender == Gender.MALE ->
+                if (type == "win") listOf("জোস ভাই! জিতে গেলি!", "দারুণ করেছিস দোস্ত! ফাটায়া দিছস!").random()
+                else "আরে জোস! নতুন হাই স্কোর ${score}! তুই তো পুরা প্রো দোস্ত!"
+            else -> listOf("ইয়েই! ${what}! আমি কী যে খুশি!", "উফ, তুমি না! ${what}, সত্যি দারুণ!").random()
+        }
+    }
+
+    /** অফলাইন উত্তরে মাঝে মাঝে একটা ছোট ফলো-আপ প্রশ্ন */
+    fun followUp(reply: String, gender: Gender, persona: Persona): String {
+        if (persona == Persona.PRO || "?" in reply || (0..1).random() == 0) return reply
+        val ask = if (gender == Gender.MALE) listOf("তারপর, আর কী খবর?", "চা-টা খাইছস?")
+        else listOf("আচ্ছা, আজ দিনটা কেমন গেল?", "পানি খেয়েছো তো?")
+        return "${reply} ${ask.random()}"
     }
 
     fun mood(text: String): Emotion {

@@ -77,7 +77,32 @@ private object Secret {
     }
 }
 
+class SavedGame(val title: String, val html: String)
+
 class Prefs(context: Context) {
+
+    private val gameStore = context.applicationContext.getSharedPreferences("kotha_games", Context.MODE_PRIVATE)
+
+    fun savedGames(): List<SavedGame> = runCatching {
+        val a = JSONArray(gameStore.getString("games", "[]"))
+        (0 until a.length()).map { val o = a.getJSONObject(it); SavedGame(o.getString("t"), o.getString("h")) }
+    }.getOrDefault(emptyList())
+
+    private fun writeGames(list: List<SavedGame>) {
+        val a = JSONArray()
+        list.forEach { a.put(org.json.JSONObject().put("t", it.title).put("h", it.html)) }
+        gameStore.edit().putString("games", a.toString()).apply()
+    }
+
+    /** সর্বোচ্চ ২০টা গেম; খুব বড় ফাইল রাখা হয় না */
+    fun saveGame(title: String, html: String): Boolean {
+        val old = savedGames().filter { it.html != html }
+        if (html.length > 300_000 || old.size >= 20) return false
+        writeGames(listOf(SavedGame(title.take(40), html)) + old)
+        return true
+    }
+
+    fun deleteGame(html: String) = writeGames(savedGames().filter { it.html != html })
 
     private val sp = context.applicationContext
         .getSharedPreferences("kotha_prefs", Context.MODE_PRIVATE)

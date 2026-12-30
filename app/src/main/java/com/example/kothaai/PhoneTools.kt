@@ -335,6 +335,15 @@ object PhoneTools {
         "টর্চ এখন চালানো গেল না, হয়তো ক্যামেরা অন্য কাজে ব্যস্ত।"
     }
 
+    /** সাইলেন্ট বা নরমাল রিংগার; ফোন অনুমতি না দিলে false */
+    fun setRinger(context: Context, silent: Boolean): Boolean = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.ringerMode = if (silent) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_NORMAL
+        true
+    } catch (e: SecurityException) {
+        false
+    }
+
     // ---------------- ভলিউম ----------------
 
     /** মিডিয়া ভলিউম বদলায়; ফেরত আসে পরে যা সত্যিই আছে তার বর্ণনা (যাচাই করা), না পারলে null */

@@ -179,6 +179,7 @@ class Commands(context: Context) {
         }
         UiState.orb = OrbState.THINKING
         if (readAloud(input, done)) return
+        if (ringer(input, done)) return
 
         if (BanglaBrain.has(input, "স্টপওয়াচ", "স্টপ ওয়াচ", "stopwatch")) {
             val stopWords = listOf("বন্ধ", "থামাও", "থামা", "stop").map { BanglaBrain.norm(it) }
@@ -1883,6 +1884,27 @@ fun main() {
         return true
     }
 
+    private fun ringer(input: String, done: (Reply) -> Unit): Boolean {
+        fun nfc(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFC)
+        val said = nfc(input).trim().trimEnd('।', '.', '!', '?')
+        val pattern = nfc("(?:ফোন(?:টা)? )?(সাইলেন্ট|silent|নরমাল|নর্মাল|normal)(?: মোড| mode)?(?: (?:চালু|অন|করো|কর|করে দাও|দাও|বন্ধ|অফ))*")
+        val match = Regex(pattern).matchEntire(said) ?: return false
+        val off = said.endsWith(nfc(" অফ")) || nfc(" বন্ধ") in said || nfc(" অফ ") in said
+        val silent = (match.groupValues[1] == nfc("সাইলেন্ট") || match.groupValues[1] == "silent") != off
+        if (PhoneTools.setRinger(app, silent)) {
+            done(Reply(if (silent) "ফোন সাইলেন্ট করে দিলাম।" else "ফোন নরমাল মোডে দিলাম।"))
+        } else {
+            runCatching {
+                app.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            done(Reply("এই পাতায় কথা AI-কে অনুমতি দাও, তারপর আবার বলো।"))
+        }
+        return true
+    }
+
     private fun handleMacro(cmd: MacroCommand, done: (Reply) -> Unit) {
         when (cmd) {
             is MacroCommand.Teach -> {
@@ -1996,6 +2018,8 @@ fun main() {
                 "race" -> "কার রেসিং"
                 "quiz" -> "কুইজ"
                 "3d" -> "3D রোড ডজ"
+                "3dspace" -> "3D স্পেস শুটার"
+                "3drun" -> "3D কিউব রান"
                 else -> "সাপ"
             }
             done("${reason} তাই অফলাইনের তৈরি ${name} গেমটা দিলাম।", HtmlApps.offline(kind))
@@ -2237,7 +2261,7 @@ fun main() {
 
         if (prefs.memories().none { it.question.trim().equals(raw.trim(), ignoreCase = true) }) {
             CompanionStyle.offline(raw, prefs.personality, prefs.voiceGender)?.let {
-                done(Reply(it, CompanionStyle.mood(raw)))
+                done(Reply(CompanionStyle.followUp(it, prefs.voiceGender, prefs.personality), CompanionStyle.mood(raw)))
                 return true
             }
         }
@@ -2789,7 +2813,9 @@ internal object AiClient {
 
     const val GAME_TASK =
         "Return only one complete self-contained HTML file (<!DOCTYPE html> to </html>) with inline CSS and JavaScript, " +
-            "mobile friendly with large touch controls, a restart button, no external links or assets, under 400 lines."
+            "mobile friendly with large touch controls, a restart button, no external links or assets, under 400 lines. Show a scoreboard and levels that get faster. " +
+            "When the player wins call if(window.KothaBridge)KothaBridge.onGameEvent('win',score); " +
+            "on a new high score call it once at game over with 'highscore'."
 
     private const val RULES =
         "তুমি কথা, একজন বাঙালি মেয়ে সহকারী। ২ থেকে ৪ বাক্যে, মার্কডাউন ছাড়া উত্তর দাও।\n" +

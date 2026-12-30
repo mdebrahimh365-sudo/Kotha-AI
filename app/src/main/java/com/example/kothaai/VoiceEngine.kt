@@ -378,6 +378,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             chunk.endsWith("?") -> { dp += 0.025f; dr += 0.005f }
             chunk.endsWith("!") -> { dp += 0.03f; dr += 0.02f }
         }
+        if (chunk.startsWith("আরে") || chunk.startsWith("উফ")) dp += 0.01f
         if (count > 1 && index == count - 1) dp -= 0.015f
         if (chunk.length < 20) dr -= 0.02f
         if (chunk.contains("...") || chunk.contains("…")) dr -= 0.02f

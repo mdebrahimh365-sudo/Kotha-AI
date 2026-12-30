@@ -392,6 +392,17 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
         onChanged()
         if (BanglaBrain.has(text, "গেম", "game")) HtmlApps.extract(r.text)?.let { studioSeed = it }
     }
+    LaunchedEffect(gameEvent) {
+        val (type, score) = gameEvent ?: return@LaunchedEffect
+        gameEvent = null
+        prefs.recordUse()
+        prefs.awardXp(if (type == "win") 10 else 5)
+        if (type == "win") prefs.gameWinStreak = prefs.gameWinStreak + 1
+        val line = CompanionStyle.celebrate(prefs.personality, prefs.voiceGender, type, BanglaBrain.toBnDigits(score.toString()))
+        toast(context, line)
+        voice.speak(Reply(line, Emotion.HAPPY))
+        onChanged()
+    }
     LaunchedEffect(studioSeed) {
         val seed = studioSeed ?: return@LaunchedEffect
         if (gameChat.lastHtml != seed) {
@@ -2784,7 +2795,7 @@ private fun loadPhoto(context: android.content.Context, uri: android.net.Uri): a
 
 private fun editPhoto(source: android.graphics.Bitmap, prompt: String): android.graphics.Bitmap? {
     fun n(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFC)
-    val p = n(prompt)
+    val p = n(captionPattern.replace(prompt, ""))
     fun has(vararg keys: String): Boolean = keys.any { n(it) in p }
     var changed = false
     var base = source
@@ -2820,7 +2831,15 @@ private fun editPhoto(source: android.graphics.Bitmap, prompt: String): android.
     }
     if (has("সাদা-কালো", "সাদা কালো", "grayscale", "black and white")) saturation(0f)
     if (has("রঙিন", "saturation", "স্যাচুরেশন")) saturation(1.5f)
-    if (has("ভিন্টেজ", "সেপিয়া", "vintage", "sepia")) {
+    if (has("সিনেমাটিক", "cinematic")) {
+        saturation(0.85f)
+        tone(1.15f, 1.03f, 1.05f, -18f)
+    }
+    if (has("নিয়ন", "neon")) {
+        saturation(2f)
+        tone(1.18f, 0.95f, 1.35f, -12f)
+    }
+    if (has("ভিন্টেজ", "ভিনটেজ", "সেপিয়া", "vintage", "sepia")) {
         saturation(0f)
         tone(1.1f, 0.95f, 0.75f, 10f)
     }
@@ -2836,15 +2855,26 @@ private fun editPhoto(source: android.graphics.Bitmap, prompt: String): android.
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     paint.colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
     canvas.drawBitmap(base, 0f, 0f, paint)
-    val caption = Regex("(?:লেখা|ক্যাপশন|caption|text)\\s*:\\s*(.+)", RegexOption.IGNORE_CASE)
-        .find(prompt)?.groupValues?.get(1)
-    if (caption != null) {
+    if (has("সিনেমাটিক", "cinematic")) {
+        val bar = android.graphics.Paint().apply { color = android.graphics.Color.BLACK }
+        val h = out.height * 0.08f
+        canvas.drawRect(0f, 0f, out.width.toFloat(), h, bar)
+        canvas.drawRect(0f, out.height - h, out.width.toFloat(), out.height.toFloat(), bar)
+    }
+    val found = captionPattern.find(prompt)
+    if (found != null) {
+        val words = found.groupValues[1].trim()
+        val mark = found.value.startsWith("ওয়াটারমার্ক") || found.value.startsWith("watermark", ignoreCase = true)
         val ink = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         ink.color = android.graphics.Color.WHITE
-        ink.textSize = out.width / 16f
-        ink.textAlign = android.graphics.Paint.Align.CENTER
+        ink.textSize = out.width / (if (mark) 28f else 16f)
+        ink.textAlign = if (mark) android.graphics.Paint.Align.RIGHT else android.graphics.Paint.Align.CENTER
         ink.setShadowLayer(8f, 2f, 2f, android.graphics.Color.BLACK)
-        canvas.drawText(caption, out.width / 2f, out.height - ink.textSize, ink)
+        // লম্বা লেখা ছবির বাইরে যেন না যায়
+        val wide = ink.measureText(words)
+        if (wide > out.width * 0.92f) ink.textSize *= out.width * 0.92f / wide
+        if (mark) ink.alpha = 170
+        canvas.drawText(words, if (mark) out.width * 0.96f else out.width / 2f, out.height - out.width / 16f, ink)
         changed = true
     }
     return if (changed) out else null
@@ -2934,6 +2964,7 @@ private fun GameDialog(html: String, onClose: () -> Unit) {
                         }
                         // গেমের alert()/confirm() দেখানোর জন্য
                         webChromeClient = android.webkit.WebChromeClient()
+                        addJavascriptInterface(KothaGameBridge(), "KothaBridge")
                         // নিজস্ব ঠিকানা না দিলে localStorage (হাই-স্কোর) গেম ভেঙে দেয়
                         loadDataWithBaseURL("https://game.kotha.invalid/", html, "text/html", "UTF-8", null)
                     }
@@ -3186,7 +3217,7 @@ private fun studioCommand(words: String): String {
     return text
 }
 
-private val captionPattern = Regex("(?:লেখা|ক্যাপশন|caption|text)\\s*:\\s*(.+)", RegexOption.IGNORE_CASE)
+private val captionPattern = Regex("(?:লেখা|ক্যাপশন|caption|text|ওয়াটারমার্ক|watermark)\\s*:\\s*(.+)", RegexOption.IGNORE_CASE)
 
 private fun hasCaption(text: String): Boolean = captionPattern.containsMatchIn(text)
 
@@ -3212,7 +3243,9 @@ private fun videoLook(old: VideoLook, command: String): VideoLook? {
     val caption = captionPattern.find(command)?.groupValues?.get(1)?.trim()
     val words = captionPattern.replace(command, "")
     val tint = when {
-        BanglaBrain.has(words, "ভিন্টেজ", "সেপিয়া", "vintage", "sepia") -> 0x55A0702AL
+        BanglaBrain.has(words, "ভিন্টেজ", "ভিনটেজ", "সেপিয়া", "vintage", "sepia") -> 0x55A0702AL
+        BanglaBrain.has(words, "সিনেমাটিক", "cinematic") -> 0x33004D66L
+        BanglaBrain.has(words, "নিয়ন", "neon") -> 0x40D500F9L
         BanglaBrain.has(words, "উষ্ণ", "warm") -> 0x40FF8A00L
         BanglaBrain.has(words, "কুল", "শীতল", "cool") -> 0x40007BFFL
         BanglaBrain.has(words, "অন্ধকার", "dark") -> 0x66000000L
@@ -3423,6 +3456,23 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
         }
     }
 
+    var overlay by remember { mutableStateOf<String?>(null) }
+    overlay?.let { kind ->
+        var words by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { overlay = null },
+            title = { Text(if (kind == "লেখা") "ছবিতে বাংলা লেখা" else "ওয়াটারমার্ক") },
+            text = { androidx.compose.material3.OutlinedTextField(words, { words = it }) },
+            confirmButton = {
+                TextButton(enabled = words.isNotBlank(), onClick = {
+                    overlay = null
+                    send("${kind}: ${words}")
+                }) { Text("বসাও") }
+            },
+            dismissButton = { TextButton(onClick = { overlay = null }) { Text("বাতিল") } }
+        )
+    }
+
     GeminiChat(
         pal = pal,
         title = "🎨 AI স্টুডিও",
@@ -3473,9 +3523,9 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
             val isVideo = session.pendingVideo != null || (waitingPhoto == null && session.video != null)
             val isPhoto = waitingPhoto != null || (session.pendingVideo == null && session.current != null)
             val tools = when {
-                isVideo -> listOf("সাদা-কালো", "ভিন্টেজ", "উষ্ণ", "কুল", "অন্ধকার", "উজ্জ্বল", "আসল ভিডিও")
+                isVideo -> listOf("সিনেমাটিক", "নিয়ন", "সাদা-কালো", "ভিন্টেজ", "উষ্ণ", "কুল", "অন্ধকার", "উজ্জ্বল", "আসল ভিডিও")
                 isPhoto -> listOf(
-                    BanglaBrain.CAPTION_CHIP, "ভিন্টেজ", "সাদা-কালো", "উজ্জ্বল", "কনট্রাস্ট", "উষ্ণ", "কুল",
+                    BanglaBrain.CAPTION_CHIP, "সিনেমাটিক", "নিয়ন", "✍ বাংলা টেক্সট", "© ওয়াটারমার্ক", "ভিন্টেজ", "সাদা-কালো", "উজ্জ্বল", "কনট্রাস্ট", "উষ্ণ", "কুল",
                     "1:1 প্রোফাইল", "9:16 রিলস", "16:9 ইউটিউব", "AI আইডিয়া", "লেখা পড়ো", "আসল ছবি"
                 )
                 else -> emptyList()
@@ -3485,7 +3535,16 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    tools.forEach { tool -> ChatChip(tool) { send(tool) } }
+                    tools.forEach { tool ->
+                        ChatChip(tool) {
+                            when (tool) {
+                                "✍ বাংলা টেক্সট" -> overlay = "লেখা"
+                                "© ওয়াটারমার্ক" -> overlay = "ওয়াটারমার্ক"
+                                else -> send(tool)
+                            }
+                            Unit
+                        }
+                    }
                 }
             }
         }
@@ -3552,6 +3611,36 @@ private fun copyText(context: Context, text: String) {
 @Composable
 private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, onSpeak: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    var showSaved by remember { mutableStateOf(false) }
+    if (showSaved) {
+        var games by remember { mutableStateOf(prefs.savedGames()) }
+        AlertDialog(
+            onDismissRequest = { showSaved = false },
+            title = { Text("📂 সেভ করা গেম") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    if (games.isEmpty()) Text("এখনো কোনো গেম সেভ করা নেই।")
+                    games.forEach { game ->
+                        Text(game.title, fontWeight = FontWeight.Bold)
+                        PlayGameButton(game.html)
+                        Row {
+                            TextButton(onClick = {
+                                session.lastHtml = game.html
+                                session.say(false, "সেভ করা গেম: ${game.title}", html = game.html)
+                                showSaved = false
+                            }) { Text("✏ বদলাও") }
+                            TextButton(onClick = {
+                                prefs.deleteGame(game.html)
+                                games = prefs.savedGames()
+                            }) { Text("মুছো") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSaved = false }) { Text("বন্ধ") } }
+        )
+    }
 
     fun send(text: String) {
         val words = text.trim()
@@ -3583,7 +3672,8 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
         greeting = "হাই! আজকে কী গেম বানাব?",
         hint = "কী গেম বানাবেন বা কী বদলাবেন বলুন...",
         busyText = "গেম বানাচ্ছি… দেড় মিনিট পর্যন্ত লাগতে পারে",
-        starters = listOf("সাপ গেম", "3D কিউব রান", "কার রেসিং", "কুইজ গেম").map { name -> name to { send("${name} বানাও") } },
+        starters = listOf("সাপ গেম", "3D কিউব রান", "3D স্পেস শুটার", "কার রেসিং", "কুইজ গেম").map { name -> name to { send(if ("গেম" in name) "${name} বানাও" else "${name} গেম বানাও") } } +
+            listOf<Pair<String, () -> Unit>>("📂 সেভ করা গেম" to { showSaved = true }),
         onClose = onClose,
         onSend = {
             if (!session.busy) {
@@ -3599,6 +3689,7 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    ChatChip("📂 সেভ করা গেম") { showSaved = true }
                     ChatChip("🔄 আপডেট করো") { send("গেমটা আরও সুন্দর আর মজাদার করে আপডেট করো") }
                     listOf("আরও দ্রুত করো", "রঙ বদলাও", "লেভেল যোগ করো", "কীভাবে খেলব?")
                         .forEach { tip -> ChatChip(tip) { send(tip) } }
@@ -3612,6 +3703,10 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
                 PlayGameButton(code)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChatChip("📋 কোড কপি") { copyText(context, code) }
+                    ChatChip("💾 সেভ গেম") {
+                        val title = session.messages.firstOrNull { it.you }?.text ?: "আমার গেম"
+                        toast(context, if (prefs.saveGame(title, code)) "গেম সেভ হয়েছে" else "সেভ হলো না: তালিকা ভরা বা গেম খুব বড়")
+                    }
                     ChatChip("📤 শেয়ার করো") {
                         val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, code) }
                         context.startActivity(Intent.createChooser(share, "গেম শেয়ার করো"))
@@ -4114,4 +4209,27 @@ private var studioSeed by mutableStateOf<String?>(null)
 @Composable
 private fun StudioButton(html: String) {
     TextButton(onClick = { studioSeed = html }) { Text("🎮 গেম স্টুডিওতে খুলুন") }
+}
+
+private var gameEvent by mutableStateOf<Pair<String, Int>?>(null)
+
+/** গেমের JavaScript থেকে শুধু জেতা/হাই-স্কোরের খবর আসে */
+class KothaGameBridge {
+    private var last = 0L
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    @android.webkit.JavascriptInterface
+    fun onGameEvent(type: String?, score: Double) {
+        if (type != "win" && type != "highscore") return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - last < 8000) return
+        last = now
+        val points = if (score.isNaN()) 0 else score.coerceIn(0.0, 1_000_000.0).toInt()
+        main.post { gameEvent = type to points }
+    }
+
+    @android.webkit.JavascriptInterface
+    fun onGameEvent(type: String?) {
+        onGameEvent(type, 0.0)
+    }
 }
