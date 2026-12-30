@@ -17,13 +17,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Set version 4.1 (41) and release signing
+      - name: Set version 4.2 (42) and release signing
         run: |
           test -f debug.keystore || { echo "debug.keystore is missing from the repo root"; exit 1; }
           F=$(ls app/build.gradle app/build.gradle.kts 2>/dev/null | head -1)
           test -n "$F" || { echo "app/build.gradle(.kts) not found"; exit 1; }
-          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 41/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.1\"/" "$F"
-          grep -q "versionCode = 41" "$F" || { echo "versionCode not found in $F"; exit 1; }
+          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 42/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.2\"/" "$F"
+          grep -q "versionCode = 42" "$F" || { echo "versionCode not found in $F"; exit 1; }
           if ! grep -q "release-signing.gradle" "$F"; then
             case "$F" in
               *.kts) printf '\napply(from = "release-signing.gradle")\n' >> "$F" ;;
@@ -42,7 +42,7 @@ jobs:
           grep -q "4a7c412c74461d4b00b7aeb21569c625d42d7ca4327cc6afd70047dc36219cb7" <<< "$CERTS" || { echo "APK was not signed with the repo key"; exit 1; }
           INFO=$("$TOOLS/aapt2" dump badging "$APK")
           if grep -q "application-debuggable" <<< "$INFO"; then echo "APK is still debuggable"; exit 1; fi
-          grep -q "versionCode='41' versionName='4.1'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
+          grep -q "versionCode='42' versionName='4.2'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
           if gh release download v4.0 --pattern '*.apk' --dir old; then
             NEW_ID=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$INFO")
             OLD_ID=$("$TOOLS/aapt2" dump badging old/*.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
@@ -53,20 +53,20 @@ jobs:
           if grep -qs 'isAccessibilityTool="true"' app/src/main/res/xml/accessibility_service_config.xml; then
             echo "::warning::isAccessibilityTool=true can trigger a Play Protect 'deceptive accessibility tool' warning"
           fi
-          cp "$APK" KothaAI-v4.1.apk
+          cp "$APK" KothaAI-v4.2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: KothaAI-v41
-          path: KothaAI-v4.1.apk
+          name: KothaAI-v42
+          path: KothaAI-v4.2.apk
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.1
-          name: কথা AI v4.1
+          tag_name: v4.2
+          name: কথা AI v4.2
           make_latest: 'true'
           fail_on_unmatched_files: true
-          files: KothaAI-v4.1.apk
+          files: KothaAI-v4.2.apk
           body: |
-            • এখন সাইন করা রিলিজ APK (ডিবাগ বিল্ড নয়)
+            • নতুন অফিসিয়াল অ্যাপ আইকন
             • v4.0-এর ওপর সরাসরি আপডেট হবে, আনইনস্টল করতে হবে না
