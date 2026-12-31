@@ -858,116 +858,148 @@ private fun Avatar(state: OrbState, emotion: Emotion, gender: Gender, color: Col
             last = now
         }
     }
-    val skin = Color(0xFFFFDCC2)
-    val ink = Color(0xFF2B2B2B)
-    val lip = Color(0xFF9A2E43)
+    val female = gender == Gender.FEMALE
     Canvas(
         Modifier
             .size(190.dp)
             .pointerInput(Unit) { detectTapGestures { tap() } }
     ) {
-        val c = center
-        val r = size.minDimension * 0.27f
-        val female = gender == Gender.FEMALE
-        val hair = if (female) Color(0xFF7B2CBF) else Color(0xFF263238)
+        val u = size.minDimension / 200f
+        val ox = center.x - 100f * u
+        val top = center.y - 100f * u
+        val oy = top + sin(clock * 1.8f) * 1.3f * u // শ্বাস নেওয়ার দুলুনি
+        fun pt(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
+        fun shape(vararg v: Float) = androidx.compose.ui.graphics.Path().apply {
+            moveTo(ox + v[0] * u, oy + v[1] * u)
+            var i = 2
+            while (i + 5 < v.size) {
+                cubicTo(ox + v[i] * u, oy + v[i + 1] * u, ox + v[i + 2] * u, oy + v[i + 3] * u, ox + v[i + 4] * u, oy + v[i + 5] * u)
+                i += 6
+            }
+            close()
+        }
+        fun vert(a: Color, b: Color, y0: Float, y1: Float) = Brush.verticalGradient(listOf(a, b), startY = oy + y0 * u, endY = oy + y1 * u)
+        fun glow(c: Color, x: Float, y: Float, r: Float) =
+            drawCircle(Brush.radialGradient(listOf(c, Color.Transparent), center = pt(x, y), radius = r * u), r * u, pt(x, y))
+        fun arc(c: Color, x: Float, y: Float, w: Float, h: Float, start: Float, sweep: Float, line: Float) =
+            drawArc(c, start, sweep, false, pt(x, y), Size(w * u, h * u), style = Stroke(width = line * u, cap = StrokeCap.Round))
 
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(color.copy(alpha = 0.35f), Color.Transparent), center = c, radius = r * 3.2f
-            ),
-            radius = r * 3.2f, center = c
-        )
+        val active = state == OrbState.LISTENING || state == OrbState.SPEAKING
+        val hairTop = if (female) Color(0xFFB15CFF) else Color(0xFF3D5A80)
+        val hairLow = if (female) Color(0xFF3A1570) else Color(0xFF10182B)
+        val iris = if (female) Color(0xFFD63AF9) else Color(0xFF00B8F5)
+        val ink = Color(0xFF231A35)
+        val lip = Color(0xFFC2446A)
+
+        // পেছনের আভা আর সাউন্ড-ওয়েভ রিং
+        glow(color.copy(alpha = 0.55f), 100f, 96f, 98f)
         for (i in 0 until 3) {
             val q = (phase + i / 3f) % 1f
-            drawCircle(
-                color = color.copy(alpha = (1f - q) * 0.5f),
-                radius = r * (1.5f + q * 1.1f),
-                center = c,
-                style = Stroke(width = 2.dp.toPx())
-            )
+            drawCircle(color.copy(alpha = (1f - q) * if (active) 0.8f else 0.25f), (70f + q * 28f) * u, pt(100f, 100f), style = Stroke(width = 1.6f * u))
         }
-        // লম্বা চুল (মেয়ে) পিছনে
+        if (active) {
+            for (i in 0 until 36) {
+                val a = i * 0.174533f
+                val len = 3f + 8f * abs(sin(clock * 7f + i * 1.7f))
+                val dx = kotlin.math.cos(a)
+                val dy = sin(a)
+                drawLine(color.copy(alpha = 0.7f), pt(100f + dx * 86f, 100f + dy * 86f), pt(100f + dx * (86f + len), 100f + dy * (86f + len)), strokeWidth = 1.8f * u, cap = StrokeCap.Round)
+            }
+        }
+        // পেছনের চুল
         if (female) {
-            drawOval(hair, Offset(c.x - r * 1.2f, c.y - r * 1.15f), Size(r * 2.4f, r * 3.1f))
+            drawPath(shape(100f, 26f, 52f, 26f, 48f, 70f, 50f, 112f, 52f, 138f, 38f, 156f, 48f, 170f, 66f, 180f, 82f, 162f, 100f, 160f,
+                118f, 162f, 134f, 180f, 152f, 170f, 162f, 156f, 148f, 138f, 150f, 112f, 152f, 70f, 148f, 26f, 100f, 26f), vert(hairTop, hairLow, 30f, 175f))
         }
-        // জামা আর গলা
-        drawRoundRect(
-            color.copy(alpha = 0.9f), Offset(c.x - r * 1.15f, c.y + r * 1.2f), Size(r * 2.3f, r * 1.1f),
-            CornerRadius(r * 0.5f, r * 0.5f)
-        )
-        drawRoundRect(skin, Offset(c.x - r * 0.28f, c.y + r * 0.8f), Size(r * 0.56f, r * 0.6f), CornerRadius(r * 0.2f, r * 0.2f))
-        // মুখ
-        drawOval(skin, Offset(c.x - r * 0.92f, c.y - r), Size(r * 1.84f, r * 2.05f))
-        // সামনের চুল
-        if (female) {
-            drawArc(hair, 180f, 180f, true, Offset(c.x - r * 0.98f, c.y - r * 1.08f), Size(r * 1.96f, r * 1.45f))
-            drawArc(hair, 90f, 90f, true, Offset(c.x - r * 0.98f, c.y - r * 0.55f), Size(r * 0.55f, r * 1.3f))
-            drawArc(hair, 0f, 90f, true, Offset(c.x + r * 0.43f, c.y - r * 0.55f), Size(r * 0.55f, r * 1.3f))
-        } else {
-            drawArc(hair, 180f, 180f, true, Offset(c.x - r * 0.95f, c.y - r * 1.1f), Size(r * 1.9f, r * 1.05f))
-            drawRoundRect(hair, Offset(c.x - r * 0.95f, c.y - r * 0.62f), Size(r * 0.22f, r * 0.45f), CornerRadius(r * 0.1f, r * 0.1f))
-            drawRoundRect(hair, Offset(c.x + r * 0.73f, c.y - r * 0.62f), Size(r * 0.22f, r * 0.45f), CornerRadius(r * 0.1f, r * 0.1f))
-        }
-        // গাল
-        val blush = if (female || emotion == Emotion.AFFECTIONATE) 0.38f else 0.14f
-        drawCircle(pal.pink.copy(alpha = blush), r * 0.15f, Offset(c.x - r * 0.55f, c.y + r * 0.3f))
-        drawCircle(pal.pink.copy(alpha = blush), r * 0.15f, Offset(c.x + r * 0.55f, c.y + r * 0.3f))
-        // চোখ (ঝিমুনি)
-        val blink = (clock % 4f) < 0.14f
-        val eyeH = when {
-            blink -> r * 0.04f
-            emotion == Emotion.SAD -> r * 0.13f
-            else -> r * 0.18f
-        }
-        val ey = c.y - r * 0.05f
+        // কাঁধ, গলা, কলার
+        val cloth = if (female) Color(0xFF5B2A86) else Color(0xFF17304F)
+        drawPath(shape(34f, 192f, 38f, 166f, 56f, 154f, 84f, 148f, 94f, 146f, 106f, 146f, 116f, 148f, 144f, 154f, 162f, 166f, 166f, 192f,
+            130f, 198f, 70f, 198f, 34f, 192f), vert(cloth, Color(0xFF0D1023), 148f, 198f))
+        drawPath(shape(88f, 122f, 90f, 138f, 88f, 148f, 82f, 152f, 92f, 166f, 108f, 166f, 118f, 152f, 112f, 148f, 110f, 138f, 112f, 122f),
+            vert(Color(0xFFE9A98F), Color(0xFFFFD9C4), 122f, 162f))
         for (side in listOf(-1f, 1f)) {
-            val ex = c.x + side * r * 0.4f
-            drawOval(ink, Offset(ex - r * 0.09f, ey - eyeH / 2f), Size(r * 0.18f, eyeH))
-            // ভুরু: রাগে ভেতরের মাথা নিচে, মন খারাপে ভেতরের মাথা উপরে
-            val slant = when (emotion) {
-                Emotion.ANGRY -> r * 0.1f
-                Emotion.SAD -> -r * 0.1f
+            drawLine(color, pt(100f + side * 19f, 151f), pt(100f, if (female) 172f else 178f), strokeWidth = 3f * u, cap = StrokeCap.Round)
+        }
+        glow(color, 100f, if (female) 174f else 180f, 7f)
+        drawCircle(Color.White, 2f * u, pt(100f, if (female) 174f else 180f))
+        // কান আর মুখের গড়ন
+        for (x in listOf(57f, 131f)) drawOval(Color(0xFFF6BFA4), pt(x, 86f), Size(12f * u, 20f * u))
+        drawPath(shape(62f, 80f, 62f, 50f, 80f, 40f, 100f, 40f, 120f, 40f, 138f, 50f, 138f, 80f,
+            138f, 108f, 118f, 138f, 100f, 138f, 82f, 138f, 62f, 108f, 62f, 80f),
+            Brush.radialGradient(listOf(Color(0xFFFFEBDD), Color(0xFFFFD3BB), Color(0xFFEFAF95)), center = pt(92f, 80f), radius = 66f * u))
+
+        // চোখ, ভুরু
+        val shy = emotion == Emotion.AFFECTIONATE
+        val excited = emotion == Emotion.PLAYFUL
+        val tired = emotion == Emotion.SAD
+        val blink = (clock % 4.2f) < 0.13f
+        val closedSmile = emotion == Emotion.FAREWELL
+        val h = (if (female) 15f else 12f) * (if (tired) 0.65f else if (excited) 1.15f else 1f)
+        for (side in listOf(-1f, 1f)) {
+            val x = 100f + side * 18f
+            if (blink || closedSmile) {
+                arc(ink, x - 9f, 91f, 18f, 8f, if (closedSmile) 200f else 20f, 140f, 2.4f)
+            } else {
+                glow(iris.copy(alpha = 0.3f), x, 94f, 15f)
+                drawOval(Color.White, pt(x - 9f, 94f - h / 2f), Size(18f * u, h * u))
+                val ir = minOf(6.4f, h / 2f)
+                val iy = if (shy) 95f else 94f
+                drawCircle(Brush.verticalGradient(listOf(ink, iris), startY = oy + (iy - ir) * u, endY = oy + (iy + ir) * u), ir * u, pt(x, iy))
+                drawCircle(ink, ir * 0.42f * u, pt(x, iy))
+                drawCircle(Color.White, ir * 0.34f * u, pt(x + 2.2f, iy - ir * 0.4f))
+                drawCircle(Color.White.copy(alpha = 0.8f), ir * (if (excited) 0.28f else 0.17f) * u, pt(x - 2.4f, iy + ir * 0.4f))
+                arc(ink, x - 9.5f, 94f - h / 2f - 0.5f, 19f, h, 195f, 150f, if (female) 2.6f else 2f)
+            }
+            val tilt = when (emotion) {
+                Emotion.ANGRY -> 4f
+                Emotion.SAD -> -3.5f
                 else -> 0f
             }
-            val browY = ey - r * 0.33f
-            val leftY = if (side < 0) browY - slant else browY + slant
-            val rightY = if (side < 0) browY + slant else browY - slant
-            drawLine(
-                ink, Offset(ex - r * 0.16f, leftY), Offset(ex + r * 0.16f, rightY),
-                strokeWidth = r * 0.05f, cap = StrokeCap.Round
-            )
+            val by = if (excited) 77f else 80f
+            drawLine(hairLow, pt(x - side * 8f, by + tilt), pt(x + side * 9f, by - tilt), strokeWidth = (if (female) 2.2f else 3.4f) * u, cap = StrokeCap.Round)
         }
-        // মুখ
-        val my = c.y + r * 0.48f
-        val lineW = r * 0.07f
+        // নাক, গাল
+        arc(Color(0xFFD9907A), 97f, 102f, 6f, 6f, 30f, 120f, 1.6f)
+        val blush = if (shy) 0.75f else if (female) 0.45f else 0.2f
+        glow(pal.pink.copy(alpha = blush), 74f, 109f, 12f)
+        glow(pal.pink.copy(alpha = blush), 126f, 109f, 12f)
+        // ঠোঁট
         when {
             state == OrbState.SPEAKING -> {
-                val open = 0.3f + 0.7f * abs(sin(clock * 9f))
-                drawOval(lip, Offset(c.x - r * 0.2f, my - r * 0.14f * open), Size(r * 0.4f, r * 0.3f * open))
+                val open = 2f + 7f * abs(sin(clock * 11f)) + 3f * abs(sin(clock * 6.3f))
+                drawOval(Color(0xFF6E1F3A), pt(92f, 120f - open / 2f), Size(16f * u, open * u))
+                drawOval(lip, pt(92f, 120f - open / 2f), Size(16f * u, open * u), style = Stroke(width = 1.8f * u))
             }
-            emotion == Emotion.HAPPY || emotion == Emotion.AFFECTIONATE ->
-                drawArc(lip, 10f, 160f, false, Offset(c.x - r * 0.3f, my - r * 0.22f), Size(r * 0.6f, r * 0.4f),
-                    style = Stroke(width = lineW, cap = StrokeCap.Round))
-            emotion == Emotion.SAD || emotion == Emotion.ANGRY ->
-                drawArc(lip, 200f, 140f, false, Offset(c.x - r * 0.22f, my - r * 0.02f), Size(r * 0.44f, r * 0.3f),
-                    style = Stroke(width = lineW, cap = StrokeCap.Round))
-            else ->
-                drawArc(lip, 20f, 140f, false, Offset(c.x - r * 0.2f, my - r * 0.14f), Size(r * 0.4f, r * 0.26f),
-                    style = Stroke(width = lineW, cap = StrokeCap.Round))
+            emotion == Emotion.HAPPY || excited -> {
+                drawArc(Color(0xFF8E2A4B), 0f, 180f, true, pt(88f, 109f), Size(24f * u, 20f * u))
+                drawLine(Color.White, pt(91f, 120f), pt(109f, 120f), strokeWidth = 2f * u, cap = StrokeCap.Round)
+            }
+            emotion == Emotion.SAD || emotion == Emotion.ANGRY -> arc(lip, 91f, 119f, 18f, 10f, 205f, 130f, 2.4f)
+            shy -> arc(lip, 94f, 112f, 12f, 10f, 30f, 120f, 2.4f)
+            else -> arc(lip, 89f, 107f, 22f, 16f, 35f, 110f, 2.4f)
+        }
+        // সামনের চুল আর হাইলাইট
+        val fringe = if (female) {
+            shape(58f, 100f, 50f, 50f, 70f, 30f, 100f, 30f, 132f, 30f, 150f, 52f, 142f, 100f,
+                136f, 82f, 134f, 74f, 130f, 68f, 112f, 72f, 100f, 62f, 96f, 52f, 88f, 70f, 76f, 76f, 66f, 76f, 62f, 84f, 58f, 100f)
+        } else {
+            shape(61f, 88f, 54f, 52f, 68f, 30f, 96f, 30f, 108f, 20f, 128f, 24f, 130f, 34f, 144f, 42f, 144f, 62f, 139f, 88f,
+                136f, 72f, 132f, 66f, 126f, 60f, 110f, 70f, 86f, 70f, 70f, 64f, 66f, 70f, 64f, 76f, 61f, 88f)
+        }
+        drawPath(fringe, vert(hairTop, hairLow, 26f, 96f))
+        arc(Color.White.copy(alpha = 0.35f), 72f, 37f, 56f, 30f, 205f, 80f, 2.6f)
+        // শুনছে: কানে জ্বলজ্বলে ইয়ারপিস
+        if (state == OrbState.LISTENING) {
+            for (x in listOf(60f, 140f)) {
+                glow(color, x, 97f, 13f)
+                drawCircle(Color.White, 3f * u, pt(x, 97f))
+            }
         }
         // ভাবছে: মাথার উপরে তিনটে বিন্দু
         if (state == OrbState.THINKING) {
             for (i in 0 until 3) {
-                val a = (0.3f + 0.7f * abs(sin(clock * 4f - i * 0.8f)))
-                drawCircle(color.copy(alpha = a), r * 0.09f, Offset(c.x + (i - 1) * r * 0.3f, c.y - r * 1.45f))
+                drawCircle(color.copy(alpha = 0.3f + 0.7f * abs(sin(clock * 4f - i * 0.8f))), 4f * u, pt(86f + i * 14f, 14f))
             }
-        }
-        // শুনছে: দুই পাশে হেডসেটের মতো বাঁক
-        if (state == OrbState.LISTENING) {
-            drawArc(color.copy(alpha = 0.8f), 120f, 120f, false, Offset(c.x - r * 1.12f, c.y - r * 0.4f), Size(r * 0.5f, r * 1.0f),
-                style = Stroke(width = r * 0.07f, cap = StrokeCap.Round))
-            drawArc(color.copy(alpha = 0.8f), 300f, 120f, false, Offset(c.x + r * 0.62f, c.y - r * 0.4f), Size(r * 0.5f, r * 1.0f),
-                style = Stroke(width = r * 0.07f, cap = StrokeCap.Round))
         }
     }
 }
@@ -999,18 +1031,21 @@ private fun LookPill(avatarOn: Boolean, gender: Gender, pal: Pal, onPick: (Int) 
     val selected = if (!avatarOn) 0 else if (gender == Gender.MALE) 2 else 1
     Row(
         Modifier
+            .fillMaxWidth()
             .border(1.5.dp, pal.cyan, RoundedCornerShape(50))
             .clip(RoundedCornerShape(50))
     ) {
-        listOf("🔮 Orb", "👧 মেয়ে", "👦 ছেলে").forEachIndexed { i, text ->
+        listOf("Orb", "মেয়ে", "ছেলে").forEachIndexed { i, text ->
             val on = selected == i
             Box(
                 Modifier
+                    .weight(1f)
                     .background(if (on) pal.cyan.copy(alpha = 0.35f) else Color.Transparent)
                     .clickable { onPick(i) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(text, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = pal.text)
+                Text(text, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = pal.text, maxLines = 1)
             }
         }
     }
@@ -1554,7 +1589,15 @@ private fun HomeTab(
             } else {
                 Orb(UiState.orb, color, onOrbTap, 190.dp)
             }
-            Text(UiState.orb.label, color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp, textAlign = TextAlign.Center)
+            Box(
+                Modifier
+                    .padding(top = 8.dp)
+                    .background(color.copy(alpha = 0.16f), RoundedCornerShape(50))
+                    .border(1.dp, color.copy(alpha = 0.7f), RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(UiState.orb.label, color = color, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, textAlign = TextAlign.Center)
+            }
             if (UiState.gender == Gender.MALE && UiState.maleVoiceReal == false) {
                 Text("(আলাদা ছেলের কণ্ঠ নেই, গলা ভারী করা)", fontSize = 9.sp, color = pal.sub, textAlign = TextAlign.Center)
             }
@@ -4122,12 +4165,33 @@ private fun newer(remote: String, local: String): Boolean {
     return false
 }
 
+private const val REPO = "https://github.com/mdebrahimh365-sudo/Kotha-AI"
+
+/** API ব্যর্থ হলে (যেমন রেট লিমিট) সাধারণ রিলিজ পেজের রিডাইরেক্ট থেকে ট্যাগ নেয় */
+private fun releaseFromRedirect(): Release {
+    val c = java.net.URL("${REPO}/releases/latest").openConnection() as java.net.HttpURLConnection
+    c.connectTimeout = 10_000
+    c.readTimeout = 10_000
+    c.instanceFollowRedirects = false
+    return try {
+        val code = c.responseCode
+        val tag = c.getHeaderField("Location")?.substringAfter("/releases/tag/", "").orEmpty()
+        check(tag.isNotBlank()) { "HTTP ${code}" }
+        Release(tag, "", "${REPO}/releases/download/${tag}/KothaAI-${tag}.apk")
+    } finally {
+        c.disconnect()
+    }
+}
+
 private fun latestRelease(): Release? {
     val link = java.net.URL("https://api.github.com/repos/mdebrahimh365-sudo/Kotha-AI/releases/latest")
     val c = link.openConnection() as java.net.HttpURLConnection
     c.connectTimeout = 10_000
     c.readTimeout = 10_000
+    c.setRequestProperty("User-Agent", "KothaAI")
+    c.setRequestProperty("Accept", "application/vnd.github+json")
     return try {
+        if (c.responseCode != 200) return releaseFromRedirect()
         val json = org.json.JSONObject(c.inputStream.bufferedReader().readText())
         val assets = json.getJSONArray("assets")
         val apks = (0 until assets.length()).map { assets.getJSONObject(it) }
@@ -4208,7 +4272,7 @@ private fun UpdateChecker() {
             file = null
             release = found
         } else if (manualCheck > 0) {
-            toast(context, if (result.isFailure) "আপডেট চেক করা গেল না" else "তুমি সর্বশেষ ভার্সনেই আছো")
+            toast(context, if (result.isFailure) "আপডেট চেক করা গেল না (${result.exceptionOrNull()?.message})" else "তুমি সর্বশেষ ভার্সনেই আছো")
         }
     }
 
