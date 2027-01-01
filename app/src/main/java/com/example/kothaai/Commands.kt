@@ -439,6 +439,8 @@ class Commands(context: Context) {
             }
             return done(Reply("নম্বরটা এভাবে বলো: জরুরি নম্বর ০১XXXXXXXXX।"))
         }
+        // আত্মক্ষতির কথা অন্য কোনো কমান্ডে বা ভেন্ট মোডে হারায় না
+        if (BanglaBrain.hasCrisisWords(t)) return done(BanglaBrain.crisisReply())
         if (isEmergency(t)) return emergency(done)
         parseTranslation(input)?.let { (direction, phrase) -> return translate(direction, phrase, done) }
         if (BanglaBrain.has(t, "একটা ধাঁধা", "ধাঁধা ধরো", "ধাঁধা বলো", "ধাঁধা দাও")) {
@@ -2822,6 +2824,7 @@ fun main() {
 
         if (BanglaBrain.has(t, "বন্ধ হও", "তুমি বন্ধ হও", "সার্ভিস বন্ধ করো", "বাবল বন্ধ করো")) {
             done(Reply("আচ্ছা, আমি যাচ্ছি। আবার ডেকো।", Emotion.FAREWELL, Next.WAIT))
+            prefs.wantBubble = false
             main.postDelayed({ app.stopService(Intent(app, VoiceService::class.java)) }, 3500)
             return true
         }
@@ -2833,15 +2836,24 @@ fun main() {
 internal object AiClient {
 
     const val GAME_SYSTEM =
-        "You are an expert HTML5 3D game developer. Reply with exactly one complete, working, single-file HTML document and nothing else. " +
+        "You are an expert HTML5 mobile game developer. Reply with exactly one complete, working, single-file HTML document and nothing else. " +
             "Visible text in the game is Bangla. Make every game 3D unless the user asks for 2D, using Canvas perspective projection, CSS 3D " +
-            "or small procedural WebGL. Use a requestAnimationFrame loop with delta-time physics capped at 0.05s, a canvas fitted to a phone screen " +
-            "with devicePixelRatio up to 2, touch, drag and tap controls with large buttons and touch-action:none, neon cinematic visuals, " +
-            "capped particle effects, a HUD with score, high score (localStorage inside try/catch) and level, speed that rises with level, " +
-            "controls that react on pointerdown (never wait for click), user-select:none, a compact HUD row that never covers the play area, " +
-            "a clear game-over panel, pause when the page is hidden, " +
-            "and a Restart button that resets all state without reloading. Optional Web Audio sounds start only after the first touch. " +
-            "Before answering, check that every variable and function you use is defined."
+            "or small procedural WebGL. Fill a portrait phone screen without scrolling and use devicePixelRatio up to 2. " +
+            "GAME FEEL: a start screen with one-line instructions, neon cinematic visuals, capped particle bursts, brief screen shake, " +
+            "short Web Audio sound effects made with oscillators (create the AudioContext only after the first touch), " +
+            "and fair hitboxes slightly smaller than what is drawn. " +
+            "CONTROLS: pick what suits the game (a virtual joystick drawn on screen, or swipe and drag), plus large buttons for actions; " +
+            "use pointer events with touch-action:none and user-select:none, react on pointerdown (never wait for click), " +
+            "support holding one control while pressing another. " +
+            "PROGRESSION: levels with a visible level-up moment, difficulty that rises gradually and stays playable, a few lives. " +
+            "HUD: a compact row with score, high score and level that never covers the play area; keep the high score in localStorage " +
+            "inside try/catch under a key unique to this game. " +
+            "FLOW: a Pause button, automatic pause on visibilitychange, a clear game-over panel, and a Restart button that resets " +
+            "every variable without reloading and never starts a second animation loop or timer. " +
+            "TIMING: one requestAnimationFrame loop with delta time capped at 0.05s so speed is the same on 60Hz and 120Hz screens. " +
+            "No external files, libraries, fonts or network requests. " +
+            "Before answering, check that every variable and function you use is defined, that the game can be started, won or lost, " +
+            "and restarted, and that the file ends with </html>. A complete working game matters more than extra features."
 
     fun gameTask(request: String): String =
         if (HtmlApps.is3d(request)) {
@@ -2851,8 +2863,8 @@ internal object AiClient {
 
     const val GAME_TASK =
         "Return only one complete self-contained HTML file (<!DOCTYPE html> to </html>) with inline CSS and JavaScript, " +
-            "mobile friendly with large touch controls, a restart button, no external links or assets, under 500 lines. Show a scoreboard and levels that get faster. " +
-            "Buttons and swipes must respond on pointerdown with touch-action:none and no text selection. " +
+            "mobile friendly with touch controls, pause and restart buttons, sound effects, particles, levels and a saved high score, " +
+            "no external links or assets, at most about 700 lines. " +
             "When the player wins call if(window.KothaBridge)KothaBridge.onGameEvent('win',score); once per round, " +
             "and on a new high score call if(window.KothaBridge)KothaBridge.onGameEvent('highscore',score); once at game over. " +
             "score must be a number."

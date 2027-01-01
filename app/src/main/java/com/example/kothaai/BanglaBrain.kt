@@ -218,20 +218,6 @@ object BanglaBrain {
         }
     }
 
-    /** শুধু নিরাপত্তার (আত্মক্ষতি) কথার জন্য: আগের মতোই ঢিলা মিল, যাতে একটাও বাদ না পড়ে */
-    private fun looseHas(text: String, vararg phrases: String): Boolean {
-        if (has(text, *phrases)) return true
-        val tokens = intentText(text).split(' ').filter { it.isNotBlank() }
-        return phrases.any { phrase ->
-            intentText(phrase).split(' ').filter { it.length >= 4 }.any { wanted ->
-                tokens.any { spoken ->
-                    kotlin.math.abs(wanted.length - spoken.length) <= 2 &&
-                        phraseEditDistance(wanted, spoken) <= if (wanted.length >= 7) 2 else 1
-                }
-            }
-        }
-    }
-
     private fun closeWord(wanted: String, spoken: String): Boolean {
         if (wanted == spoken) return true
         if (listOf("টা", "টি", "টার", "টায়", "টাকে").any { spoken == wanted + norm(it) }) return true
@@ -660,15 +646,38 @@ object BanglaBrain {
     private const val CRISIS =
         "আত্মহত্যা|মরে যেতে চাই|মরে যেতে ইচ্ছে|মরে যেতে ইচ্ছা|বাঁচতে চাই না|বাঁচতে ইচ্ছে করে না|বাঁচতে ইচ্ছা করে না"
 
+    private const val CRISIS_REPLY =
+        "তোমার কথা শুনে খুব চিন্তা হচ্ছে। তুমি একা থেকো না, এখনই কাছের কাউকে ফোন করে পাশে আসতে বলো। বিপদ মনে হলে ৯৯৯ নম্বরে কল করো। তোমার কি এখন নিজের ক্ষতি করার কথা মনে হচ্ছে?"
+
+    fun crisisReply(): Reply = Reply(CRISIS_REPLY, Emotion.SAD)
+
+    private val crisisPatterns by lazy {
+        val die = "(?:মরে যেতে|মরে যাইতে|মইরা যাইতে|মইরা যেতে|মরতে)"
+        val want = "(?:ইচ্ছে|ইচ্ছা|ইচ্চে|চাই|চাইছি|চাচ্ছি|চাইতেছে|মন চায়|মন চাচ্ছে|মন চাইছে)"
+        val live = "(?:বাঁ?চতে|বাঁ?চার|বেঁ?চে থাকতে|বেঁ?চে থাকার|বাঁইচা থাকতে)"
+        val no = "(?:চাই না|চাইনা|চাই নাই|চাচ্ছি না|(?:ইচ্ছে|ইচ্ছা|ইচ্চে) ?(?:করে|করছে|হয়|হচ্ছে|করতেছে)? ?(?:না|নাই|নেই)|মন চায় না|মন চাচ্ছে না|ভালো লাগে না|ভালো লাগছে না|মানে হয় না|মানে নেই)"
+        val gap = "(?:\\S+ ){0,3}?"
+        listOf(
+            "$die $gap$want",
+            "(?:ইচ্ছে|ইচ্ছা|মন) (?:\\S+ ){0,2}?(?:মরে যাই(?![\u0980-\u09FF])|মরে যেতে|মরতে)",
+            "মরে (?:গেলেই|যেতে পারলেই?) (?:ভালো|বাঁচি|শান্তি|বাঁচতাম)",
+            "$live $gap$no",
+            "(?:ইচ্ছে|ইচ্ছা) (?:করে|করছে) না (?:\\S+ ){0,2}?$live",
+            "আর বাঁ?চ(?:বো|ব) না",
+            "নিজেকে (?:\\S+ ){0,2}?(?:শেষ কর|শেষ করে|মেরে ফেল)",
+            "নিজের (?:ক্ষতি কর|জীবন (?:শেষ|দিয়ে দি))",
+            "জীবন(?:টা)? (?:\\S+ )?শেষ করে (?:দি|দে|ফেল)",
+            "আত্ম ?হত্যা|সুইসাইড|suicide|kill myself|want to die|end my life",
+            "(?:more jete|morte) (?:chai|icche|iccha)|(?:bachte|beche thakte) (?:chai na|icche kore na)"
+        ).map { bnRegex(it) }
+    }
+
     private class Rule(val keys: List<String>, val emotion: Emotion, val replies: List<String>)
 
     private fun rule(keys: String, emotion: Emotion, vararg replies: String) =
         Rule(keys.split("|"), emotion, replies.toList())
 
     private val rules = listOf(
-        rule(CRISIS,
-            Emotion.SAD,
-            "তোমার কথা শুনে খুব চিন্তা হচ্ছে। তুমি একা থেকো না, এখনই কাছের কাউকে ফোন করে পাশে আসতে বলো। বিপদ মনে হলে ৯৯৯ নম্বরে কল করো। তোমার কি এখন নিজের ক্ষতি করার কথা মনে হচ্ছে?"),
         rule("কেমন আছো|কেমন আছ|কেমন আছেন|ভালো আছো|ভালো আছ|ভাল আছো|ভালো আছেন|how are you",
             Emotion.HAPPY,
             "আমি খুব ভালো আছি! তুমি কেমন আছো?",
@@ -1055,6 +1064,7 @@ object BanglaBrain {
      */
     fun offlineAnswer(text: String, persona: Persona = Persona.CARING, avoid: String? = null): Reply? {
         val t = norm(text)
+        if (hasCrisisWords(t)) return crisisReply()
         fun pick(list: List<String>): String =
             (list.filter { it != avoid }.ifEmpty { list }).random()
 
@@ -1884,7 +1894,7 @@ object BanglaBrain {
     /** ব্যবহারকারীর মনের কথা বুঝে প্রতিক্রিয়া; বোঝার মতো কিছু না থাকলে null */
     fun emotionReply(text: String, p: Persona): Reply? {
         val t = norm(text)
-        if (looseHas(t, *CRISIS.split("|").toTypedArray())) return null   // এটা সবসময় নিরাপত্তার নিয়মে যায়
+        if (hasCrisisWords(t)) return null   // এটা সবসময় নিরাপত্তার নিয়মে যায়
 
         // "আমি গেম খেলছি", "আমাকে ইগনোর করো": খুনসুটি আর অভিমান
         if (contains(t, "গেম খেলছি", "গেম খেলবো", "গেম খেলি", "গেম খেলতে", "গেম খেলতেছি", "গেমে ব্যস্ত",
@@ -3462,8 +3472,13 @@ object BanglaBrain {
         }
 
     /** আত্মক্ষতির ইঙ্গিত আছে কি না; থাকলে ভেন্ট মোড নয়, নিরাপত্তার নিয়মেই যায় */
-    fun hasCrisisWords(text: String): Boolean = looseHas(norm(text), *CRISIS.split("|").toTypedArray()) ||
-        contains(norm(text), "আত্মহত্যা", "নিজেকে শেষ করে", "নিজের ক্ষতি করতে")
+    fun hasCrisisWords(text: String): Boolean {
+        val t = norm(text)
+        if (has(t, *CRISIS.split("|").toTypedArray()) || crisisPatterns.any { it.containsMatchIn(t) }) return true
+        // ভয়েস চেনায় "আত্মহত্যা" একটু ভুল উঠলেও ধরা পড়ে; ঢিলা মিল শুধু এই লম্বা শব্দে
+        val word = norm("আত্মহত্যা")
+        return t.split(' ').any { kotlin.math.abs(it.length - word.length) <= 2 && phraseEditDistance(word, it) <= 2 }
+    }
 
     /** ভেন্ট মোডে ইন্টারনেট ছাড়া শোনার মতো সহানুভূতির উত্তর (ঘুরে ঘুরে) */
     fun ventReply(turn: Int, p: Persona): Reply {
@@ -3559,82 +3574,105 @@ object HtmlApps {
         when (kind) {
             "3d", "3dspace", "3drun" -> """<style>
 html,body{margin:0;height:100%;overflow:hidden;background:#070714}body{display:flex;flex-direction:column}
-#hud{display:flex;gap:8px;padding:6px 10px}
+#hud{display:flex;gap:6px;padding:6px 8px}
 .chip{flex:1;background:#15152e;border:1px solid #4b36a8;border-radius:12px;padding:4px 0;font-size:11px;color:#b9c2ff}
-.chip b{display:block;font-size:20px;color:#fff;line-height:1.2}
+.chip b{display:block;font-size:19px;color:#fff;line-height:1.25;white-space:nowrap}
+#hp{color:#ff4d8d}
 #stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center}
 canvas{border-radius:16px;touch-action:none;background:linear-gradient(#1c0a46,#070714 60%)}
-#pads{display:flex;gap:10px;padding:8px 10px 12px;touch-action:none}
-#pads button{flex:1;height:62px;margin:0;padding:0;font-size:28px;border-radius:18px;border:2px solid #00e5ff;background:#0d2a36;color:#fff;touch-action:none}
+#pads{display:flex;gap:8px;padding:8px 8px 12px;touch-action:none}
+#pads button{flex:1;min-width:0;height:62px;margin:0;padding:0;font-size:26px;border-radius:18px;border:2px solid #00e5ff;background:#0d2a36;color:#fff;touch-action:none}
 #pads button.on{background:#00e5ff;color:#001014}
 #msg{position:absolute;top:12%;left:0;right:0;font-size:24px;font-weight:bold;color:#ffe600;pointer-events:none;text-shadow:0 2px 8px #000}
 #panel{position:absolute;display:none;width:74%;max-width:300px;padding:16px;border-radius:20px;background:rgba(14,12,36,.96);border:2px solid #ff2e93}
 #panel h2{margin:0 0 6px}#panel p{margin:0 0 12px;color:#cfd6ff}
-#pb{width:100%;margin:0;border:0;border-radius:14px;background:#ff2e93;color:#fff;font-weight:bold;font-size:18px}
+#panel button{width:100%;margin:4px 0;border:0;border-radius:14px;background:#ff2e93;color:#fff;font-weight:bold;font-size:18px}
+#panel #pr{background:#33285e}
 </style>
-<div id='hud'><div class='chip'>স্কোর<b id='sc'>0</b></div><div class='chip'>সেরা<b id='hs'>0</b></div><div class='chip'>লেভেল<b id='lv'>1</b></div></div>
-<div id='stage'><canvas id='c'></canvas><div id='msg'></div><div id='panel'><h2 id='pt'></h2><p id='pp'></p><button id='pb'></button></div></div>
-<div id='pads'><button id='bl'>◀</button><button id='bj'>▲</button><button id='br'>▶</button><button id='ra'>↻</button></div>
+<div id='hud'><div class='chip'>স্কোর<b id='sc'>0</b></div><div class='chip'>সেরা<b id='hs'>0</b></div><div class='chip'>লেভেল<b id='lv'>1</b></div><div class='chip'>জীবন<b id='hp'>♥♥♥</b></div></div>
+<div id='stage'><canvas id='c'></canvas><div id='msg'></div><div id='panel'><h2 id='pt'></h2><p id='pp'></p><button id='pb'></button><button id='pr'>নতুন করে শুরু</button></div></div>
+<div id='pads'><button id='bl'>◀</button><button id='bj'>▲</button><button id='br'>▶</button><button id='bp'>⏸</button><button id='ra'>↻</button></div>
 <script>var M='${kind}';
 function E(i){return document.getElementById(i)}
 var c=E('c'),x=c.getContext('2d'),stage=E('stage'),panel=E('panel'),sw=0,sh=0;
-var lane,px,items,shots,fx,score,hi,startHi,over=true,paused=false,spawn,fire,jt,queued,won,roll=0,last=0,A,touchId=null,sx,sy,overAt=0,msgTimer;
+var lane,px,items,shots,fx,stars=[],score,hi,startHi,lives,safe,shake,over=true,paused=false,spawn,fire,jt,queued,won,roll,last=0,acc=0,A,touchId=null,sx,sy,overAt=0,msgTimer;
 var RED={front:'#8c1b52',side:'#5c1138',top:'#c22a75',line:'#ff6fb5'},BLUE={front:'#006d7e',side:'#004752',top:'#009db4',line:'#6ff5ff'};
+for(var i=0;i<46;i++)stars.push({x:(i*83)%320,y:(i*47)%170,s:i%3?1:2,v:.15+(i%5)*.12});
 if(M!='3drun')E('bj').style.display='none';
 function fit(){sw=stage.clientWidth;sh=stage.clientHeight;var k=Math.min((sw-12)/320,(sh-4)/420);if(!(k>0))k=1;var R=Math.min(window.devicePixelRatio||1,2);
 c.style.width=320*k+'px';c.style.height=420*k+'px';c.width=Math.round(320*k*R);c.height=Math.round(420*k*R);x.setTransform(k*R,0,0,k*R,0,0)}
 function audio(){try{A=A||new(window.AudioContext||window.webkitAudioContext)();A.resume()}catch(e){}}
-function beep(f,l){if(!A)return;try{var o=A.createOscillator(),g=A.createGain();o.frequency.value=f;g.gain.value=.05;o.connect(g);g.connect(A.destination);o.start();o.stop(A.currentTime+l)}catch(e){}}
+function beep(f,l,type,to,when){if(!A)return;try{var t=A.currentTime+(when||0),o=A.createOscillator(),g=A.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+l);
+g.gain.setValueAtTime(.06,t);g.gain.exponentialRampToValueAtTime(.001,t+l);o.connect(g);g.connect(A.destination);o.start(t);o.stop(t+l)}catch(e){}}
+function jingle(){beep(660,.12,'square',0,0);beep(880,.12,'square',0,.11);beep(1320,.2,'square',0,.22)}
 function load(){try{return +localStorage.getItem(M)||0}catch(e){return 0}}
 function store(v){try{localStorage.setItem(M,v)}catch(e){}}
 function level(){return 1+Math.floor(score/10)}
-function hud(){E('sc').textContent=score;E('hs').textContent=hi;E('lv').textContent=level()}
+function hud(){E('sc').textContent=score;E('hs').textContent=hi;E('lv').textContent=level();E('hp').textContent='♥♥♥'.slice(0,lives)+'♡♡♡'.slice(0,3-lives)}
 function banner(t){E('msg').textContent=t;clearTimeout(msgTimer);msgTimer=setTimeout(function(){E('msg').textContent=''},1800)}
 function record(){if(score>startHi&&(startHi>0||score>=10)){startHi=score;kotha('highscore',score)}}
-function show(title,text,label){E('pt').textContent=title;E('pp').textContent=text;E('pb').textContent=label;panel.style.display='block'}
+function show(title,text,label,again){E('pt').textContent=title;E('pp').textContent=text;E('pb').textContent=label;E('pr').style.display=again?'block':'none';panel.style.display='block'}
 function hide(){panel.style.display='none'}
-function reset(){if(!over)record();lane=0;px=0;items=[];shots=[];fx=[];score=0;over=false;paused=false;spawn=40;fire=0;jt=0;queued=false;won=false;hi=load();startHi=hi;E('msg').textContent='';hide();hud()}
-function gain(){score++;if(score>hi){hi=score;store(hi)}hud();if(score%10==0){banner('লেভেল '+level()+'!');beep(990,.12)}
-if(score>=30&&!won){won=true;banner('🎉 জিতে গেছো!');kotha('win',score)}}
-function die(){over=true;overAt=Date.now();boom(px,3,'#00e5ff');beep(120,.3);var fresh=score>startHi;record();show('গেম শেষ!','স্কোর '+score+(fresh?' • নতুন সেরা! 🏆':''),'আবার খেলো')}
-function move(n){if(over||paused)return;var to=Math.max(-1,Math.min(1,lane+n));if(to!=lane){lane=to;beep(440,.03)}}
-function jump(){if(M!='3drun'||over||paused)return;if(jt<=0){jt=30;beep(660,.08)}else if(jt<9)queued=true}
+function reset(){if(!over)record();lane=0;px=0;items=[];shots=[];fx=[];score=0;lives=3;safe=0;shake=0;roll=0;acc=0;last=0;over=false;paused=false;spawn=40;fire=0;jt=0;queued=false;won=false;hi=load();startHi=hi;E('msg').textContent='';E('bp').textContent='⏸';hide();hud()}
+function pause(){if(over||paused)return;paused=true;E('bp').textContent='▶';show('বিরতি','খেলা থেমে আছে','চালিয়ে যাও',true)}
+function resume(){paused=false;last=0;acc=0;E('bp').textContent='⏸';hide()}
+function gain(){var before=level();score++;if(score>hi){hi=score;store(hi)}hud();if(level()>before){banner('লেভেল '+level()+'!');jingle()}
+if(score>=30&&!won){won=true;banner('🎉 জিতে গেছো!');jingle();kotha('win',score)}}
+function hurt(o,why){o.dead=true;lives--;safe=75;shake=14;boom(px,3,'#00e5ff');beep(160,.25,'sawtooth',50);hud();
+try{if(navigator.vibrate)navigator.vibrate(40)}catch(e){}
+if(lives<=0){over=true;overAt=Date.now();var fresh=score>startHi;record();show('গেম শেষ!','স্কোর '+score+(fresh?' • নতুন সেরা! 🏆':''),'আবার খেলো',false)}else banner((why||'ধাক্কা!')+' আর '+lives+'টা জীবন')}
+function move(n){if(over||paused)return;var to=Math.max(-1,Math.min(1,lane+n));if(to!=lane){lane=to;beep(420,.06,'triangle',560)}}
+function jump(){if(M!='3drun'||over||paused)return;if(jt<=0){jt=32;beep(420,.14,'square',840)}else if(jt<10)queued=true}
 function P(X,Y,Z){var f=220/Z;return [160+X*f,170+Y*f]}
 function line(a,b){x.beginPath();x.moveTo(a[0],a[1]);x.lineTo(b[0],b[1]);x.stroke()}
 function poly(v,fill,edge){x.beginPath();x.moveTo(v[0][0],v[0][1]);for(var i=1;i<v.length;i++)x.lineTo(v[i][0],v[i][1]);x.closePath();x.fillStyle=fill;x.fill();if(edge){x.strokeStyle=edge;x.stroke()}}
-function boom(X,Z,col){var p=P(X,.8,Z);for(var i=0;i<16&&fx.length<80;i++)fx.push({x:p[0],y:p[1],u:Math.random()*6-3,v:Math.random()*6-3,life:28,c:col})}
-function cube(X,Z,col,h){var a=X-.35,b=X+.35,t=.5-h,u=1.2-h,n=Z-.35,f=Z+.35;x.lineWidth=2;x.lineJoin='round';
+function dot(p,r,col){x.fillStyle=col;x.beginPath();x.arc(p[0],p[1],r,0,7);x.fill()}
+function boom(X,Z,col){var p=P(X,.8,Z);for(var i=0;i<18&&fx.length<90;i++)fx.push({x:p[0],y:p[1],u:Math.random()*6-3,v:Math.random()*6-4,life:30,c:col})}
+function box(X,Z,col,w,d,t,u){var a=X-w,b=X+w,n=Z-d,f=Z+d;x.lineWidth=1.5;x.lineJoin='round';
 if(t>0)poly([P(a,t,n),P(b,t,n),P(b,t,f),P(a,t,f)],col.top,col.line);
 if(a>0)poly([P(a,t,n),P(a,t,f),P(a,u,f),P(a,u,n)],col.side,col.line);
 if(b<0)poly([P(b,t,n),P(b,t,f),P(b,u,f),P(b,u,n)],col.side,col.line);
 poly([P(a,t,n),P(b,t,n),P(b,u,n),P(a,u,n)],col.front,col.line)}
-function loop(now){requestAnimationFrame(loop);var d=last?Math.min(3,(now-last)/16.67):1;last=now;
-if(stage.clientWidth!=sw||stage.clientHeight!=sh)fit();if(paused)return;
-var sp=.09+Math.min(level()*.015,.14);
-if(!over){roll=(roll+sp*d)%2;if(jt>0){jt-=d;if(jt<=0&&queued){queued=false;jt=30;beep(660,.08)}}spawn-=d;fire-=d;
-if(spawn<=0){spawn=Math.max(26,54-level()*4);if(M=='3drun'&&Math.random()<.25)[-1,0,1].forEach(function(n){items.push({l:n,z:20})});else items.push({l:Math.floor(Math.random()*3)-1,z:20})}
-if(M=='3dspace'&&fire<=0){fire=14;shots.push({l:lane,z:3.4})}}
-var h=jt>0?Math.sin(jt/30*Math.PI)*1.2:0;
-x.clearRect(0,0,320,420);x.fillStyle='#8af';for(var k=0;k<34;k++)x.fillRect((k*83)%320,(k*47)%150,k%3?1:2,k%3?1:2);
-poly([P(-1.8,1.2,20),P(1.8,1.2,20),P(1.8,1.2,1),P(-1.8,1.2,1)],'#120b2e');
+function car(X,Z,col,lamp){box(X,Z,col,.36,.4,.75,1.15);box(X,Z+.05,col,.25,.22,.45,.75);var r=Math.max(1,9/Z);dot(P(X-.25,.95,Z-.4),r,lamp);dot(P(X+.25,.95,Z-.4),r,lamp)}
+function ship(X,Z){var q=[P(X,.75,Z+.6),P(X+.42,1,Z-.2),P(X,.9,Z),P(X-.42,1,Z-.2)];x.lineWidth=2;poly(q,'#007f93','#6ff5ff');dot(P(X,1,Z-.15),3+Math.random()*3,'#ffb300')}
+function enemy(X,Z,a){var s=.38,k=Math.cos(a)*s;x.lineWidth=1.5;poly([P(X,.4,Z),P(X+k,.85,Z),P(X,1.15,Z),P(X-k,.85,Z)],'#8c1b52','#ff6fb5');dot(P(X,.82,Z-.05),Math.max(1.5,14/Z),'#ffe600')}
+function thing(o){var X=o.l*1.2;if(M=='3dspace')enemy(X,o.z,o.z*1.7+o.l);else if(M=='3drun')box(X,o.z,RED,.38,.3,.65,1.2);else car(X,o.z,RED,'#ffe9a8')}
+function step(){var sp=.09+Math.min(level()*.012,.13);roll=(roll+sp)%2;
+stars.forEach(function(s){s.y+=s.v*(M=='3dspace'?3:.4);if(s.y>170)s.y=0});
+if(jt>0){jt--;if(jt<=0&&queued){queued=false;jt=32;beep(420,.14,'square',840)}}
+if(safe>0)safe--;if(shake>0)shake--;spawn--;fire--;
+if(spawn<=0){spawn=Math.max(24,56-level()*4);if(M=='3drun'&&Math.random()<.25)[-1,0,1].forEach(function(n){items.push({l:n,z:20,row:true})});else items.push({l:Math.floor(Math.random()*3)-1,z:20})}
+if(M=='3dspace'&&fire<=0){fire=14;shots.push({l:lane,z:3.4});beep(1200,.05,'square',500)}
+px+=(lane*1.2-px)*.3;
+var h=jt>0?Math.sin(jt/32*Math.PI)*1.25:0;
+shots.forEach(function(b){b.z+=.5;items.forEach(function(o){if(!b.dead&&!o.dead&&o.l==b.l&&o.z-b.z<.6&&b.z-o.z<.9){o.dead=b.dead=true;boom(o.l*1.2,o.z,'#ffe600');beep(300,.12,'sawtooth',90);gain()}})});
+items.forEach(function(o){if(over||o.dead)return;o.z-=sp;
+// ধাক্কা ধরা হয় চোখে যেখানে দেখা যায় সেই জায়গা (px) দিয়ে, একটু ছাড় রেখে
+if(o.z<3.35&&o.z>2.65&&Math.abs(o.l*1.2-px)<.62&&h<.55&&safe<=0){hurt(o);return}
+if(!o.done&&o.z<2.6){o.done=true;if(M=='3dspace'){hurt(o,'শত্রু পার হলো!');return}if(M!='3dspace'&&(!o.row||o.l==0)){gain();if(Math.abs(o.l-lane)==1&&!o.row)beep(880,.05,'triangle',1200)}}});
+items=items.filter(function(o){return o.z>1.2&&!o.dead});shots=shots.filter(function(b){return b.z<20&&!b.dead})}
+function draw(){var h=jt>0?Math.sin(jt/32*Math.PI)*1.25:0;x.save();x.clearRect(0,0,320,420);
+if(shake>0&&!paused)x.translate(Math.random()*shake-shake/2,Math.random()*shake-shake/2);
+x.fillStyle='#8af';stars.forEach(function(s){x.fillRect(s.x,s.y,s.s,M=='3dspace'?s.s*4:s.s)});
+poly([P(-1.8,1.2,20),P(1.8,1.2,20),P(1.8,1.2,1),P(-1.8,1.2,1)],M=='3dspace'?'rgba(18,11,46,.55)':'#120b2e');
 x.lineWidth=1;x.strokeStyle='#3d2c8c';for(var i=20;i>1;i-=2)line(P(-1.8,1.2,i-roll),P(1.8,1.2,i-roll));
 x.strokeStyle='#5b43c4';line(P(-.6,1.2,1),P(-.6,1.2,20));line(P(.6,1.2,1),P(.6,1.2,20));
-x.lineWidth=3;x.strokeStyle='#00e5ff';line(P(-1.8,1.2,1),P(-1.8,1.2,20));line(P(1.8,1.2,1),P(1.8,1.2,20));
-shots.forEach(function(b){if(!over)b.z+=.5*d;x.lineWidth=4;x.strokeStyle='#ffe600';line(P(b.l*1.2,.85,b.z),P(b.l*1.2,.85,b.z+.6));
-items.forEach(function(o){if(!over&&!b.dead&&!o.dead&&o.l==b.l&&Math.abs(o.z-b.z)<.7){o.dead=b.dead=true;boom(o.l*1.2,o.z,'#ffe600');beep(880,.05);gain()}})});
-items.forEach(function(o){if(over||o.dead)return;o.z-=sp*d;
-if(o.z<3.4&&o.z>2.6&&o.l==lane&&h<.6){die();return}
-if(!o.done&&o.z<2.6){o.done=true;if(M!='3dspace')gain()}});
-items=items.filter(function(o){return o.z>1.2&&!o.dead});shots=shots.filter(function(b){return b.z<20&&!b.dead});
-px+=(lane*1.2-px)*Math.min(1,.35*d);
-var far=items.slice().reverse();far.forEach(function(o){if(o.z>=3)cube(o.l*1.2,o.z,RED,0)});
-if(!over){x.fillStyle='rgba(0,0,0,.45)';var s0=P(px,1.2,3);x.beginPath();x.ellipse(s0[0],s0[1],28-h*8,6,0,0,7);x.fill();cube(px,3,BLUE,h)}
-far.forEach(function(o){if(o.z<3)cube(o.l*1.2,o.z,RED,0)});
-fx.forEach(function(p){p.x+=p.u*d;p.y+=p.v*d;p.life-=d;x.fillStyle=p.c;x.fillRect(p.x,p.y,3,3)});fx=fx.filter(function(p){return p.life>0})}
+x.lineWidth=3;x.strokeStyle=M=='3drun'?'#ff2e93':'#00e5ff';line(P(-1.8,1.2,1),P(-1.8,1.2,20));line(P(1.8,1.2,1),P(1.8,1.2,20));
+x.lineWidth=4;x.strokeStyle='#ffe600';shots.forEach(function(b){line(P(b.l*1.2,.85,b.z),P(b.l*1.2,.85,b.z+.6))});
+var far=items.slice().sort(function(a,b){return b.z-a.z});far.forEach(function(o){if(o.z>=3)thing(o)});
+if(!(over&&lives<=0)&&!(safe>0&&Math.floor(safe/6)%2)){x.fillStyle='rgba(0,0,0,.45)';var s0=P(px,1.2,3);x.beginPath();x.ellipse(s0[0],s0[1],28-h*8,6,0,0,7);x.fill();
+if(M=='3dspace')ship(px,3);else if(M=='3drun')box(px,3,BLUE,.32,.32,.55-h,1.17-h);else car(px,3,BLUE,'#ff4d4d')}
+far.forEach(function(o){if(o.z<3)thing(o)});
+fx.forEach(function(p){x.globalAlpha=Math.max(0,p.life/30);x.fillStyle=p.c;x.fillRect(p.x,p.y,4,4)});x.globalAlpha=1;x.restore()}
+function loop(now){requestAnimationFrame(loop);if(stage.clientWidth!=sw||stage.clientHeight!=sh)fit();
+var ms=last?Math.min(100,now-last):16.67;last=now;
+// সব ফোনে সমান গতি: হিসাব চলে সেকেন্ডে ৬০ ধাপে, পর্দার রিফ্রেশ যত-ই হোক
+if(!paused){acc+=ms;var n=0;while(acc>=16.6&&n<6){if(!over)step();else if(shake>0)shake--;fx.forEach(function(p){p.x+=p.u;p.y+=p.v;p.v+=.12;p.life--});fx=fx.filter(function(p){return p.life>0});acc-=16.67;n++}if(acc<0)acc=0}
+draw()}
 function press(id,f){var b=E(id);b.addEventListener('pointerdown',function(e){e.preventDefault();audio();b.classList.add('on');f()});
 ['pointerup','pointercancel','pointerleave'].forEach(function(t){b.addEventListener(t,function(){b.classList.remove('on')})})}
-press('bl',function(){move(-1)});press('br',function(){move(1)});press('bj',jump);press('ra',reset);
-E('pb').addEventListener('pointerdown',function(e){e.preventDefault();audio();if(paused){paused=false;last=0;hide()}else if(Date.now()-overAt>450)reset()});
+press('bl',function(){move(-1)});press('br',function(){move(1)});press('bj',jump);press('ra',reset);press('bp',function(){if(paused)resume();else pause()});
+press('pb',function(){if(paused)resume();else if(Date.now()-overAt>250)reset()});press('pr',reset);
 function laneAt(e){var r=c.getBoundingClientRect(),q=(e.clientX-r.left)/r.width;return q<.33?-1:q>.67?1:0}
 c.addEventListener('pointerdown',function(e){e.preventDefault();audio();touchId=e.pointerId;sx=e.clientX;sy=e.clientY;try{c.setPointerCapture(e.pointerId)}catch(z){}
 var n=laneAt(e);if(M=='3drun'){if(n)move(n);else jump()}else move(n-lane)});
@@ -3642,8 +3680,8 @@ c.addEventListener('pointermove',function(e){if(e.pointerId!==touchId)return;
 if(M!='3drun'){move(laneAt(e)-lane);return}
 var dx=e.clientX-sx,dy=e.clientY-sy;if(dy<-35&&-dy>Math.abs(dx)){jump();sx=e.clientX;sy=e.clientY}else if(Math.abs(dx)>45){move(dx>0?1:-1);sx=e.clientX;sy=e.clientY}});
 ['pointerup','pointercancel'].forEach(function(t){c.addEventListener(t,function(){touchId=null})});
-document.addEventListener('visibilitychange',function(){if(document.hidden&&!over&&!paused){paused=true;show('বিরতি','খেলা থেমে আছে','চালিয়ে যাও')}});
-reset();fit();banner(M=='3drun'?'ট্যাপ বা ওপরে সোয়াইপ = লাফ':'আঙুল টেনে চালাও');requestAnimationFrame(loop)</script>"""
+document.addEventListener('visibilitychange',function(){if(document.hidden)pause()});
+reset();fit();banner(M=='3drun'?'ট্যাপ বা ওপরে সোয়াইপ = লাফ':M=='3dspace'?'শত্রু যেন পার না হয়!':'আঙুল টেনে চালাও');requestAnimationFrame(loop)</script>"""
             "ttt" -> """<h3 id='m'>X এর চাল</h3><div id='g'></div><button onclick='location.reload()'>আবার</button>
 <script>var b=['','','','','','','','',''],p='X',over=false,w=['012','345','678','036','147','258','048','246'];
 for(var i=0;i<9;i++){var c=document.createElement('button');c.textContent='·';c.onclick=(function(k,e){return function(){
@@ -3758,7 +3796,7 @@ object CompanionStyle {
 
     /** অফলাইন উত্তরে মাঝে মাঝে মুড বুঝে একটা ছোট ফলো-আপ প্রশ্ন */
     fun followUp(reply: String, gender: Gender, persona: Persona, mood: Emotion = Emotion.AFFECTIONATE): String {
-        if (persona == Persona.PRO || "?" in reply || (0..1).random() == 0) return reply
+        if (persona == Persona.PRO || "?" in reply || reply == lastFollowOn || (0..1).random() == 0) return reply
         val male = gender == Gender.MALE
         val ask = when (mood) {
             Emotion.SAD ->
@@ -3812,13 +3850,72 @@ object CompanionStyle {
     private fun core(text: String): String =
         n(text).split(Regex("\\s+")).filter { it.isNotEmpty() && it !in softWords }.joinToString(" ")
 
+    /** আগের কথার মেজাজ, যাতে "জানি না" বা "পরে বলবো"-র মতো জবাবে সূত্র না হারায় (শুধু মেমোরিতে, ৩ মিনিট) */
+    private var talkMood: Emotion? = null
+    private var talkAt = 0L
+    private var lastFollowOn = ""
+
     fun offline(
         text: String,
         persona: Persona,
         gender: Gender,
-        hour: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        hour: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+        now: Long = System.currentTimeMillis()
     ): String? {
         if (persona == Persona.PRO) return null
+        val earlier = talkMood?.takeIf { now - talkAt in 0..180_000L }
+        if (earlier != null) {
+            continued(core(text), gender == Gender.MALE, earlier)?.let {
+                talkAt = now
+                lastFollowOn = it
+                return it
+            }
+        }
+        val line = opening(text, gender, hour) ?: return null
+        talkMood = mood(text)
+        talkAt = now
+        return line
+    }
+
+    private fun continued(t: String, male: Boolean, earlier: Emotion): String? {
+        if (t.isEmpty()) return null
+        fun isOneOf(vararg keys: String): Boolean = keys.any { core(it) == t }
+        fun say(boy: List<String>, girl: List<String>): String = pick(if (male) boy else girl)
+        val sad = earlier == Emotion.SAD
+        return when {
+            isOneOf("জানি না", "জানিনা", "বুঝতে পারছি না", "বুঝি না") ->
+                if (sad) say(
+                    listOf("না জানলেও চলবে দোস্ত। কখন থেইকা এমন লাগতেছে, সেইটা মনে আছে?", "সব বুঝা লাগবে না রে। আজ কোনো ঘটনা ঘটছিল?"),
+                    listOf("না জানলেও ঠিক আছে। কখন থেকে এমন লাগছে, মনে পড়ে?", "সব সময় কারণ বোঝা যায় না। আজ কি কিছু হয়েছিল?")
+                ) else say(
+                    listOf("আচ্ছা, পরে ভাইবা দেখিস। এখন কী নিয়া আড্ডা দিবি?"),
+                    listOf("আচ্ছা থাক, পরে ভেবো। এখন কী নিয়ে গল্প করবে?")
+                )
+            isOneOf("কিছু না", "তেমন কিছু না", "এমনি", "এমনিই") -> say(
+                listOf("আচ্ছা, জোর করমু না। মন চাইলে কইস, আমি আছি।", "এমনিই? ওকে দোস্ত, তাইলে একটা হালকা আড্ডা হোক। কী শুনবি?"),
+                listOf("আচ্ছা, জোর করবো না। বলতে ইচ্ছে হলে বলো, আমি আছি।", "এমনিই? ঠিক আছে, তাহলে হালকা গল্প করি। কী শুনবে?")
+            )
+            isOneOf("পরে বলবো", "পরে বলব", "বলতে ইচ্ছে করছে না", "বলতে ইচ্ছা করছে না") -> say(
+                listOf("সমস্যা নাই, যখন মন চাবে তখন। এর মধ্যে পানি খাইয়া একটু হাঁট।"),
+                listOf("ঠিক আছে, যখন তোমার ইচ্ছে। ততক্ষণ একটু পানি খেয়ে নাও, কেমন?")
+            )
+            isOneOf("তুমি বলো", "তুই বল", "তুমি কিছু বলো", "তুই কিছু বল", "আরও বলো", "আরো বলো") ->
+                if (sad) say(
+                    listOf("আমি কই? খারাপ সময় চিরকাল থাকে না রে। আজ শুধু একটা ছোট কাজ কর, গোসল বা একটু হাঁটা। কোনটা পারবি?"),
+                    listOf("আমি বলি? খারাপ সময় সারাজীবন থাকে না। আজ নিজের জন্য ছোট একটা কাজ করো, যেমন একটু বাইরে হাঁটা। পারবে?")
+                ) else say(
+                    listOf("তাইলে শোন: আজকের চ্যালেঞ্জ, এমন কাউরে নক দে যারে অনেকদিন দেস নাই। কারে দিবি?"),
+                    listOf("তাহলে শোনো: আজ এমন কাউকে একটা মেসেজ দাও যার খোঁজ অনেকদিন নাওনি। কাকে দেবে?")
+                )
+            sad && isOneOf("এখন ভালো লাগছে", "একটু ভালো লাগছে", "এখন ভালো", "ভালো লাগছে এখন") -> say(
+                listOf("এইটাই শুনতে চাইছিলাম দোস্ত। আবার খারাপ লাগলে ডাক দিস।"),
+                listOf("শুনে স্বস্তি পেলাম। আবার খারাপ লাগলে আমাকে বলবে, কেমন?")
+            )
+            else -> null
+        }
+    }
+
+    private fun opening(text: String, gender: Gender, hour: Int): String? {
         val male = gender == Gender.MALE
         val t = core(text)
         if (t.isEmpty()) return null
@@ -3913,6 +4010,18 @@ object CompanionStyle {
             isOneOf("ধন্যবাদ", "থ্যাংকস", "থ্যাংক ইউ", "তোমাকে ধন্যবাদ") -> say(
                 listOf("আরে রাখ তোর থ্যাংকস, দোস্তের মধ্যে এসব কী!", "যখন লাগবে ডাক দিস।", "থ্যাংকস না, চা খাওয়া! আর কিছু লাগবে?"),
                 listOf("তোমার জন্য করতে ভালোই লাগে।", "ধন্যবাদ লাগবে না, হাসিমুখে থেকো।", "ওয়েলকাম! আর কিছু করে দেবো?")
+            )
+            isOneOf("মন খারাপ লাগছে", "কিছু ভালো লাগছে না", "কিছুই ভালো লাগছে না") -> say(
+                listOf("হুম দোস্ত, আমি আছি। আজ কিছু হইছে, নাকি এমনেই মনটা ভার?", "বুঝছি রে। তাড়া নাই, যেইটুক মন চায় ক।"),
+                listOf("আমি শুনছি। আজ কিছু হয়েছে, নাকি এমনিই মনটা ভার?", "এসো, একটু পাশে বসি। যতটুকু ইচ্ছে ততটুকু বলো।")
+            )
+            isOneOf("পড়তে ইচ্ছে করছে না", "পড়তে ইচ্ছা করছে না", "পড়ায় মন বসছে না") -> say(
+                listOf("পুরা বই না, খালি দশ মিনিট পড়। তারপর ইচ্ছা হইলে থামিস। ডিল?", "ফোনটা দূরে রাখ আগে। কোন সাবজেক্টটা এত জ্বালাইতেছে?"),
+                listOf("পুরোটা ভেবো না, শুধু দশ মিনিট পড়ো। রাজি?", "এমন হয়। ফোনটা একটু দূরে রাখো তো। কোন বিষয়টা কঠিন লাগছে?")
+            )
+            isOneOf("আড্ডা দাও", "আড্ডা দে", "গল্প করো", "গল্প কর", "চলো গল্প করি", "চল আড্ডা দিই") -> say(
+                listOf("চল! আজকের সবচেয়ে আজব ঘটনা কোনটা, আগে সেইটা ক।", "বইস দোস্ত। খানা, খেলা না সিনেমা, কোনটা দিয়া শুরু?"),
+                listOf("চলো! আজ সবচেয়ে মজার কী হলো, আগে সেটা বলো।", "আমি রেডি! খাওয়া, ঘোরা না সিনেমা, কোনটা দিয়ে শুরু করবে?")
             )
             isOneOf("রাগ হচ্ছে", "মেজাজ খারাপ", "রাগ লাগছে", "মেজাজটা খারাপ") -> say(
                 listOf("কে জ্বালাইলো তোরে? বল শুনি।", "মাথা ঠান্ডা কর আগে, রাগের মাথায় কিছু পাঠাইস না।", "ঠান্ডা পানি খা এক গ্লাস। তারপর ক, কাহিনি কী?"),

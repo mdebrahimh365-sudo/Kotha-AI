@@ -128,6 +128,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -148,7 +149,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        UiState.load(Prefs(this))
+        val prefs = Prefs(this)
+        // আপডেট ধরার কাজটা অন্য কিছু লেখার আগে; এটা কোনো সেটিং বদলায় না
+        runCatching { prefs.recordLaunch(PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))) }
+        UiState.load(prefs)
         if (savedInstanceState == null) takeShared(intent)
         setContent {
             val pal = Pal(UiState.dark, UiState.gamingMode, UiState.darkTheme)
@@ -177,7 +181,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        UiState.load(Prefs(this))
+        val prefs = Prefs(this)
+        rememberServices(prefs)
+        UiState.load(prefs)
         refresh++
     }
 }
@@ -242,6 +248,85 @@ private fun notificationListenerOn(context: Context): Boolean {
     ) ?: return false
     return flat.split(':').any {
         ComponentName.unflattenFromString(it)?.packageName == context.packageName
+    }
+}
+
+/** যা চালু দেখা যাচ্ছে তা মনে রাখে, যাতে আপডেটের পর ফোন থামালে বোঝা যায়। ব্যবহারকারীর কোনো সুইচ বদলায় না */
+private fun Context.rememberServices(prefs: Prefs) {
+    if (accessibilityOn(this)) prefs.wantAccessibility = true
+    if (notificationListenerOn(this)) prefs.wantNotificationAccess = true
+    if (VoiceService.instance != null) prefs.wantBubble = true
+    else if (!prefs.updateNotice) prefs.wantBubble = false
+}
+
+/** আপডেটের পর ফোন কোনো সার্ভিস থামিয়ে দিলে এক চাপে আবার চালু করার ব্যানার */
+@Composable
+private fun ServiceBanner(pal: Pal, prefs: Prefs, refresh: Int, accessOk: Boolean, listenerOk: Boolean, micOk: Boolean, overlayOk: Boolean, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    var bubbleStarted by remember { mutableStateOf(false) }
+    var hidden by remember { mutableIntStateOf(0) }
+    val updated = remember(refresh, hidden) { prefs.updateNotice }
+    val needAccess = remember(refresh, hidden, accessOk) { !accessOk && prefs.wantAccessibility }
+    val needListener = remember(refresh, hidden, listenerOk) { !listenerOk && prefs.wantNotificationAccess }
+    val needBubble = remember(refresh, hidden, bubbleStarted) {
+        updated && !bubbleStarted && VoiceService.instance == null && prefs.wantBubble
+    }
+    if (!needAccess && !needListener && !needBubble) {
+        if (updated) LaunchedEffect(Unit) { prefs.updateNotice = false }
+        return
+    }
+
+    fun openSettings(action: String) {
+        try {
+            context.startActivity(Intent(action))
+        } catch (e: Exception) {
+            toast(context, "এই স্ক্রিনটা খোলা গেল না। ফোনের সেটিংস থেকে চালু করো।")
+        }
+    }
+
+    Section(pal, if (updated) "⚠ আপডেটের পর সার্ভিসটি আবার চালু করুন" else "⚠ একটি সার্ভিস বন্ধ আছে") {
+        Text("তোমার সেটিংস আগের মতোই আছে, শুধু ফোন নিচের সার্ভিস থামিয়ে রেখেছে।", fontSize = 13.sp, color = pal.sub)
+        if (needAccess) {
+            Button(onClick = { openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }, modifier = Modifier.fillMaxWidth()) {
+                Text("অ্যাক্সেসিবিলিটি চালু করো")
+            }
+        }
+        if (needListener) {
+            Button(onClick = { openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }, modifier = Modifier.fillMaxWidth()) {
+                Text("নোটিফিকেশন অ্যাক্সেস চালু করো")
+            }
+        }
+        if (needBubble) {
+            Button(onClick = {
+                if (micOk && overlayOk) {
+                    context.startForegroundService(Intent(context, VoiceService::class.java))
+                    bubbleStarted = true
+                } else {
+                    toast(context, "আগে সেটিংস ট্যাবে মাইক্রোফোন আর বাবলের অনুমতি দাও")
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("বাবল চালু করো") }
+        }
+        if (needAccess || needListener) {
+            Text(
+                "সুইচ ঝাপসা বা আটকানো দেখালে: অ্যাপ ইনফো → ⋮ → \"Allow restricted settings\" চাপো।",
+                fontSize = 12.sp, color = pal.sub
+            )
+            OutlinedButton(onClick = {
+                try {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                } catch (e: Exception) {
+                    toast(context, "অ্যাপ ইনফো খোলা গেল না।")
+                }
+            }) { Text("অ্যাপ ইনফো খোলো") }
+        }
+        TextButton(onClick = {
+            if (needAccess) prefs.wantAccessibility = false
+            if (needListener) prefs.wantNotificationAccess = false
+            if (needBubble) prefs.wantBubble = false
+            prefs.updateNotice = false
+            hidden++
+            onChanged()
+        }) { Text("এগুলো আর লাগবে না") }
     }
 }
 
@@ -506,6 +591,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
         Commands.stopAll()
         VoiceService.instance?.interrupt()
         context.stopService(Intent(context, VoiceService::class.java))
+        prefs.wantBubble = false
         CameraVision.stop()
         UiState.orb = OrbState.READY
         toast(context, "টার্মিনেট: সব বন্ধ করলাম। আবার চালাতে সেটিংসে \"বাবল চালু\" চাপো")
@@ -617,6 +703,7 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    ServiceBanner(pal, prefs, refresh, accessOk, listenerOk, micOk, overlayOk, onChanged)
                     if (tab == 0) {
                         LiveChips(pal)
                         QuickChips(prefs)
@@ -2455,12 +2542,14 @@ private fun SettingsTab(
             Button(onClick = {
                 if (micOk && overlayOk) {
                     context.startForegroundService(Intent(context, VoiceService::class.java))
+                    prefs.wantBubble = true
                 } else {
                     toast(context, "আগে মাইক্রোফোন আর বাবলের অনুমতি দাও")
                 }
             }) { Text("বাবল চালু") }
             OutlinedButton(onClick = {
                 context.stopService(Intent(context, VoiceService::class.java))
+                prefs.wantBubble = false
             }) { Text("বন্ধ") }
         }
     }
@@ -3950,6 +4039,100 @@ private fun copyText(context: Context, text: String) {
     toast(context, "কপি হয়েছে")
 }
 
+// ---------------- সেভ করা গেম ----------------
+
+@Composable
+private fun SavedGamesDialog(prefs: Prefs, onEdit: (SavedGame) -> Unit, onClose: () -> Unit) {
+    var games by remember { mutableStateOf(prefs.savedGames()) }
+    var renaming by remember { mutableStateOf<SavedGame?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("📂 সেভ করা গেম (${BanglaBrain.toBnDigits(games.size.toString())}/২০)") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (games.isEmpty()) Text("এখনো কোনো গেম সেভ করা নেই। গেম বানিয়ে \"💾 সেভ গেম\" চাপো।")
+                games.forEach { game ->
+                    if (renaming?.html == game.html) {
+                        OutlinedTextField(
+                            value = newName,
+                            onValueChange = { newName = it.take(40) },
+                            label = { Text("নতুন নাম") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row {
+                            TextButton(onClick = {
+                                if (prefs.renameGame(game.html, newName)) {
+                                    games = prefs.savedGames()
+                                    renaming = null
+                                }
+                            }) { Text("ঠিক আছে") }
+                            TextButton(onClick = { renaming = null }) { Text("বাতিল") }
+                        }
+                    } else {
+                        Text(game.title, fontWeight = FontWeight.Bold)
+                    }
+                    PlayGameButton(game.html)
+                    Row {
+                        TextButton(onClick = { onEdit(game) }) { Text("✏ বদলাও") }
+                        TextButton(onClick = { renaming = game; newName = game.title }) { Text("নাম") }
+                        TextButton(onClick = {
+                            if (deleting == game.html) {
+                                prefs.deleteGame(game.html)
+                                games = prefs.savedGames()
+                                deleting = null
+                            } else {
+                                deleting = game.html
+                            }
+                        }) { Text(if (deleting == game.html) "সত্যিই মুছব?" else "মুছো") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("বন্ধ") } }
+    )
+}
+
+@Composable
+private fun SaveGameDialog(prefs: Prefs, html: String, suggestion: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val saved = remember { prefs.savedGames() }
+    var name by remember {
+        val mine = saved.firstOrNull { it.html == html }?.title
+        var free = suggestion
+        var n = 2
+        while (saved.any { it.title == free }) free = "${suggestion} ${n++}"
+        mutableStateOf(mine ?: free)
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("💾 গেম সেভ") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(40) },
+                    label = { Text("গেমের নাম") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (saved.any { it.title == name.trim() && it.html != html }) {
+                    Text("এই নামে একটা গেম আছে। সেভ করলে সেটা বদলে যাবে।", fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                toast(context, if (prefs.saveGame(name, html)) "গেম সেভ হয়েছে" else "সেভ হলো না: তালিকা ভরা বা গেম খুব বড়")
+                onClose()
+            }) { Text("সেভ করো") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("বাতিল") } }
+    )
+}
+
 // ---------------- AI গেম বিল্ডার চ্যাট ----------------
 
 @Composable
@@ -3957,33 +4140,21 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
     var showSaved by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<String?>(null) }
     if (showSaved) {
-        var games by remember { mutableStateOf(prefs.savedGames()) }
-        AlertDialog(
-            onDismissRequest = { showSaved = false },
-            title = { Text("📂 সেভ করা গেম") },
-            text = {
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    if (games.isEmpty()) Text("এখনো কোনো গেম সেভ করা নেই।")
-                    games.forEach { game ->
-                        Text(game.title, fontWeight = FontWeight.Bold)
-                        PlayGameButton(game.html)
-                        Row {
-                            TextButton(onClick = {
-                                session.lastHtml = game.html
-                                session.say(false, "সেভ করা গেম: ${game.title}", html = game.html)
-                                showSaved = false
-                            }) { Text("✏ বদলাও") }
-                            TextButton(onClick = {
-                                prefs.deleteGame(game.html)
-                                games = prefs.savedGames()
-                            }) { Text("মুছো") }
-                        }
-                    }
-                }
+        SavedGamesDialog(
+            prefs = prefs,
+            onEdit = { game ->
+                session.lastHtml = game.html
+                session.say(false, "সেভ করা গেম: ${game.title}। কী বদলাতে চাও বলো।", html = game.html)
+                showSaved = false
             },
-            confirmButton = { TextButton(onClick = { showSaved = false }) { Text("বন্ধ") } }
+            onClose = { showSaved = false }
         )
+    }
+    saving?.let { code ->
+        val first = session.messages.firstOrNull { it.you }?.text?.take(34) ?: "আমার গেম"
+        SaveGameDialog(prefs, code, first) { saving = null }
     }
 
     fun send(text: String) {
@@ -4047,10 +4218,7 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
                 PlayGameButton(code)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChatChip("📋 কোড কপি") { copyText(context, code) }
-                    ChatChip("💾 সেভ গেম") {
-                        val title = session.messages.firstOrNull { it.you }?.text ?: "আমার গেম"
-                        toast(context, if (prefs.saveGame(title, code)) "গেম সেভ হয়েছে" else "সেভ হলো না: তালিকা ভরা বা গেম খুব বড়")
-                    }
+                    ChatChip("💾 সেভ গেম") { saving = code }
                     ChatChip("📤 শেয়ার করো") {
                         val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, code) }
                         context.startActivity(Intent.createChooser(share, "গেম শেয়ার করো"))
@@ -4524,96 +4692,196 @@ internal fun latestRelease(api: String = REPO_API, repo: String = REPO): Release
         releaseFromPage(repo)
     }
 
+/** এর চেয়ে ছোট হলে সেটা পুরো APK হতে পারে না */
+private const val MIN_APK_BYTES = 1_048_576L
+private const val MAX_ATTEMPTS = 5
+private val downloadLock = Any()
+
 internal fun updateErrorText(e: Throwable, downloading: Boolean): String = when {
     e is UpdateProblem -> e.message.orEmpty()
     e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException ->
         "ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না। Wi-Fi বা মোবাইল ডাটা চালু করে আবার চেষ্টা করো।"
     e is HttpStatusException && (e.code == 403 || e.code == 429) ->
-        "GitHub এখন অনুরোধ আটকাচ্ছে (HTTP ${e.code})। কিছুক্ষণ পরে চেষ্টা করো, বা ব্রাউজার দিয়ে ডাউনলোড করো।"
+        "GitHub এখন অনুরোধ আটকাচ্ছে (HTTP ${e.code}, রেট লিমিট)। কিছুক্ষণ পরে চেষ্টা করো, বা ব্রাউজার দিয়ে ডাউনলোড করো।"
     e is HttpStatusException && e.code == 404 ->
         "ডাউনলোড ফাইলটা এখনো পাওয়া যাচ্ছে না (HTTP 404)। কয়েক মিনিট পরে আবার চেষ্টা করো।"
     e is HttpStatusException && e.code == 200 -> "GitHub-এ কোনো রিলিজ খুঁজে পাওয়া যায়নি। কিছুক্ষণ পরে আবার দেখো।"
     e is HttpStatusException -> "সার্ভার থেকে ঠিকমতো সাড়া আসেনি (HTTP ${e.code})। আবার চেষ্টা করো।"
-    downloading -> "ডাউনলোডের মাঝে ইন্টারনেট কেটে গেছে বা খুব ধীর। নেট ঠিক করে আবার চেষ্টা করো।"
+    e is javax.net.ssl.SSLHandshakeException ->
+        "নিরাপদ সংযোগ হলো না। ফোনের তারিখ-সময় ঠিক আছে কি না দেখো, বা অন্য নেটওয়ার্কে চেষ্টা করো।"
+    downloading -> "নেট বারবার কেটে যাচ্ছে বা খুব ধীর। \"আবার চেষ্টা করো\" চাপলে যেখানে থেমেছিল সেখান থেকে নামবে।"
     e is java.net.SocketTimeoutException -> "ইন্টারনেট খুব ধীর, সময় শেষ হয়ে গেছে। আবার চেষ্টা করো।"
     else -> "ইন্টারনেট বা GitHub-এ সমস্যা হচ্ছে। নেট দেখে আবার চেষ্টা করো।"
 }
 
-/** আগের নামানো .apk আর অর্ধেক-নামা ফাইল মুছে দেয় */
-internal fun clearOldApks(dir: java.io.File) {
+private fun partName(url: String): String = "kotha-${Integer.toHexString(url.hashCode())}.part"
+
+/** আগের নামানো .apk আর পুরোনো অর্ধেক ফাইল মুছে দেয়; keep-এর অর্ধেক ফাইল থাকে (সেখান থেকে আবার শুরু হবে) */
+internal fun clearOldApks(dir: java.io.File, keep: List<String> = emptyList()) {
     dir.listFiles()
-        ?.filter { it.isFile && (it.name.endsWith(".apk") || it.name.endsWith(".part")) }
+        ?.filter { f -> f.isFile && keep.none { f.name.startsWith(it) } }
+        ?.filter { it.name.endsWith(".apk") || it.name.endsWith(".part") || it.name.endsWith(".tag") }
         ?.forEach { it.delete() }
 }
 
-/** urls-এর প্রথম যেটা পাওয়া যায় সেটা নামায়; onProgress(নামানো বাইট, মোট বাইট বা -1) */
-internal fun downloadApk(dir: java.io.File, urls: List<String>, handle: DownloadHandle, onProgress: (Long, Long) -> Unit): java.io.File {
-    if (!dir.isDirectory && !dir.mkdirs()) throw UpdateProblem("ফোনে ডাউনলোড ফোল্ডার বানানো গেল না।")
-    clearOldApks(dir)
-    var missing: HttpStatusException? = null
-    for (url in urls) {
-        if (handle.cancelled) throw DownloadCancelled()
-        val c = openFollowing(url, mapOf("Accept-Encoding" to "identity"))
-        try {
-            val code = c.responseCode
-            if (code != 200) {
-                missing = HttpStatusException(code)
-                continue
+/**
+ * url থেকে part-এ নামায়; আগের অংশ থাকলে Range দিয়ে বাকিটা আনে।
+ * ফাইলটা ওই ঠিকানায় না থাকলে HTTP কোড ফেরত দেয়, পুরো নামলে null।
+ */
+private fun fetchInto(url: String, part: java.io.File, tag: java.io.File, handle: DownloadHandle, onProgress: (Long, Long) -> Unit): Int? {
+    // সার্ভারের ফাইল বদলে গেলে পুরোনো অর্ধেকের সাথে জোড়া লাগানো যাবে না, তাই চিহ্ন (ETag) ছাড়া resume নেই
+    val validator = if (tag.isFile) tag.readText() else ""
+    if (validator.isEmpty()) part.delete()
+    var done = part.length()
+    val headers = mutableMapOf("Accept-Encoding" to "identity")
+    if (done > 0L) {
+        headers["Range"] = "bytes=${done}-"
+        headers["If-Range"] = validator
+    }
+    val c = openFollowing(url, headers)
+    try {
+        val code = c.responseCode
+        var total = -1L
+        when {
+            code == 206 -> {
+                val range = Regex("bytes (\\d+)-\\d+/(\\d+)").find(c.getHeaderField("Content-Range").orEmpty())
+                if (range == null || range.groupValues[1].toLong() != done) {
+                    part.delete()
+                    tag.delete()
+                    throw java.io.IOException("bad range")
+                }
+                total = range.groupValues[2].toLong()
             }
-            val total = c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
-            if (total > 0 && dir.usableSpace in 1 until total + 5_000_000L) {
-                throw UpdateProblem("ফোনে জায়গা কম। কিছু ফাইল মুছে আবার চেষ্টা করো।")
+            code == 200 -> {
+                done = 0L
+                total = c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+                val etag = c.getHeaderField("ETag")?.takeUnless { it.startsWith("W/") }
+                tag.writeText(etag ?: c.getHeaderField("Last-Modified").orEmpty())
             }
-            val part = java.io.File(dir, "kotha-${System.nanoTime()}.part")
-            try {
-                var done = 0L
-                var shown = -1L
-                onProgress(0L, total)
-                c.inputStream.use { input ->
-                    part.outputStream().use { out ->
-                        val buffer = ByteArray(32 * 1024)
-                        while (true) {
-                            if (handle.cancelled) throw DownloadCancelled()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            out.write(buffer, 0, n)
-                            done += n
-                            // প্রতি ~১০০KB-তে একবার জানালেই যথেষ্ট
-                            if (done / 100_000L != shown || done == total) {
-                                shown = done / 100_000L
-                                onProgress(done, total)
-                            }
-                        }
+            code == 416 -> {
+                part.delete()
+                tag.delete()
+                throw java.io.IOException("range not satisfiable")
+            }
+            code == 408 || code in 500..599 -> throw java.io.IOException("server ${code}")
+            else -> return code
+        }
+        if (total > 0L && part.parentFile.let { it != null && it.usableSpace in 1 until (total - done) + 5_000_000L }) {
+            throw UpdateProblem("ফোনে জায়গা কম। কিছু ফাইল মুছে আবার চেষ্টা করো।")
+        }
+        var shown = -1L
+        onProgress(done, total)
+        c.inputStream.use { input ->
+            java.io.FileOutputStream(part, code == 206).use { out ->
+                val buffer = ByteArray(32 * 1024)
+                while (true) {
+                    if (handle.cancelled) throw DownloadCancelled()
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    done += n
+                    // প্রতি ~১০০KB-তে একবার জানালেই যথেষ্ট
+                    if (done / 100_000L != shown || done == total) {
+                        shown = done / 100_000L
+                        onProgress(done, total)
                     }
                 }
-                if (total > 0 && done != total) throw java.io.EOFException("incomplete")
-                val head = part.inputStream().use { input -> byteArrayOf(input.read().toByte(), input.read().toByte()) }
-                if (head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte()) {
-                    throw UpdateProblem("যা নামলো সেটা APK ফাইল না। Wi-Fi-তে লগইন পেজ আছে কি না দেখো, বা ব্রাউজার দিয়ে ডাউনলোড করো।")
+            }
+        }
+        if (total > 0L && done != total) throw java.io.EOFException("incomplete")
+        return null
+    } finally {
+        c.disconnect()
+    }
+}
+
+private fun finishApk(dir: java.io.File, part: java.io.File, tag: java.io.File): java.io.File {
+    val head = ByteArray(2)
+    part.inputStream().use { it.read(head) }
+    if (head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte()) {
+        part.delete()
+        tag.delete()
+        throw UpdateProblem("যা নামলো সেটা APK ফাইল না। Wi-Fi-তে লগইন পেজ আছে কি না দেখো, বা ব্রাউজার দিয়ে ডাউনলোড করো।")
+    }
+    val apk = java.io.File(dir, "kotha-update.apk")
+    apk.delete()
+    if (!part.renameTo(apk)) throw UpdateProblem("ফাইলটা সেভ করা গেল না। আবার চেষ্টা করো।")
+    tag.delete()
+    return apk
+}
+
+/** urls-এর প্রথম যেটা পাওয়া যায় সেটা নামায়; নেট কাটলে নিজে থেকে আবার চেষ্টা করে। onProgress(নামানো বাইট, মোট বাইট বা -1) */
+internal fun downloadApk(
+    dir: java.io.File,
+    urls: List<String>,
+    handle: DownloadHandle,
+    onRetry: (Int) -> Unit = {},
+    onProgress: (Long, Long) -> Unit
+): java.io.File = synchronized(downloadLock) {
+    if (!dir.isDirectory && !dir.mkdirs()) throw UpdateProblem("ফোনে ডাউনলোড ফোল্ডার বানানো গেল না।")
+    clearOldApks(dir, urls.map { partName(it) })
+    var missing: HttpStatusException? = null
+    for (url in urls) {
+        val part = java.io.File(dir, partName(url))
+        val tag = java.io.File(dir, "${part.name}.tag")
+        var failures = 0
+        var furthest = part.length()
+        while (true) {
+            if (handle.cancelled) throw DownloadCancelled()
+            try {
+                val refused = fetchInto(url, part, tag, handle, onProgress)
+                if (refused != null) {
+                    missing = HttpStatusException(refused)
+                    break
                 }
                 if (handle.cancelled) throw DownloadCancelled()
-                val apk = java.io.File(dir, "kotha-update.apk")
-                apk.delete()
-                if (!part.renameTo(apk)) throw UpdateProblem("ফাইলটা সেভ করা গেল না। আবার চেষ্টা করো।")
-                return apk
-            } finally {
-                part.delete()
+                return@synchronized finishApk(dir, part, tag)
+            } catch (e: DownloadCancelled) {
+                throw e
+            } catch (e: UpdateProblem) {
+                throw e
+            } catch (e: HttpStatusException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                // আগের চেয়ে বেশি নামলে চেষ্টার গোনা আবার শুরু
+                if (part.length() > furthest) {
+                    furthest = part.length()
+                    failures = 0
+                }
+                failures++
+                if (failures >= MAX_ATTEMPTS) throw e
+                onRetry(failures + 1)
+                repeat(failures * 10) {
+                    if (handle.cancelled) throw DownloadCancelled()
+                    Thread.sleep(150)
+                }
             }
-        } finally {
-            c.disconnect()
         }
     }
     throw missing ?: UpdateProblem("এই রিলিজে এখনো কোনো APK ফাইল নেই। কিছুক্ষণ পরে আবার দেখো।")
 }
 
+private fun canInstall(context: Context): Boolean =
+    android.os.Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+
+private fun openInstallPermission(context: Context) {
+    try {
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+        )
+    } catch (e: Exception) {
+        toast(context, "সেটিংস → অ্যাপ → কথা AI → \"অচেনা অ্যাপ ইনস্টল\" চালু করো")
+    }
+}
+
 /** ইনস্টলার খুললে null, নইলে ব্যবহারকারীকে দেখানোর কথা */
 private fun installApk(context: Context, file: java.io.File): String? =
     try {
-        if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-            context.startActivity(
-                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-            )
-            "অনুমতি চালু করে ফিরে এসো, তারপর \"ইনস্টল করো\" চাপো।"
+        if (!file.isFile || file.length() <= MIN_APK_BYTES) {
+            file.delete()
+            "ফাইলটা অসম্পূর্ণ (১ MB-এর কম)। আবার ডাউনলোড করো।"
+        } else if (!canInstall(context)) {
+            "ফোন \"অচেনা অ্যাপ ইনস্টল\" আটকে রেখেছে। অনুমতি চালু করে ফিরে এসে \"ইনস্টল করো\" চাপো।"
         } else {
             val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
             context.startActivity(
@@ -4638,12 +4906,18 @@ private fun openInBrowser(context: Context, url: String) {
 
 private sealed class Download {
     object Idle : Download()
-    class Running(val done: Long, val total: Long) : Download()
+    class Running(val done: Long, val total: Long, val speed: Long = 0L, val attempt: Int = 1) : Download()
     class Ready(val file: java.io.File) : Download()
     class Failed(val message: String) : Download()
 }
 
 private fun megabytes(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / 1_048_576.0)
+
+private fun speedText(bytesPerSecond: Long): String = when {
+    bytesPerSecond <= 0L -> ""
+    bytesPerSecond >= 1_048_576L -> "  •  ${megabytes(bytesPerSecond)} MB/s"
+    else -> "  •  ${bytesPerSecond / 1024} KB/s"
+}
 
 @Composable
 private fun BrowserButton(url: String) {
@@ -4715,21 +4989,56 @@ private fun UpdateChecker() {
     val update = release ?: return
 
     fun startDownload() {
+        val app = context.applicationContext
+        note = null
+        if (!PhoneTools.isOnline(app)) {
+            state = Download.Failed("ইন্টারনেট নেই। Wi-Fi বা মোবাইল ডাটা চালু করে আবার চেষ্টা করো।")
+            return
+        }
         val job = DownloadHandle()
         handle = job
-        note = null
         state = Download.Running(0L, -1L)
-        val app = context.applicationContext
         Thread {
+            var markAt = 0L
+            var markBytes = 0L
+            var speed = 0L
+            var attempt = 1
             val result = runCatching {
-                val file = downloadApk(java.io.File(app.cacheDir, "updates"), update.apks, job) { done, total ->
-                    main.post { if (!job.cancelled) state = Download.Running(done, total) }
+                val dir = java.io.File(app.cacheDir, "updates")
+                fun valid(file: java.io.File) = app.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+                    ?.takeIf { it.packageName == app.packageName && file.length() > MIN_APK_BYTES }
+                // অনুমতি দিতে গিয়ে ফিরে এলে আগে নামানো ফাইলটাই ব্যবহার হয়
+                val earlier = java.io.File(dir, "kotha-update.apk")
+                if (earlier.isFile && valid(earlier)?.versionName == update.version.removePrefix("v")) {
+                    earlier
+                } else {
+                    val file = downloadApk(dir, update.apks, job, onRetry = { n ->
+                        attempt = n
+                        markAt = 0L
+                        main.post {
+                            val now = state as? Download.Running
+                            if (!job.cancelled && now != null) state = Download.Running(now.done, now.total, 0L, n)
+                        }
+                    }) { done, total ->
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (markAt == 0L) {
+                            markAt = now
+                            markBytes = done
+                        } else if (now - markAt >= 700L) {
+                            speed = (done - markBytes) * 1000L / (now - markAt)
+                            markAt = now
+                            markBytes = done
+                        }
+                        val current = speed
+                        val tries = attempt
+                        main.post { if (!job.cancelled) state = Download.Running(done, total, current, tries) }
+                    }
+                    if (valid(file) == null) {
+                        file.delete()
+                        throw UpdateProblem("নামানো ফাইলটা ঠিক নেই (অসম্পূর্ণ বা অন্য অ্যাপ)। আবার চেষ্টা করো।")
+                    }
+                    file
                 }
-                if (app.packageManager.getPackageArchiveInfo(file.absolutePath, 0)?.packageName != app.packageName) {
-                    file.delete()
-                    throw UpdateProblem("নামানো ফাইলটা ঠিক নেই। আবার চেষ্টা করো বা ব্রাউজার দিয়ে ডাউনলোড করো।")
-                }
-                file
             }
             main.post {
                 if (job.cancelled) return@post
@@ -4739,7 +5048,14 @@ private fun UpdateChecker() {
                     state = Download.Ready(file)
                     note = installApk(context, file)
                 } else {
-                    state = Download.Failed(updateErrorText(result.exceptionOrNull() ?: java.io.IOException(), true))
+                    val error = result.exceptionOrNull() ?: java.io.IOException()
+                    state = Download.Failed(updateErrorText(error, true))
+                    val offline = error is java.net.UnknownHostException || !PhoneTools.isOnline(app)
+                    // সব চেষ্টা শেষে নিজে থেকেই ব্রাউজারে দেয়; ফোনের জায়গা বা ফাইলের সমস্যায় না
+                    if (!offline && error !is UpdateProblem) {
+                        note = "অ্যাপের ভেতরে নামানো গেল না, তাই ব্রাউজারে ডাউনলোড খুলে দিলাম।"
+                        openInBrowser(context, update.direct ?: update.page)
+                    }
                 }
             }
         }.start()
@@ -4751,8 +5067,8 @@ private fun UpdateChecker() {
     val label = when (current) {
         is Download.Idle -> "ডাউনলোড ও আপডেট করুন"
         is Download.Running -> when {
-            current.total > 0L -> "${percent}%  •  ${megabytes(current.done)} / ${megabytes(current.total)} MB"
-            current.done > 0L -> "${megabytes(current.done)} MB নেমেছে…"
+            current.total > 0L -> "${percent}%  •  ${megabytes(current.done)}/${megabytes(current.total)} MB${speedText(current.speed)}"
+            current.done > 0L -> "${megabytes(current.done)} MB নেমেছে${speedText(current.speed)}"
             else -> "0%  •  সংযোগ হচ্ছে…"
         }
         is Download.Ready -> "ইনস্টল করো"
@@ -4771,8 +5087,16 @@ private fun UpdateChecker() {
                 if (update.notes.isNotBlank()) {
                     Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) { Text(update.notes) }
                 }
+                if (running != null && running.attempt > 1 && running.speed == 0L) {
+                    Text("নেট কেটেছিল, আবার চেষ্টা হচ্ছে (${BanglaBrain.toBnDigits(running.attempt.toString())}/৫)…", color = Color(0xFFFFD740))
+                }
                 if (current is Download.Failed) Text(current.message, color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
                 note?.let { Text(it, color = Color(0xFFFFD740)) }
+                if (current is Download.Ready && !canInstall(context)) {
+                    Button(onClick = { openInstallPermission(context) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("অনুমতির স্ক্রিন খোলো")
+                    }
+                }
                 BrowserButton(update.direct ?: update.page)
             }
         },
@@ -4791,7 +5115,7 @@ private fun UpdateChecker() {
                     }
             ) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(Color(0xFFD81B75)))
-                Text(label, Modifier.align(Alignment.Center), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                Text(label, Modifier.align(Alignment.Center), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
             }
         },
         dismissButton = {

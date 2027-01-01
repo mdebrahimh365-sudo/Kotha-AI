@@ -1,6 +1,7 @@
 package com.example.kothaai
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -79,14 +80,53 @@ private object Secret {
 
 class SavedGame(val title: String, val html: String)
 
+/**
+ * আপডেটে কোনো কী-এর ধরন বদলে গেলেও অ্যাপ ক্র্যাশ করে না বা ফাইল মোছে না:
+ * পুরোনো মানটা যতটা পারা যায় পড়ে, না পারলে শুধু সেই একটার ডিফল্ট দেয়। কিছু লেখে না।
+ */
+private class SafePrefs(private val base: SharedPreferences) : SharedPreferences by base {
+    private fun raw(key: String?): String? = runCatching { base.all[key]?.toString() }.getOrNull()
+
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+        try { base.getBoolean(key, defValue) } catch (e: ClassCastException) { raw(key)?.toBooleanStrictOrNull() ?: defValue }
+
+    override fun getInt(key: String?, defValue: Int): Int =
+        try { base.getInt(key, defValue) } catch (e: ClassCastException) { raw(key)?.toDoubleOrNull()?.toInt() ?: defValue }
+
+    override fun getLong(key: String?, defValue: Long): Long =
+        try { base.getLong(key, defValue) } catch (e: ClassCastException) { raw(key)?.toLongOrNull() ?: defValue }
+
+    override fun getFloat(key: String?, defValue: Float): Float =
+        try { base.getFloat(key, defValue) } catch (e: ClassCastException) { raw(key)?.toFloatOrNull() ?: defValue }
+
+    override fun getString(key: String?, defValue: String?): String? =
+        try { base.getString(key, defValue) } catch (e: ClassCastException) { raw(key) ?: defValue }
+}
+
 class Prefs(context: Context) {
 
-    private val gameStore = context.applicationContext.getSharedPreferences("kotha_games", Context.MODE_PRIVATE)
+    private val gameStore: SharedPreferences =
+        SafePrefs(context.applicationContext.getSharedPreferences("kotha_games", Context.MODE_PRIVATE))
 
-    fun savedGames(): List<SavedGame> = runCatching {
-        val a = JSONArray(gameStore.getString("games", "[]"))
-        (0 until a.length()).map { val o = a.getJSONObject(it); SavedGame(o.getString("t"), o.getString("h")) }
-    }.getOrDefault(emptyList())
+    fun savedGames(): List<SavedGame> {
+        val a = jsonArray(gameStore, "games")
+        return (0 until a.length()).mapNotNull {
+            val o = a.optJSONObject(it) ?: return@mapNotNull null
+            val html = o.optString("h")
+            if (html.isBlank()) null else SavedGame(o.optString("t", "আমার গেম"), html)
+        }
+    }
+
+    /** নষ্ট JSON হলে খালি তালিকা দেয়, তবে পরের সেভে যেন হারিয়ে না যায় তাই আসল লেখাটা আলাদা কী-তে রেখে দেয় */
+    private fun jsonArray(store: SharedPreferences, key: String): JSONArray {
+        val text = store.getString(key, null) ?: return JSONArray()
+        return try { JSONArray(text) } catch (e: Exception) { keepBroken(store, key, text); JSONArray() }
+    }
+
+    private fun keepBroken(store: SharedPreferences, key: String, text: String) {
+        val copy = "broken_${key}"
+        if (!store.contains(copy)) store.edit().putString(copy, text).apply()
+    }
 
     private fun writeGames(list: List<SavedGame>) {
         val a = JSONArray()
@@ -96,24 +136,73 @@ class Prefs(context: Context) {
 
     /** সর্বোচ্চ ২০টা গেম; খুব বড় ফাইল রাখা হয় না */
     fun saveGame(title: String, html: String): Boolean {
-        val old = savedGames().filter { it.html != html }
+        val name = title.trim().take(40).ifEmpty { "আমার গেম" }
+        // একই গেম বা একই নাম থাকলে সেটা বদলে যায়
+        val old = savedGames().filter { it.html != html && it.title != name }
         if (html.length > 300_000 || old.size >= 20) return false
-        writeGames(listOf(SavedGame(title.take(40), html)) + old)
+        writeGames(listOf(SavedGame(name, html)) + old)
         return true
     }
 
     fun deleteGame(html: String) = writeGames(savedGames().filter { it.html != html })
 
-    private val sp = context.applicationContext
-        .getSharedPreferences("kotha_prefs", Context.MODE_PRIVATE)
+    fun isGameSaved(html: String): Boolean = savedGames().any { it.html == html }
+
+    fun renameGame(html: String, title: String): Boolean {
+        val clean = title.trim().take(40)
+        if (clean.isEmpty()) return false
+        writeGames(savedGames().map { if (it.html == html) SavedGame(clean, it.html) else it })
+        return true
+    }
+
+    private val sp: SharedPreferences = SafePrefs(
+        context.applicationContext.getSharedPreferences("kotha_prefs", Context.MODE_PRIVATE)
+    )
+
+    // ---------------- আপডেট ও সার্ভিসের অবস্থা ----------------
+
+    /**
+     * অ্যাপ খোলার সবচেয়ে আগে ডাকা হয়। কোনো সেটিং বদলায় না বা মোছে না; শুধু ভার্সন লিখে রাখে।
+     * আগের ভার্সন থেকে আপডেট হয়ে এলে true।
+     */
+    fun recordLaunch(versionCode: Long): Boolean {
+        val last = sp.getLong("last_version_code", 0L)
+        // v44 আর তার আগে ভার্সন লেখা হতো না: ফাইলে কিছু থাকলেই সেটা পুরোনো ইনস্টল
+        val updated = if (last > 0L) versionCode > last else sp.all.isNotEmpty()
+        if (last != versionCode) {
+            val edit = sp.edit().putLong("last_version_code", versionCode).putInt("prefs_schema_version", SCHEMA_VERSION)
+            if (updated) edit.putBoolean("update_notice", true)
+            edit.apply()
+        }
+        return updated
+    }
+
+    /** আপডেটের পরের রিমাইন্ডার এখনো দেখানো বাকি কি না */
+    var updateNotice: Boolean
+        get() = sp.getBoolean("update_notice", false)
+        set(value) = sp.edit().putBoolean("update_notice", value).apply()
+
+    /** ব্যবহারকারী অ্যাক্সেসিবিলিটি চেয়েছিল কি না; ফোন সার্ভিস থামালেও এটা বদলায় না */
+    var wantAccessibility: Boolean
+        get() = sp.getBoolean("want_access", phoneUnlockEnabled || (sp.getString("locks", "{}") ?: "{}").length > 2)
+        set(value) = sp.edit().putBoolean("want_access", value).apply()
+
+    var wantNotificationAccess: Boolean
+        get() = sp.getBoolean("want_listener", readNotifications || autopilot)
+        set(value) = sp.edit().putBoolean("want_listener", value).apply()
+
+    var wantBubble: Boolean
+        get() = sp.getBoolean("want_bubble", false)
+        set(value) = sp.edit().putBoolean("want_bubble", value).apply()
 
     // ---------------- শেখানো স্মৃতি ----------------
 
     fun memories(): List<Teaching> {
-        val array = JSONArray(sp.getString("memories", "[]"))
-        return (0 until array.length()).map {
-            val o = array.getJSONObject(it)
-            Teaching(o.getString("q"), o.getString("a"))
+        val array = jsonArray(sp, "memories")
+        return (0 until array.length()).mapNotNull {
+            val o = array.optJSONObject(it) ?: return@mapNotNull null
+            val q = o.optString("q")
+            if (q.isBlank()) null else Teaching(q, o.optString("a"))
         }
     }
 
@@ -226,7 +315,7 @@ class Prefs(context: Context) {
     // ---------------- আজকের কাজ (টাস্ক) ----------------
 
     fun tasks(): List<TaskItem> {
-        val array = try { JSONArray(sp.getString("tasks", "[]")) } catch (e: Exception) { JSONArray() }
+        val array = jsonArray(sp, "tasks")
         return (0 until array.length()).mapNotNull {
             val o = array.optJSONObject(it) ?: return@mapNotNull null
             val text = o.optString("t")
@@ -298,7 +387,7 @@ class Prefs(context: Context) {
     }
 
     fun notes(): List<SavedNote> {
-        val array = try { JSONArray(sp.getString("notes", "[]")) } catch (e: Exception) { JSONArray() }
+        val array = jsonArray(sp, "notes")
         return (0 until array.length()).mapNotNull {
             val o = array.optJSONObject(it) ?: return@mapNotNull null
             val text = o.optString("t")
@@ -386,7 +475,7 @@ class Prefs(context: Context) {
     // ---------------- রিমাইন্ডার (সময় ধরে মনে করানো) ----------------
 
     fun reminders(): List<Reminder> {
-        val array = try { JSONArray(sp.getString("reminders", "[]")) } catch (e: Exception) { JSONArray() }
+        val array = jsonArray(sp, "reminders")
         return (0 until array.length()).mapNotNull {
             val o = array.optJSONObject(it) ?: return@mapNotNull null
             val text = o.optString("t")
@@ -432,7 +521,7 @@ class Prefs(context: Context) {
     // ---------------- রুটিন / ম্যাক্রো ----------------
 
     fun macros(): List<Macro> {
-        val array = try { JSONArray(sp.getString("macros", "[]")) } catch (e: Exception) { JSONArray() }
+        val array = jsonArray(sp, "macros")
         return (0 until array.length()).mapNotNull {
             val o = array.optJSONObject(it) ?: return@mapNotNull null
             val name = o.optString("n")
@@ -523,14 +612,17 @@ class Prefs(context: Context) {
 
     // ---------------- অ্যাপ লক ----------------
 
-    private fun lockJson() = JSONObject(sp.getString("locks", "{}") ?: "{}")
+    private fun lockJson(): JSONObject {
+        val text = sp.getString("locks", "{}") ?: "{}"
+        return try { JSONObject(text) } catch (e: Exception) { keepBroken(sp, "locks", text); JSONObject() }
+    }
 
     private fun writeLocks(o: JSONObject) = sp.edit().putString("locks", o.toString()).apply()
 
     fun locks(): List<AppLock> {
         val all = lockJson()
-        return all.keys().asSequence().map { pkg ->
-            val o = all.getJSONObject(pkg)
+        return all.keys().asSequence().mapNotNull { pkg ->
+            val o = all.optJSONObject(pkg) ?: return@mapNotNull null
             AppLock(
                 packageName = pkg,
                 label = o.optString("label", pkg),
@@ -742,7 +834,7 @@ class Prefs(context: Context) {
     }
 
     fun expenses(): List<ExpenseItem> {
-        val a = try { JSONArray(sp.getString("expenses", "[]")) } catch (_: Exception) { JSONArray() }
+        val a = jsonArray(sp, "expenses")
         return (0 until a.length()).mapNotNull { i ->
             val o = a.optJSONObject(i) ?: return@mapNotNull null
             val amount = o.optInt("a", 0)
@@ -972,6 +1064,8 @@ class Prefs(context: Context) {
     }
 
     companion object {
+        /** সেটিংসের গঠন বদলালে বাড়াতে হবে, আর পুরোনো মান বদলি-কোড দিয়ে আনতে হবে (মোছা নয়) */
+        const val SCHEMA_VERSION = 1
         const val DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
         const val DEFAULT_MODEL = "gemini-3-flash-preview"
     }
