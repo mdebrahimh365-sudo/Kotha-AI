@@ -17,13 +17,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Set version 4.5 (45) and release signing
+      - name: Set version 4.6 (46) and release signing
         run: |
           test -f debug.keystore || { echo "debug.keystore is missing from the repo root"; exit 1; }
           F=$(ls app/build.gradle app/build.gradle.kts 2>/dev/null | head -1)
           test -n "$F" || { echo "app/build.gradle(.kts) not found"; exit 1; }
-          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 45/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.5\"/" "$F"
-          grep -q "versionCode = 45" "$F" || { echo "versionCode not found in $F"; exit 1; }
+          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 46/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.6\"/" "$F"
+          grep -q "versionCode = 46" "$F" || { echo "versionCode not found in $F"; exit 1; }
           if ! grep -q "release-signing.gradle" "$F"; then
             case "$F" in
               *.kts) printf '\napply(from = "release-signing.gradle")\n' >> "$F" ;;
@@ -43,7 +43,7 @@ jobs:
           INFO=$("$TOOLS/aapt2" dump badging "$APK")
           grep -q "^package: name='com.example.kothaai'" <<< "$INFO" || { echo "applicationId must stay com.example.kothaai"; exit 1; }
           if grep -q "application-debuggable" <<< "$INFO"; then echo "APK is still debuggable"; exit 1; fi
-          grep -q "versionCode='45' versionName='4.5'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
+          grep -q "versionCode='46' versionName='4.6'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
           if gh release download v4.0 --pattern '*.apk' --dir old; then
             NEW_ID=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$INFO")
             OLD_ID=$("$TOOLS/aapt2" dump badging old/*.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
@@ -54,24 +54,25 @@ jobs:
           if grep -qs 'isAccessibilityTool="true"' app/src/main/res/xml/accessibility_service_config.xml; then
             echo "::warning::isAccessibilityTool=true can trigger a Play Protect 'deceptive accessibility tool' warning"
           fi
-          cp "$APK" KothaAI-v4.5.apk
+          cp "$APK" KothaAI-v4.6.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: KothaAI-v45
-          path: KothaAI-v4.5.apk
+          name: KothaAI-v46
+          path: KothaAI-v4.6.apk
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.5
-          name: কথা AI v4.5
+          tag_name: v4.6
+          name: কথা AI v4.6
           make_latest: 'true'
           fail_on_unmatched_files: true
-          files: KothaAI-v4.5.apk
+          files: KothaAI-v4.6.apk
           body: |
-            • আপডেটের পর ফোন কোনো সার্ভিস থামালে এক চাপে চালু করার ব্যানার
-            • আপডেট ডাউনলোড: নেট কাটলে যেখানে থেমেছিল সেখান থেকে, গতি ও শতকরা দেখায়
-            • 3D গেমে বিরতি, ৩টা জীবন, নতুন শব্দ আর ভালো হিটবক্স
-            • সেভ করা গেমের নাম বদলানো
-            • "হচ্ছে" বললে আর ভুল বোঝে না
+            • অ্যাপের নাম একটু ভুল শোনালেও খোলে; ইনস্টল না থাকলে পরিষ্কার বাংলায় জানায়
+            • ক্যামেরার ফ্ল্যাশ আর ট্যাপ-ফোকাস ঠিক করা, সমস্যা হলে মুখে বলে
+            • নোটিফিকেশনের প্রাইভেসি শিল্ড আরও কড়া
+            • ভাসমান বাবল কিনারায় আটকায়
+            • ভাইব্রেট মোড, ওয়াইফাই/ব্লুটুথের পাতা, চার্জিং অবস্থা
+            • কমান্ড বোঝা দ্রুত, হালকা থিমে লেখা পরিষ্কার
             • আগের ভার্সনের ওপর সরাসরি আপডেট হবে, আনইনস্টল করতে হবে না
