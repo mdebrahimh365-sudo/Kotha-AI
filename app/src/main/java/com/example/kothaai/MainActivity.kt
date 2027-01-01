@@ -134,6 +134,13 @@ import kotlinx.coroutines.withContext
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.sin
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 
 class MainActivity : ComponentActivity() {
 
@@ -775,6 +782,53 @@ private fun Pill(text: String, color: Color, active: Boolean, modifier: Modifier
         contentAlignment = Alignment.Center
     ) {
         Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+    }
+}
+
+/** স্পষ্ট বর্ডার আর হালকা রঙা জমিনের স্ট্যাট কার্ড */
+@Composable
+private fun StatTile(
+    pal: Pal,
+    accent: Color,
+    modifier: Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val night = pal.dark || pal.gaming
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(accent.copy(alpha = if (night) 0.13f else 0.06f).compositeOver(pal.card), shape)
+            .border(1.5.dp, accent.copy(alpha = if (night) 0.85f else 0.6f), shape)
+            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        content = content
+    )
+}
+
+/** নিচের সারির বোতাম: উপরে আইকন, নিচে লেখা, সবগুলো সমান মাপের */
+@Composable
+private fun QuickAction(icon: String, label: String, accent: Color, active: Boolean, pal: Pal, modifier: Modifier, onClick: () -> Unit) {
+    val night = pal.dark || pal.gaming
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier
+            .heightIn(min = 68.dp)
+            .clip(shape)
+            .background(accent.copy(alpha = if (active) 0.36f else 0.12f).compositeOver(pal.card), shape)
+            .border(if (active) 2.dp else 1.dp, accent.copy(alpha = if (active) 1f else 0.7f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+    ) {
+        Text(icon, fontSize = 22.sp, maxLines = 1)
+        Text(
+            label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (night) Color.White else accent,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -1611,17 +1665,24 @@ private fun HomeTab(
     // ---- মোড বোতাম: Music / Study / Vent / Photo ----
     val studyLeft = UiState.studyEnd - now.timeInMillis
     val studyActive = UiState.studyEnd > 0L && studyLeft > 0L
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Pill("🎮 GAMING", Color(0xFF7C4DFF), UiState.gamingMode, Modifier.weight(1f)) { onSend(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো") }
-        Pill("🎵 MUSIC", pal.pink, false, Modifier.weight(1f)) { onSend("মিউজিক মোড চালু করো") }
-        Pill(
-            if (studyActive) "📚 ${BanglaBrain.countdownLabel(studyLeft)}" else "📚 STUDY",
-            pal.cyan, studyActive, Modifier.weight(1f)
-        ) { onSend(if (studyActive) "স্টাডি মোড বন্ধ করো" else "স্টাডি মোড চালু করো") }
-        Pill("💬 VENT", Color(0xFF7C4DFF), UiState.ventOn, Modifier.weight(1f)) {
+    val night = pal.dark || pal.gaming
+    val violet = if (night) Color(0xFFB39DFF) else Color(0xFF5E35B1)
+    val amber = if (night) Color(0xFFFFC23D) else Color(0xFF9A5B00)
+    val teal = if (night) pal.cyan else Color(0xFF00697A)
+    val rose = if (night) pal.pink else Color(0xFFC2185B)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val tile = Modifier.weight(1f).fillMaxHeight()
+        QuickAction("🎮", "GAME", violet, UiState.gamingMode, pal, tile) {
+            onSend(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো")
+        }
+        QuickAction("🎵", "MUSIC", rose, false, pal, tile) { onSend("মিউজিক মোড চালু করো") }
+        QuickAction("📚", if (studyActive) BanglaBrain.countdownLabel(studyLeft) else "STUDY", teal, studyActive, pal, tile) {
+            onSend(if (studyActive) "স্টাডি মোড বন্ধ করো" else "স্টাডি মোড চালু করো")
+        }
+        QuickAction("💬", "VENT", violet, UiState.ventOn, pal, tile) {
             onSend(if (UiState.ventOn) "ভেন্ট মোড বন্ধ করো" else "ভেন্ট মোড চালু করো")
         }
-        Pill("📸 PHOTO", Color(0xFFFFB300), false, Modifier.weight(1f)) { CameraActivity.open(context) }
+        QuickAction("📸", "PHOTO", amber, false, pal, tile) { CameraActivity.open(context) }
     }
     if (studyActive) {
         Text(
@@ -1636,29 +1697,37 @@ private fun HomeTab(
         )
     }
 
-    Card(
-        Modifier.fillMaxWidth().clickable { onSend("আজকে কত খরচ হলো?") },
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = pal.card, contentColor = pal.text)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("💸 TODAY'S EXPENSE", color = pal.cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("${BanglaBrain.toBnDigits(prefs.todayExpenseTotal().toString())} টাকা", color = pal.pink, fontWeight = FontWeight.Bold)
+    StatTile(pal, rose, Modifier.fillMaxWidth(), onClick = { onSend("আজকে কত খরচ হলো?") }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("💸 TODAY'S EXPENSE", color = rose, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("${BanglaBrain.toBnDigits(prefs.todayExpenseTotal().toString())} টাকা", color = pal.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
     }
 
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = pal.card)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🏆 LEVEL ${prefs.playerLevel} • ${if (prefs.playerLevel >= 20) "MASTER" else if (prefs.playerLevel >= 5) "PRO" else "NOVICE"} • ${BanglaBrain.toBnDigits(prefs.totalXp.toString())} XP", color = pal.cyan, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("🔥 ${BanglaBrain.toBnDigits(prefs.currentStreak.toString())} দিন", color = pal.pink, fontWeight = FontWeight.Bold)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🙂 মুড: ${prefs.moodToday}", color = pal.text, modifier = Modifier.weight(1f))
-                Text("💧 ${BanglaBrain.toBnDigits(prefs.waterGlasses.toString())} গ্লাস", color = pal.cyan)
-            }
-            Text("সাপ্তাহিক মুড: ${prefs.moodWeek().joinToString("  ·  ")}", fontSize = 10.sp, color = pal.sub)
+    StatTile(pal, teal, Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "🏆 LEVEL ${prefs.playerLevel} • ${if (prefs.playerLevel >= 20) "MASTER" else if (prefs.playerLevel >= 5) "PRO" else "NOVICE"}",
+                color = teal, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+            )
+            Text("${BanglaBrain.toBnDigits(prefs.totalXp.toString())} XP", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
+    }
+
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatTile(pal, amber, Modifier.weight(1f).fillMaxHeight()) {
+            Text("🔥 STREAK", color = amber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("${BanglaBrain.toBnDigits(prefs.currentStreak.toString())} দিন", color = pal.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        StatTile(pal, teal, Modifier.weight(1f).fillMaxHeight()) {
+            Text("💧 WATER", color = teal, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("${BanglaBrain.toBnDigits(prefs.waterGlasses.toString())} গ্লাস", color = pal.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+
+    StatTile(pal, violet, Modifier.fillMaxWidth()) {
+        Text("🙂 মুড: ${prefs.moodToday}", color = pal.text, fontWeight = FontWeight.Bold)
+        Text("সাপ্তাহিক মুড: ${prefs.moodWeek().joinToString("  ·  ")}", fontSize = 11.sp, color = pal.sub)
     }
 
     if (!micOk) {
@@ -2798,8 +2867,11 @@ private fun loadPhoto(context: android.content.Context, uri: android.net.Uri): a
                 android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
             ) { decoder, info, _ ->
                 decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                // লম্বা দিক ১৮০০px: আগের চেয়ে ঝকঝকে, আবার মেমোরিও নিরাপদ
                 val big = maxOf(info.size.width, info.size.height)
-                if (big > 1600) decoder.setTargetSampleSize((big + 1599) / 1600)
+                if (big > 1800) {
+                    decoder.setTargetSize(maxOf(1, info.size.width * 1800 / big), maxOf(1, info.size.height * 1800 / big))
+                }
             }
         } else {
             val options = android.graphics.BitmapFactory.Options()
@@ -2902,29 +2974,149 @@ private fun editPhoto(source: android.graphics.Bitmap, prompt: String): android.
 
 private fun savePhoto(context: android.content.Context, bitmap: android.graphics.Bitmap): android.net.Uri? {
     if (android.os.Build.VERSION.SDK_INT < 29) return null
+    val resolver = context.contentResolver
+    var target: android.net.Uri? = null
     return try {
         val values = android.content.ContentValues()
         values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "kotha_${System.currentTimeMillis()}.jpg")
         values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
         values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/KothaAI")
-        val uri = context.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        if (uri != null) {
-            context.contentResolver.openOutputStream(uri)?.use {
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)
-            }
-        }
-        uri
+        target = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        val output = target?.let { resolver.openOutputStream(it) } ?: throw java.io.IOException("open failed")
+        output.use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) }
+        target
     } catch (e: Exception) {
+        target?.let { resolver.delete(it, null, null) }
         null
     }
 }
 
-private fun shareMedia(context: android.content.Context, uri: android.net.Uri, type: String) {
-    val send = android.content.Intent(android.content.Intent.ACTION_SEND)
-        .setType(type)
-        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(android.content.Intent.createChooser(send, "শেয়ার"))
+/** কপি/শেয়ারের অস্থায়ী ফাইল; FileProvider-এর আগের updates/ পথের ভেতরেই থাকে */
+private fun mediaCache(context: Context): java.io.File =
+    java.io.File(context.cacheDir, "updates/media").apply { mkdirs() }
+
+private fun providerUri(context: Context, file: java.io.File): Uri =
+    androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
+
+/** পুরোনো অস্থায়ী ফাইল মুছে শুধু শেষ কয়েকটা রাখে */
+private fun trimMediaCache(dir: java.io.File, prefix: String, keep: Int) {
+    dir.listFiles()
+        ?.filter { it.name.startsWith(prefix) }
+        ?.sortedByDescending { it.lastModified() }
+        ?.drop(keep)
+        ?.forEach { it.delete() }
+}
+
+/** গ্যালারিতে না রেখেই কপি/শেয়ার করার জন্য ছবি */
+private fun cachePhoto(context: Context, bitmap: android.graphics.Bitmap): Uri? =
+    try {
+        val dir = mediaCache(context)
+        val file = java.io.File(dir, "photo_${System.currentTimeMillis()}.jpg")
+        file.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) }
+        trimMediaCache(dir, "photo_", 6)
+        providerUri(context, file)
+    } catch (e: Exception) {
+        null
+    }
+
+private fun cacheVideo(context: Context, source: Uri): Uri? =
+    try {
+        val dir = mediaCache(context)
+        val type = context.contentResolver.getType(source)
+        val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "mp4"
+        val file = java.io.File(dir, "video_${System.currentTimeMillis()}.${extension}")
+        val input = context.contentResolver.openInputStream(source) ?: throw java.io.IOException("open failed")
+        input.use { from -> file.outputStream().use { to -> from.copyTo(to) } }
+        trimMediaCache(dir, "video_", 1)
+        providerUri(context, file)
+    } catch (e: Exception) {
+        null
+    }
+
+private fun copyMedia(context: Context, uri: Uri, done: String) {
+    try {
+        val board = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        board.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, "Kotha AI", uri))
+        toast(context, done)
+    } catch (e: Exception) {
+        toast(context, "কপি করা গেল না")
+    }
+}
+
+private fun shareMedia(context: android.content.Context, uri: android.net.Uri, type: String): Boolean =
+    try {
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType(type)
+            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newUri(context.contentResolver, "Kotha AI", uri)
+        context.startActivity(android.content.Intent.createChooser(send, "শেয়ার"))
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+/** আগে/পরে ছবির ঝকঝকে প্রিভিউ কার্ড */
+@Composable
+private fun PhotoCard(picture: android.graphics.Bitmap, tag: String, maxHeight: Dp) {
+    val shape = RoundedCornerShape(18.dp)
+    val image = remember(picture) { picture.asImageBitmap() }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.Black)
+            .border(1.5.dp, Color.White.copy(alpha = 0.22f), shape)
+    ) {
+        Image(
+            bitmap = image,
+            contentDescription = tag,
+            modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight),
+            contentScale = ContentScale.Fit,
+            filterQuality = FilterQuality.High
+        )
+        MediaTag(tag, Modifier.align(Alignment.TopStart))
+        MediaTag("${picture.width}×${picture.height}", Modifier.align(Alignment.BottomEnd))
+    }
+}
+
+@Composable
+private fun MediaTag(text: String, modifier: Modifier) {
+    Text(
+        text,
+        modifier
+            .padding(8.dp)
+            .background(Color(0xB3000000), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
+    )
+}
+
+@Composable
+private fun MediaButton(label: String, accent: Color, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier
+            .heightIn(min = 46.dp)
+            .clip(shape)
+            .background(accent.copy(alpha = if (enabled) 0.24f else 0.08f), shape)
+            .border(1.dp, accent.copy(alpha = if (enabled) 0.85f else 0.3f), shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** এক চাপে কপি, সেভ, শেয়ার */
+@Composable
+private fun MediaActions(busy: Boolean, onCopy: () -> Unit, onSave: () -> Unit, onShare: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MediaButton("📋 কপি", Color(0xFF00E5FF), !busy, Modifier.weight(1f), onCopy)
+        MediaButton("💾 সেভ", Color(0xFF00E676), !busy, Modifier.weight(1f), onSave)
+        MediaButton("📤 শেয়ার", Color(0xFFFF2E93), !busy, Modifier.weight(1f), onShare)
+    }
 }
 
 // ---------------- HTML গেম: জ্বলজ্বলে প্লে বোতাম আর ফুল-স্ক্রিন WebView ----------------
@@ -2975,6 +3167,14 @@ private fun GameDialog(html: String, onClose: () -> Unit) {
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.blockNetworkLoads = true
+                        // খেলার সময় পাতা টানাটানি, লম্বা চাপে মেনু আর স্ক্রিন বন্ধ হওয়া আটকানো
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                        isVerticalScrollBarEnabled = false
+                        isHorizontalScrollBarEnabled = false
+                        isHapticFeedbackEnabled = false
+                        keepScreenOn = true
+                        setOnLongClickListener { true }
                         // গেম থেকে অন্য পাতায় যাওয়া বন্ধ
                         webViewClient = object : android.webkit.WebViewClient() {
                             override fun shouldOverrideUrlLoading(
@@ -3310,19 +3510,43 @@ private fun saveVideo(context: Context, source: Uri): Uri? {
     }
 }
 
+private fun videoThumbnail(context: Context, uri: Uri): android.graphics.Bitmap? {
+    val retriever = android.media.MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(context, uri)
+        retriever.getFrameAtTime(1_000_000L)?.let { frame ->
+            if (frame.width <= 960) frame
+            else android.graphics.Bitmap.createScaledBitmap(frame, 960, maxOf(1, frame.height * 960 / frame.width), true)
+        }
+    } catch (e: Exception) {
+        null
+    } finally {
+        try {
+            retriever.release()
+        } catch (e: Exception) {
+            // কিছু ফোনে release() exception দেয়
+        }
+    }
+}
+
 @Composable
 private fun VideoPreview(uri: Uri, look: VideoLook, active: Boolean, onActivate: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val context = LocalContext.current
+    val shape = RoundedCornerShape(18.dp)
+    val frame = Modifier.fillMaxWidth().clip(shape).background(Color.Black).border(1.5.dp, Color.White.copy(alpha = 0.22f), shape)
     if (!active) {
-        Box(
-            Modifier.fillMaxWidth().height(80.dp).clip(shape).background(Color(0xFF2A2B33)).clickable { onActivate() },
-            contentAlignment = Alignment.Center
-        ) {
-            Text("▶ ভিডিও দেখুন", color = Color.White)
+        val thumb by produceState<ImageBitmap?>(null, uri) {
+            value = withContext(Dispatchers.IO) { videoThumbnail(context, uri)?.asImageBitmap() }
+        }
+        Box(frame.height(180.dp).clickable { onActivate() }, contentAlignment = Alignment.Center) {
+            thumb?.let {
+                Image(it, "ভিডিওর প্রিভিউ", Modifier.fillMaxSize(), contentScale = ContentScale.Fit, filterQuality = FilterQuality.High)
+            }
+            MediaTag("▶ ভিডিও দেখুন", Modifier.align(Alignment.Center))
         }
         return
     }
-    Box(Modifier.fillMaxWidth().height(260.dp)) {
+    Box(frame.height(280.dp)) {
         androidx.compose.runtime.key(uri, look.gray) {
             if (look.gray) GrayVideo(uri) else
                 AndroidView(
@@ -3639,43 +3863,71 @@ private fun AiStudioChat(pal: Pal, session: ChatSession, scope: CoroutineScope, 
     ) { msg ->
         ChatBubble(msg) {
             if (msg.text.isNotEmpty()) Text(msg.text, fontSize = 15.sp)
-            msg.before?.let {
-                Text("আগে", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
-                androidx.compose.foundation.Image(it.asImageBitmap(), "আগে", Modifier.fillMaxWidth().heightIn(max = 220.dp))
-                Text("পরে", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+            var busy by remember { mutableStateOf(false) }
+            fun once(work: suspend () -> Unit) {
+                if (busy) return
+                busy = true
+                scope.launch {
+                    try {
+                        work()
+                    } finally {
+                        busy = false
+                    }
+                }
             }
+            msg.before?.let { PhotoCard(it, "আগে", 220.dp) }
             msg.photo?.let { picture ->
-                androidx.compose.foundation.Image(picture.asImageBitmap(), "ছবি", Modifier.fillMaxWidth().heightIn(max = 280.dp))
+                PhotoCard(picture, if (msg.before != null) "পরে" else "ছবি", 320.dp)
                 if (!msg.you) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ChatChip("💾 সেভ করো") {
-                            scope.launch {
+                    MediaActions(
+                        busy,
+                        onCopy = {
+                            once {
+                                val uri = withContext(Dispatchers.IO) { cachePhoto(context, picture) }
+                                if (uri == null) toast(context, "কপি করা গেল না") else copyMedia(context, uri, "ছবি কপি হয়েছে")
+                            }
+                        },
+                        onSave = {
+                            once {
                                 val saved = withContext(Dispatchers.IO) { savePhoto(context, picture) }
                                 toast(context, if (saved == null) "সেভ করা গেল না (Android 10+ লাগবে)" else "গ্যালারিতে সেভ হয়েছে")
                             }
-                        }
-                        ChatChip("📤 শেয়ার করো") {
-                            scope.launch {
-                                val saved = withContext(Dispatchers.IO) { savePhoto(context, picture) }
-                                if (saved == null) toast(context, "শেয়ার করা গেল না (Android 10+ লাগবে)")
-                                else shareMedia(context, saved, "image/jpeg")
+                        },
+                        onShare = {
+                            once {
+                                val uri = withContext(Dispatchers.IO) { cachePhoto(context, picture) }
+                                if (uri == null || !shareMedia(context, uri, "image/jpeg")) toast(context, "শেয়ার করা গেল না")
                             }
                         }
-                    }
+                    )
                 }
             }
             msg.video?.let { uri ->
                 VideoPreview(uri, msg.look, session.activeVideo == msg.id) { session.activeVideo = msg.id }
                 if (!msg.you) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ChatChip("💾 সেভ করো") {
-                            scope.launch {
+                    MediaActions(
+                        busy,
+                        onCopy = {
+                            once {
+                                val copy = withContext(Dispatchers.IO) { cacheVideo(context, uri) }
+                                if (copy == null) toast(context, "কপি করা গেল না") else copyMedia(context, copy, "আসল ভিডিও কপি হয়েছে")
+                            }
+                        },
+                        onSave = {
+                            once {
                                 val saved = withContext(Dispatchers.IO) { saveVideo(context, uri) }
                                 toast(context, if (saved == null) "সেভ করা গেল না (Android 10+ লাগবে)" else "আসল ভিডিও সেভ হয়েছে")
                             }
+                        },
+                        onShare = {
+                            once {
+                                if (!shareMedia(context, uri, "video/*")) {
+                                    val copy = withContext(Dispatchers.IO) { cacheVideo(context, uri) }
+                                    if (copy == null || !shareMedia(context, copy, "video/*")) toast(context, "শেয়ার করা গেল না")
+                                }
+                            }
                         }
-                        ChatChip("📤 শেয়ার করো") { shareMedia(context, uri, "video/*") }
-                    }
+                    )
                 }
             }
             msg.html?.let { code ->
@@ -4152,9 +4404,23 @@ private fun MacroSection(pal: Pal, prefs: Prefs, onChanged: () -> Unit) {
     }
 }
 
-private class Release(val version: String, val notes: String, val apk: String)
+// ---------------- v44: ইন-অ্যাপ আপডেট ----------------
 
-private fun newer(remote: String, local: String): Boolean {
+internal class Release(val version: String, val notes: String, val apks: List<String>, val page: String, val direct: String? = null)
+
+internal class HttpStatusException(val code: Int) : java.io.IOException("HTTP ${code}")
+
+/** ব্যবহারকারীকে সরাসরি দেখানোর মতো বাংলা সমস্যার বিবরণ */
+internal class UpdateProblem(message: String) : java.io.IOException(message)
+
+internal class DownloadCancelled : java.io.IOException("cancelled")
+
+internal class DownloadHandle {
+    @Volatile
+    var cancelled = false
+}
+
+internal fun newer(remote: String, local: String): Boolean {
     val a = remote.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
     val b = local.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
     for (i in 0 until maxOf(a.size, b.size)) {
@@ -4166,157 +4432,379 @@ private fun newer(remote: String, local: String): Boolean {
 }
 
 private const val REPO = "https://github.com/mdebrahimh365-sudo/Kotha-AI"
+private const val REPO_API = "https://api.github.com/repos/mdebrahimh365-sudo/Kotha-AI/releases/latest"
 
-/** API ব্যর্থ হলে (যেমন রেট লিমিট) সাধারণ রিলিজ পেজের রিডাইরেক্ট থেকে ট্যাগ নেয় */
-private fun releaseFromRedirect(): Release {
-    val c = java.net.URL("${REPO}/releases/latest").openConnection() as java.net.HttpURLConnection
-    c.connectTimeout = 10_000
-    c.readTimeout = 10_000
+private fun isRedirect(code: Int): Boolean = code == 301 || code == 302 || code == 303 || code == 307 || code == 308
+
+private fun connect(url: java.net.URL, headers: Map<String, String>): java.net.HttpURLConnection {
+    val c = url.openConnection() as java.net.HttpURLConnection
     c.instanceFollowRedirects = false
-    return try {
-        val code = c.responseCode
-        val tag = c.getHeaderField("Location")?.substringAfter("/releases/tag/", "").orEmpty()
-        check(tag.isNotBlank()) { "HTTP ${code}" }
-        Release(tag, "", "${REPO}/releases/download/${tag}/KothaAI-${tag}.apk")
-    } finally {
-        c.disconnect()
-    }
+    c.connectTimeout = 15_000
+    c.readTimeout = 20_000
+    c.setRequestProperty("User-Agent", "KothaAI")
+    headers.forEach { (name, value) -> c.setRequestProperty(name, value) }
+    return c
 }
 
-private fun latestRelease(): Release? {
-    val link = java.net.URL("https://api.github.com/repos/mdebrahimh365-sudo/Kotha-AI/releases/latest")
-    val c = link.openConnection() as java.net.HttpURLConnection
-    c.connectTimeout = 10_000
-    c.readTimeout = 10_000
-    c.setRequestProperty("User-Agent", "KothaAI")
-    c.setRequestProperty("Accept", "application/vnd.github+json")
-    return try {
-        if (c.responseCode != 200) return releaseFromRedirect()
-        val json = org.json.JSONObject(c.inputStream.bufferedReader().readText())
+/** 301/302/303/307/308 নিজে অনুসরণ করে শেষ সংযোগটা ফেরত দেয়; https থেকে http-তে যায় না */
+internal fun openFollowing(start: String, headers: Map<String, String> = emptyMap()): java.net.HttpURLConnection {
+    var url = java.net.URL(start)
+    repeat(8) {
+        val c = connect(url, headers)
+        val code = c.responseCode
+        if (!isRedirect(code)) return c
+        val next = c.getHeaderField("Location")
+        c.disconnect()
+        if (next.isNullOrBlank()) throw HttpStatusException(code)
+        val target = java.net.URL(url, next)
+        if (url.protocol == "https" && target.protocol != "https") throw java.io.IOException("insecure redirect")
+        url = target
+    }
+    throw java.io.IOException("too many redirects")
+}
+
+private fun tagIn(text: String): String =
+    Regex("/releases/tag/([A-Za-z0-9._-]+)").find(text)?.groupValues?.get(1).orEmpty()
+
+/** API ব্যর্থ হলে (যেমন রেট লিমিট) সাধারণ রিলিজ পেজের রিডাইরেক্ট বা পাতা থেকে ট্যাগ নেয় */
+internal fun releaseFromPage(repo: String = REPO): Release {
+    var url = java.net.URL("${repo}/releases/latest")
+    var code = 0
+    for (hop in 0 until 5) {
+        val c = connect(url, emptyMap())
+        try {
+            code = c.responseCode
+            val location = c.getHeaderField("Location").orEmpty()
+            var tag = tagIn(location)
+            if (tag.isEmpty() && code == 200) tag = tagIn(c.inputStream.bufferedReader().use { it.readText() })
+            if (tag.isNotEmpty()) {
+                val apks = listOf("KothaAI-${tag}.apk", "app-release.apk").map { "${repo}/releases/download/${tag}/${it}" }
+                return Release(tag, "", apks, "${repo}/releases/tag/${tag}")
+            }
+            if (!isRedirect(code) || location.isEmpty()) break
+            url = java.net.URL(url, location)
+        } finally {
+            c.disconnect()
+        }
+    }
+    throw HttpStatusException(code)
+}
+
+private fun releaseFromApi(api: String, repo: String): Release {
+    val c = openFollowing(api, mapOf("Accept" to "application/vnd.github+json"))
+    try {
+        if (c.responseCode != 200) throw HttpStatusException(c.responseCode)
+        val json = org.json.JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+        val tag = json.getString("tag_name")
         val assets = json.getJSONArray("assets")
         val apks = (0 until assets.length()).map { assets.getJSONObject(it) }
             .filter { it.getString("name").endsWith(".apk", ignoreCase = true) }
-        // রিলিজ APK আগে, না থাকলে যেকোনো APK
-        val apk = apks.firstOrNull { !it.getString("name").contains("debug", ignoreCase = true) }
-            ?: apks.firstOrNull()
-        apk?.let { Release(json.getString("tag_name"), json.optString("body"), it.getString("browser_download_url")) }
-    } finally {
-        c.disconnect()
-    }
-}
-
-private fun downloadApk(context: Context, url: String, onProgress: (Int) -> Unit): java.io.File {
-    val file = java.io.File(java.io.File(context.cacheDir, "updates").apply { mkdirs() }, "kotha-update.apk")
-    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-    c.connectTimeout = 15_000
-    c.readTimeout = 30_000
-    try {
-        val total = c.contentLength.toLong()
-        var done = 0L
-        var last = -1
-        c.inputStream.use { input ->
-            file.outputStream().use { out ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    out.write(buffer, 0, n)
-                    done += n
-                    val percent = if (total > 0) (done * 100 / total).toInt() else 0
-                    if (percent != last) {
-                        last = percent
-                        onProgress(percent)
-                    }
+            .sortedBy {
+                val name = it.getString("name")
+                when {
+                    name.equals("KothaAI-${tag}.apk", ignoreCase = true) -> 0
+                    name.equals("app-release.apk", ignoreCase = true) -> 1
+                    !name.contains("debug", ignoreCase = true) -> 2
+                    else -> 3
                 }
             }
-        }
-        check(total <= 0 || done == total)
+            .map { it.getString("browser_download_url") }
+        val notes = if (json.isNull("body")) "" else json.optString("body")
+        return Release(tag, notes, apks, "${repo}/releases/tag/${tag}", apks.firstOrNull())
     } finally {
         c.disconnect()
     }
-    return file
 }
 
-private fun installApk(context: Context, file: java.io.File) {
-    if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-        toast(context, "অনুমতি চালু করে ফিরে এসে আবার বাটন চাপো")
-        context.startActivity(
-            Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-        )
-        return
+/** আগে API, তারপর পাবলিক রিলিজ পেজ; দুটোই না পারলে exception */
+internal fun latestRelease(api: String = REPO_API, repo: String = REPO): Release =
+    try {
+        releaseFromApi(api, repo)
+    } catch (e: Exception) {
+        releaseFromPage(repo)
     }
-    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
-    context.startActivity(
-        Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    )
+
+internal fun updateErrorText(e: Throwable, downloading: Boolean): String = when {
+    e is UpdateProblem -> e.message.orEmpty()
+    e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException ->
+        "ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না। Wi-Fi বা মোবাইল ডাটা চালু করে আবার চেষ্টা করো।"
+    e is HttpStatusException && (e.code == 403 || e.code == 429) ->
+        "GitHub এখন অনুরোধ আটকাচ্ছে (HTTP ${e.code})। কিছুক্ষণ পরে চেষ্টা করো, বা ব্রাউজার দিয়ে ডাউনলোড করো।"
+    e is HttpStatusException && e.code == 404 ->
+        "ডাউনলোড ফাইলটা এখনো পাওয়া যাচ্ছে না (HTTP 404)। কয়েক মিনিট পরে আবার চেষ্টা করো।"
+    e is HttpStatusException && e.code == 200 -> "GitHub-এ কোনো রিলিজ খুঁজে পাওয়া যায়নি। কিছুক্ষণ পরে আবার দেখো।"
+    e is HttpStatusException -> "সার্ভার থেকে ঠিকমতো সাড়া আসেনি (HTTP ${e.code})। আবার চেষ্টা করো।"
+    downloading -> "ডাউনলোডের মাঝে ইন্টারনেট কেটে গেছে বা খুব ধীর। নেট ঠিক করে আবার চেষ্টা করো।"
+    e is java.net.SocketTimeoutException -> "ইন্টারনেট খুব ধীর, সময় শেষ হয়ে গেছে। আবার চেষ্টা করো।"
+    else -> "ইন্টারনেট বা GitHub-এ সমস্যা হচ্ছে। নেট দেখে আবার চেষ্টা করো।"
+}
+
+/** আগের নামানো .apk আর অর্ধেক-নামা ফাইল মুছে দেয় */
+internal fun clearOldApks(dir: java.io.File) {
+    dir.listFiles()
+        ?.filter { it.isFile && (it.name.endsWith(".apk") || it.name.endsWith(".part")) }
+        ?.forEach { it.delete() }
+}
+
+/** urls-এর প্রথম যেটা পাওয়া যায় সেটা নামায়; onProgress(নামানো বাইট, মোট বাইট বা -1) */
+internal fun downloadApk(dir: java.io.File, urls: List<String>, handle: DownloadHandle, onProgress: (Long, Long) -> Unit): java.io.File {
+    if (!dir.isDirectory && !dir.mkdirs()) throw UpdateProblem("ফোনে ডাউনলোড ফোল্ডার বানানো গেল না।")
+    clearOldApks(dir)
+    var missing: HttpStatusException? = null
+    for (url in urls) {
+        if (handle.cancelled) throw DownloadCancelled()
+        val c = openFollowing(url, mapOf("Accept-Encoding" to "identity"))
+        try {
+            val code = c.responseCode
+            if (code != 200) {
+                missing = HttpStatusException(code)
+                continue
+            }
+            val total = c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+            if (total > 0 && dir.usableSpace in 1 until total + 5_000_000L) {
+                throw UpdateProblem("ফোনে জায়গা কম। কিছু ফাইল মুছে আবার চেষ্টা করো।")
+            }
+            val part = java.io.File(dir, "kotha-${System.nanoTime()}.part")
+            try {
+                var done = 0L
+                var shown = -1L
+                onProgress(0L, total)
+                c.inputStream.use { input ->
+                    part.outputStream().use { out ->
+                        val buffer = ByteArray(32 * 1024)
+                        while (true) {
+                            if (handle.cancelled) throw DownloadCancelled()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            out.write(buffer, 0, n)
+                            done += n
+                            // প্রতি ~১০০KB-তে একবার জানালেই যথেষ্ট
+                            if (done / 100_000L != shown || done == total) {
+                                shown = done / 100_000L
+                                onProgress(done, total)
+                            }
+                        }
+                    }
+                }
+                if (total > 0 && done != total) throw java.io.EOFException("incomplete")
+                val head = part.inputStream().use { input -> byteArrayOf(input.read().toByte(), input.read().toByte()) }
+                if (head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte()) {
+                    throw UpdateProblem("যা নামলো সেটা APK ফাইল না। Wi-Fi-তে লগইন পেজ আছে কি না দেখো, বা ব্রাউজার দিয়ে ডাউনলোড করো।")
+                }
+                if (handle.cancelled) throw DownloadCancelled()
+                val apk = java.io.File(dir, "kotha-update.apk")
+                apk.delete()
+                if (!part.renameTo(apk)) throw UpdateProblem("ফাইলটা সেভ করা গেল না। আবার চেষ্টা করো।")
+                return apk
+            } finally {
+                part.delete()
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+    throw missing ?: UpdateProblem("এই রিলিজে এখনো কোনো APK ফাইল নেই। কিছুক্ষণ পরে আবার দেখো।")
+}
+
+/** ইনস্টলার খুললে null, নইলে ব্যবহারকারীকে দেখানোর কথা */
+private fun installApk(context: Context, file: java.io.File): String? =
+    try {
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+            context.startActivity(
+                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            )
+            "অনুমতি চালু করে ফিরে এসো, তারপর \"ইনস্টল করো\" চাপো।"
+        } else {
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            null
+        }
+    } catch (e: Exception) {
+        "ফোন ইনস্টল আটকে দিয়েছে। নিচের \"ব্রাউজার দিয়ে ডাউনলোড করো\" চাপো।"
+    }
+
+private fun openInBrowser(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        copyText(context, url)
+        toast(context, "ব্রাউজার খোলা গেল না, লিংকটা কপি করে দিলাম")
+    }
+}
+
+private sealed class Download {
+    object Idle : Download()
+    class Running(val done: Long, val total: Long) : Download()
+    class Ready(val file: java.io.File) : Download()
+    class Failed(val message: String) : Download()
+}
+
+private fun megabytes(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / 1_048_576.0)
+
+@Composable
+private fun BrowserButton(url: String) {
+    val context = LocalContext.current
+    OutlinedButton(onClick = { openInBrowser(context, url) }, modifier = Modifier.fillMaxWidth()) {
+        Text("ব্রাউজার দিয়ে ডাউনলোড করো", color = Color(0xFF00E5FF), fontSize = 13.sp, textAlign = TextAlign.Center)
+    }
 }
 
 @Composable
 private fun UpdateChecker() {
     val context = LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val main = remember { Handler(Looper.getMainLooper()) }
     var release by remember { mutableStateOf<Release?>(null) }
-    var progress by remember { mutableStateOf<Int?>(null) }
-    var file by remember { mutableStateOf<java.io.File?>(null) }
+    var checkProblem by remember { mutableStateOf<String?>(null) }
+    var state by remember { mutableStateOf<Download>(Download.Idle) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var handle by remember { mutableStateOf<DownloadHandle?>(null) }
     var handled by rememberSaveable { mutableStateOf(-1) }
+
+    DisposableEffect(Unit) { onDispose { handle?.cancelled = true } }
 
     LaunchedEffect(manualCheck) {
         if (handled == manualCheck) return@LaunchedEffect
         handled = manualCheck
+        if (handle != null) return@LaunchedEffect
+        if (manualCheck > 0) toast(context, "আপডেট খোঁজা হচ্ছে…")
         val result = withContext(Dispatchers.IO) { runCatching { latestRelease() } }
         val local = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
+        val error = result.exceptionOrNull()
         val found = result.getOrNull()?.takeIf { newer(it.version, local) }
-        if (found != null) {
-            file = null
-            release = found
-        } else if (manualCheck > 0) {
-            toast(context, if (result.isFailure) "আপডেট চেক করা গেল না (${result.exceptionOrNull()?.message})" else "তুমি সর্বশেষ ভার্সনেই আছো")
+        when {
+            found != null -> {
+                checkProblem = null
+                note = null
+                state = Download.Idle
+                release = found
+            }
+            // নিজে চেক করলে ডায়ালগ, অ্যাপ খোলার সময়ের চেক হলে শুধু ছোট বার্তা
+            error != null && manualCheck > 0 -> checkProblem = updateErrorText(error, false)
+            error != null -> toast(context, "আপডেট চেক করা গেল না: ${updateErrorText(error, false)}")
+            manualCheck > 0 -> toast(context, "তুমি সর্বশেষ ভার্সনেই আছো")
         }
     }
 
+    checkProblem?.let { message ->
+        AlertDialog(
+            onDismissRequest = { checkProblem = null },
+            containerColor = Color(0xFF15151F),
+            titleContentColor = Color.White,
+            textContentColor = Color.White,
+            title = { Text("আপডেট চেক করা গেল না") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(message)
+                    BrowserButton("${REPO}/releases/latest")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    checkProblem = null
+                    manualCheck++
+                }) { Text("আবার চেষ্টা করো") }
+            },
+            dismissButton = { TextButton(onClick = { checkProblem = null }) { Text("বন্ধ") } }
+        )
+    }
+
     val update = release ?: return
+
+    fun startDownload() {
+        val job = DownloadHandle()
+        handle = job
+        note = null
+        state = Download.Running(0L, -1L)
+        val app = context.applicationContext
+        Thread {
+            val result = runCatching {
+                val file = downloadApk(java.io.File(app.cacheDir, "updates"), update.apks, job) { done, total ->
+                    main.post { if (!job.cancelled) state = Download.Running(done, total) }
+                }
+                if (app.packageManager.getPackageArchiveInfo(file.absolutePath, 0)?.packageName != app.packageName) {
+                    file.delete()
+                    throw UpdateProblem("নামানো ফাইলটা ঠিক নেই। আবার চেষ্টা করো বা ব্রাউজার দিয়ে ডাউনলোড করো।")
+                }
+                file
+            }
+            main.post {
+                if (job.cancelled) return@post
+                handle = null
+                val file = result.getOrNull()
+                if (file != null) {
+                    state = Download.Ready(file)
+                    note = installApk(context, file)
+                } else {
+                    state = Download.Failed(updateErrorText(result.exceptionOrNull() ?: java.io.IOException(), true))
+                }
+            }
+        }.start()
+    }
+
+    val current = state
+    val running = current as? Download.Running
+    val percent = if (running != null && running.total > 0L) (running.done * 100 / running.total).toInt().coerceIn(0, 100) else 0
+    val label = when (current) {
+        is Download.Idle -> "ডাউনলোড ও আপডেট করুন"
+        is Download.Running -> when {
+            current.total > 0L -> "${percent}%  •  ${megabytes(current.done)} / ${megabytes(current.total)} MB"
+            current.done > 0L -> "${megabytes(current.done)} MB নেমেছে…"
+            else -> "0%  •  সংযোগ হচ্ছে…"
+        }
+        is Download.Ready -> "ইনস্টল করো"
+        is Download.Failed -> "আবার চেষ্টা করো"
+    }
+    val fill = if (running != null) percent / 100f else 1f
+
     AlertDialog(
-        onDismissRequest = { if (progress == null) release = null },
+        onDismissRequest = { if (handle == null) release = null },
         containerColor = Color(0xFF15151F),
         titleContentColor = Color.White,
         textContentColor = Color.White,
         title = { Text("নতুন ভার্সন এসেছে: ${update.version}") },
         text = {
-            Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { Text(update.notes) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (update.notes.isNotBlank()) {
+                    Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) { Text(update.notes) }
+                }
+                if (current is Download.Failed) Text(current.message, color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
+                note?.let { Text(it, color = Color(0xFFFFD740)) }
+                BrowserButton(update.direct ?: update.page)
+            }
         },
         confirmButton = {
             Box(
-                Modifier.fillMaxWidth().height(48.dp)
-                    .shadow(14.dp, RoundedCornerShape(24.dp), spotColor = Color(0xFF00E5FF))
-                    .clip(RoundedCornerShape(24.dp))
+                Modifier.fillMaxWidth().height(50.dp)
+                    .shadow(14.dp, RoundedCornerShape(25.dp), spotColor = Color(0xFF00E5FF))
+                    .clip(RoundedCornerShape(25.dp))
                     .background(Color(0xFF3A1030))
-                    .clickable(enabled = progress == null) {
-                        val ready = file
-                        if (ready != null) {
-                            installApk(context, ready)
+                    .clickable(enabled = running == null) {
+                        if (current is Download.Ready && current.file.exists()) {
+                            note = installApk(context, current.file)
                         } else {
-                            progress = 0
-                            scope.launch {
-                                val got = withContext(Dispatchers.IO) {
-                                    runCatching { downloadApk(context, update.apk) { progress = it } }.getOrNull()
-                                }
-                                progress = null
-                                file = got
-                                if (got == null) toast(context, "ডাউনলোড হলো না, আবার চেষ্টা করো") else installApk(context, got)
-                            }
+                            startDownload()
                         }
                     }
             ) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth((progress ?: 100) / 100f).background(Color(0xFFFF2E93)))
-                Text(
-                    progress?.let { "${it}%" } ?: if (file != null) "ইনস্টল করো" else "ডাউনলোড ও আপডেট করুন",
-                    Modifier.align(Alignment.Center), color = Color.White
-                )
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(Color(0xFFD81B75)))
+                Text(label, Modifier.align(Alignment.Center), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
             }
         },
-        dismissButton = { TextButton(enabled = progress == null, onClick = { release = null }) { Text("এখন না") } }
+        dismissButton = {
+            if (running != null) {
+                TextButton(onClick = {
+                    handle?.cancelled = true
+                    handle = null
+                    state = Download.Idle
+                }) { Text("বাতিল") }
+            } else {
+                TextButton(onClick = { release = null }) { Text("এখন না") }
+            }
+        }
     )
 }
 
@@ -4331,15 +4819,22 @@ private var gameEvent by mutableStateOf<Pair<String, Int>?>(null)
 
 /** গেমের JavaScript থেকে শুধু জেতা/হাই-স্কোরের খবর আসে */
 class KothaGameBridge {
-    private var last = 0L
+    private var lastWin = -60_000L
+    private var lastHigh = -60_000L
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     @android.webkit.JavascriptInterface
     fun onGameEvent(type: String?, score: Double) {
         if (type != "win" && type != "highscore") return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - last < 8000) return
-        last = now
+        // জেতার খবর হাই-স্কোরের কারণে হারায় না; আবার জেতার কথার ওপর হাই-স্কোরের কথাও ওঠে না
+        if (type == "win") {
+            if (now - lastWin < 8000) return
+            lastWin = now
+        } else {
+            if (now - lastHigh < 8000 || now - lastWin < 4000) return
+            lastHigh = now
+        }
         val points = if (score.isNaN()) 0 else score.coerceIn(0.0, 1_000_000.0).toInt()
         main.post { gameEvent = type to points }
     }

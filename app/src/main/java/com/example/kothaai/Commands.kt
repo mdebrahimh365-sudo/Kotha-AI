@@ -2291,7 +2291,8 @@ fun main() {
 
         if (prefs.memories().none { it.question.trim().equals(raw.trim(), ignoreCase = true) }) {
             CompanionStyle.offline(raw, prefs.personality, prefs.voiceGender)?.let {
-                done(Reply(CompanionStyle.followUp(it, prefs.voiceGender, prefs.personality), CompanionStyle.mood(raw)))
+                val mood = CompanionStyle.mood(raw)
+                done(Reply(CompanionStyle.followUp(it, prefs.voiceGender, prefs.personality, mood), mood))
                 return true
             }
         }
@@ -2837,6 +2838,8 @@ internal object AiClient {
             "or small procedural WebGL. Use a requestAnimationFrame loop with delta-time physics capped at 0.05s, a canvas fitted to a phone screen " +
             "with devicePixelRatio up to 2, touch, drag and tap controls with large buttons and touch-action:none, neon cinematic visuals, " +
             "capped particle effects, a HUD with score, high score (localStorage inside try/catch) and level, speed that rises with level, " +
+            "controls that react on pointerdown (never wait for click), user-select:none, a compact HUD row that never covers the play area, " +
+            "a clear game-over panel, pause when the page is hidden, " +
             "and a Restart button that resets all state without reloading. Optional Web Audio sounds start only after the first touch. " +
             "Before answering, check that every variable and function you use is defined."
 
@@ -2849,8 +2852,10 @@ internal object AiClient {
     const val GAME_TASK =
         "Return only one complete self-contained HTML file (<!DOCTYPE html> to </html>) with inline CSS and JavaScript, " +
             "mobile friendly with large touch controls, a restart button, no external links or assets, under 500 lines. Show a scoreboard and levels that get faster. " +
-            "When the player wins call if(window.KothaBridge)KothaBridge.onGameEvent('win',score); " +
-            "on a new high score call it once at game over with 'highscore'."
+            "Buttons and swipes must respond on pointerdown with touch-action:none and no text selection. " +
+            "When the player wins call if(window.KothaBridge)KothaBridge.onGameEvent('win',score); once per round, " +
+            "and on a new high score call if(window.KothaBridge)KothaBridge.onGameEvent('highscore',score); once at game over. " +
+            "score must be a number."
 
     private const val RULES =
         "তুমি কথা, একজন বাঙালি মেয়ে সহকারী। ২ থেকে ৪ বাক্যে, মার্কডাউন ছাড়া উত্তর দাও।\n" +

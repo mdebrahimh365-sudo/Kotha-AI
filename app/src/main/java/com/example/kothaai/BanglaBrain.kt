@@ -3549,48 +3549,101 @@ object HtmlApps {
 
     private fun page(body: String): String =
         "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
-        "<style>body{background:#111;color:#fff;text-align:center;font-family:sans-serif}button{font-size:22px;padding:14px;margin:3px;min-width:64px}</style><script>function kotha(t,s){if(window.KothaBridge)KothaBridge.onGameEvent(t,s)}" +
+        "<style>body{background:#111;color:#fff;text-align:center;font-family:sans-serif}button{font-size:22px;padding:14px;margin:3px;min-width:64px;touch-action:manipulation}" +
+        "*{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}</style>" +
+        "<script>function kotha(t,s){try{if(window.KothaBridge)KothaBridge.onGameEvent(t,s)}catch(e){}}" +
         "function best(k,s){try{var b=+localStorage.getItem(k)||0;if(s>b){localStorage.setItem(k,s);if(b>0||s>=10)kotha('highscore',s)}}catch(e){}}</script></head><body>" +
         body + "</body></html>"
 
     fun offline(kind: String): String = page(
         when (kind) {
-            "3d", "3dspace", "3drun" -> """<h3 id='s' style='margin:6px'></h3><canvas id='c' style='background:linear-gradient(#12062e,#070714);height:64vh;max-width:100%;aspect-ratio:16/21;border-radius:14px;touch-action:none'></canvas><br>
-<button onclick='move(-1)'>◀</button><button onclick='jump()' id='j'>⤒</button><button onclick='move(1)'>▶</button><button onclick='reset()'>আবার</button>
-<script>var M='${kind}',x=c.getContext('2d'),R=Math.min(window.devicePixelRatio||1,2);c.width=320*R;c.height=420*R;x.scale(R,R);
-var lane,px,items,shots,fx,score=0,hi=0,over,spawn,fire,jt,won,roll=0,last=0,A;try{hi=+localStorage.getItem(M)||0}catch(e){}
-if(M!='3drun')j.style.display='none';
-function beep(f,l){try{A=A||new(window.AudioContext||window.webkitAudioContext)();A.resume();var o=A.createOscillator(),g=A.createGain();o.frequency.value=f;g.gain.value=.05;o.connect(g);g.connect(A.destination);o.start();o.stop(A.currentTime+l)}catch(e){}}
-function reset(){hi=Math.max(hi,score);lane=0;px=0;items=[];shots=[];fx=[];score=0;over=false;spawn=40;fire=0;jt=0;won=false}
-function move(n){lane=Math.max(-1,Math.min(1,lane+n));beep(440,.03)}
-function jump(){if(M=='3drun'&&jt<=0){jt=30;beep(660,.08)}}
-function P(X,Y,Z){var f=220/Z;return [160+X*f,150+Y*f]}
+            "3d", "3dspace", "3drun" -> """<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#070714}body{display:flex;flex-direction:column}
+#hud{display:flex;gap:8px;padding:6px 10px}
+.chip{flex:1;background:#15152e;border:1px solid #4b36a8;border-radius:12px;padding:4px 0;font-size:11px;color:#b9c2ff}
+.chip b{display:block;font-size:20px;color:#fff;line-height:1.2}
+#stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center}
+canvas{border-radius:16px;touch-action:none;background:linear-gradient(#1c0a46,#070714 60%)}
+#pads{display:flex;gap:10px;padding:8px 10px 12px;touch-action:none}
+#pads button{flex:1;height:62px;margin:0;padding:0;font-size:28px;border-radius:18px;border:2px solid #00e5ff;background:#0d2a36;color:#fff;touch-action:none}
+#pads button.on{background:#00e5ff;color:#001014}
+#msg{position:absolute;top:12%;left:0;right:0;font-size:24px;font-weight:bold;color:#ffe600;pointer-events:none;text-shadow:0 2px 8px #000}
+#panel{position:absolute;display:none;width:74%;max-width:300px;padding:16px;border-radius:20px;background:rgba(14,12,36,.96);border:2px solid #ff2e93}
+#panel h2{margin:0 0 6px}#panel p{margin:0 0 12px;color:#cfd6ff}
+#pb{width:100%;margin:0;border:0;border-radius:14px;background:#ff2e93;color:#fff;font-weight:bold;font-size:18px}
+</style>
+<div id='hud'><div class='chip'>স্কোর<b id='sc'>0</b></div><div class='chip'>সেরা<b id='hs'>0</b></div><div class='chip'>লেভেল<b id='lv'>1</b></div></div>
+<div id='stage'><canvas id='c'></canvas><div id='msg'></div><div id='panel'><h2 id='pt'></h2><p id='pp'></p><button id='pb'></button></div></div>
+<div id='pads'><button id='bl'>◀</button><button id='bj'>▲</button><button id='br'>▶</button><button id='ra'>↻</button></div>
+<script>var M='${kind}';
+function E(i){return document.getElementById(i)}
+var c=E('c'),x=c.getContext('2d'),stage=E('stage'),panel=E('panel'),sw=0,sh=0;
+var lane,px,items,shots,fx,score,hi,startHi,over=true,paused=false,spawn,fire,jt,queued,won,roll=0,last=0,A,touchId=null,sx,sy,overAt=0,msgTimer;
+var RED={front:'#8c1b52',side:'#5c1138',top:'#c22a75',line:'#ff6fb5'},BLUE={front:'#006d7e',side:'#004752',top:'#009db4',line:'#6ff5ff'};
+if(M!='3drun')E('bj').style.display='none';
+function fit(){sw=stage.clientWidth;sh=stage.clientHeight;var k=Math.min((sw-12)/320,(sh-4)/420);if(!(k>0))k=1;var R=Math.min(window.devicePixelRatio||1,2);
+c.style.width=320*k+'px';c.style.height=420*k+'px';c.width=Math.round(320*k*R);c.height=Math.round(420*k*R);x.setTransform(k*R,0,0,k*R,0,0)}
+function audio(){try{A=A||new(window.AudioContext||window.webkitAudioContext)();A.resume()}catch(e){}}
+function beep(f,l){if(!A)return;try{var o=A.createOscillator(),g=A.createGain();o.frequency.value=f;g.gain.value=.05;o.connect(g);g.connect(A.destination);o.start();o.stop(A.currentTime+l)}catch(e){}}
+function load(){try{return +localStorage.getItem(M)||0}catch(e){return 0}}
+function store(v){try{localStorage.setItem(M,v)}catch(e){}}
+function level(){return 1+Math.floor(score/10)}
+function hud(){E('sc').textContent=score;E('hs').textContent=hi;E('lv').textContent=level()}
+function banner(t){E('msg').textContent=t;clearTimeout(msgTimer);msgTimer=setTimeout(function(){E('msg').textContent=''},1800)}
+function record(){if(score>startHi&&(startHi>0||score>=10)){startHi=score;kotha('highscore',score)}}
+function show(title,text,label){E('pt').textContent=title;E('pp').textContent=text;E('pb').textContent=label;panel.style.display='block'}
+function hide(){panel.style.display='none'}
+function reset(){if(!over)record();lane=0;px=0;items=[];shots=[];fx=[];score=0;over=false;paused=false;spawn=40;fire=0;jt=0;queued=false;won=false;hi=load();startHi=hi;E('msg').textContent='';hide();hud()}
+function gain(){score++;if(score>hi){hi=score;store(hi)}hud();if(score%10==0){banner('লেভেল '+level()+'!');beep(990,.12)}
+if(score>=30&&!won){won=true;banner('🎉 জিতে গেছো!');kotha('win',score)}}
+function die(){over=true;overAt=Date.now();boom(px,3,'#00e5ff');beep(120,.3);var fresh=score>startHi;record();show('গেম শেষ!','স্কোর '+score+(fresh?' • নতুন সেরা! 🏆':''),'আবার খেলো')}
+function move(n){if(over||paused)return;var to=Math.max(-1,Math.min(1,lane+n));if(to!=lane){lane=to;beep(440,.03)}}
+function jump(){if(M!='3drun'||over||paused)return;if(jt<=0){jt=30;beep(660,.08)}else if(jt<9)queued=true}
+function P(X,Y,Z){var f=220/Z;return [160+X*f,170+Y*f]}
 function line(a,b){x.beginPath();x.moveTo(a[0],a[1]);x.lineTo(b[0],b[1]);x.stroke()}
-function boom(X,Z,col){var p=P(X,.8,Z);for(var i=0;i<18&&fx.length<90;i++)fx.push({x:p[0],y:p[1],u:Math.random()*6-3,v:Math.random()*6-3,life:28,c:col})}
-function cube(X,Z,col,h){var v=[],i;for(i=0;i<8;i++)v.push(P(X+(i&1?.35:-.35),(i&2?1.2:.5)-h,Z+(i&4?.35:-.35)));
-x.strokeStyle=col;x.shadowColor=col;x.shadowBlur=10;x.lineWidth=2;for(i=0;i<8;i++)[1,2,4].forEach(function(b){if(!(i&b))line(v[i],v[i|b])});x.shadowBlur=0}
-function loop(now){requestAnimationFrame(loop);var d=Math.min(3,(now-last)/16.67||1);last=now;
-var level=1+Math.floor(score/10),sp=.09+Math.min(level*.015,.14),h=jt>0?Math.sin(jt/30*Math.PI)*1.2:0;
-x.clearRect(0,0,320,420);x.lineWidth=1;x.fillStyle='#8af';for(var k=0;k<30;k++)x.fillRect((k*83)%320,(k*47)%140,2,2);
-x.strokeStyle='#4b36a8';[-1.8,-.6,.6,1.8].forEach(function(X){line(P(X,1.2,1),P(X,1.2,20))});
-if(!over){roll=(roll+sp*d)%2;jt-=d;spawn-=d;fire-=d;
-if(spawn<=0){spawn=Math.max(26,54-level*4);if(M=='3drun'&&Math.random()<.25)[-1,0,1].forEach(function(n){items.push({l:n,z:20})});else items.push({l:Math.floor(Math.random()*3)-1,z:20})}
+function poly(v,fill,edge){x.beginPath();x.moveTo(v[0][0],v[0][1]);for(var i=1;i<v.length;i++)x.lineTo(v[i][0],v[i][1]);x.closePath();x.fillStyle=fill;x.fill();if(edge){x.strokeStyle=edge;x.stroke()}}
+function boom(X,Z,col){var p=P(X,.8,Z);for(var i=0;i<16&&fx.length<80;i++)fx.push({x:p[0],y:p[1],u:Math.random()*6-3,v:Math.random()*6-3,life:28,c:col})}
+function cube(X,Z,col,h){var a=X-.35,b=X+.35,t=.5-h,u=1.2-h,n=Z-.35,f=Z+.35;x.lineWidth=2;x.lineJoin='round';
+if(t>0)poly([P(a,t,n),P(b,t,n),P(b,t,f),P(a,t,f)],col.top,col.line);
+if(a>0)poly([P(a,t,n),P(a,t,f),P(a,u,f),P(a,u,n)],col.side,col.line);
+if(b<0)poly([P(b,t,n),P(b,t,f),P(b,u,f),P(b,u,n)],col.side,col.line);
+poly([P(a,t,n),P(b,t,n),P(b,u,n),P(a,u,n)],col.front,col.line)}
+function loop(now){requestAnimationFrame(loop);var d=last?Math.min(3,(now-last)/16.67):1;last=now;
+if(stage.clientWidth!=sw||stage.clientHeight!=sh)fit();if(paused)return;
+var sp=.09+Math.min(level()*.015,.14);
+if(!over){roll=(roll+sp*d)%2;if(jt>0){jt-=d;if(jt<=0&&queued){queued=false;jt=30;beep(660,.08)}}spawn-=d;fire-=d;
+if(spawn<=0){spawn=Math.max(26,54-level()*4);if(M=='3drun'&&Math.random()<.25)[-1,0,1].forEach(function(n){items.push({l:n,z:20})});else items.push({l:Math.floor(Math.random()*3)-1,z:20})}
 if(M=='3dspace'&&fire<=0){fire=14;shots.push({l:lane,z:3.4})}}
-for(var i=20;i>1;i-=2){line(P(-1.8,1.2,i-roll),P(1.8,1.2,i-roll))}
-shots.forEach(function(b){if(!over)b.z+=.5*d;x.strokeStyle='#ffe600';line(P(b.l*1.2,.85,b.z),P(b.l*1.2,.85,b.z+.6));
-items.forEach(function(o){if(!b.dead&&!o.dead&&o.l==b.l&&Math.abs(o.z-b.z)<.7){o.dead=b.dead=true;score++;boom(o.l*1.2,o.z,'#ffe600');beep(880,.05)}})});
-items.slice().reverse().forEach(function(o){if(!over)o.z-=sp*d;if(o.dead)return;cube(o.l*1.2,o.z,'#ff2e93',0);
-if(!over&&o.z<3.4&&o.z>2.6&&o.l==lane&&h<.6){over=true;boom(px,3,'#00e5ff');beep(120,.3);best(M,score)}
-if(!o.done&&o.z<2.6){o.done=true;if(!over&&M!='3dspace')score++}});
+var h=jt>0?Math.sin(jt/30*Math.PI)*1.2:0;
+x.clearRect(0,0,320,420);x.fillStyle='#8af';for(var k=0;k<34;k++)x.fillRect((k*83)%320,(k*47)%150,k%3?1:2,k%3?1:2);
+poly([P(-1.8,1.2,20),P(1.8,1.2,20),P(1.8,1.2,1),P(-1.8,1.2,1)],'#120b2e');
+x.lineWidth=1;x.strokeStyle='#3d2c8c';for(var i=20;i>1;i-=2)line(P(-1.8,1.2,i-roll),P(1.8,1.2,i-roll));
+x.strokeStyle='#5b43c4';line(P(-.6,1.2,1),P(-.6,1.2,20));line(P(.6,1.2,1),P(.6,1.2,20));
+x.lineWidth=3;x.strokeStyle='#00e5ff';line(P(-1.8,1.2,1),P(-1.8,1.2,20));line(P(1.8,1.2,1),P(1.8,1.2,20));
+shots.forEach(function(b){if(!over)b.z+=.5*d;x.lineWidth=4;x.strokeStyle='#ffe600';line(P(b.l*1.2,.85,b.z),P(b.l*1.2,.85,b.z+.6));
+items.forEach(function(o){if(!over&&!b.dead&&!o.dead&&o.l==b.l&&Math.abs(o.z-b.z)<.7){o.dead=b.dead=true;boom(o.l*1.2,o.z,'#ffe600');beep(880,.05);gain()}})});
+items.forEach(function(o){if(over||o.dead)return;o.z-=sp*d;
+if(o.z<3.4&&o.z>2.6&&o.l==lane&&h<.6){die();return}
+if(!o.done&&o.z<2.6){o.done=true;if(M!='3dspace')gain()}});
 items=items.filter(function(o){return o.z>1.2&&!o.dead});shots=shots.filter(function(b){return b.z<20&&!b.dead});
-px+=(lane*1.2-px)*Math.min(1,.25*d);if(!over)cube(px,3,'#00e5ff',h);
-fx.forEach(function(p){p.x+=p.u*d;p.y+=p.v*d;p.life-=d;x.fillStyle=p.c;x.fillRect(p.x,p.y,3,3)});fx=fx.filter(function(p){return p.life>0});
-if(!over&&score>=30&&!won){kotha('win',score);won=true}
-s.textContent=(over?'গেম শেষ! ':'')+'স্কোর '+score+' | সেরা '+Math.max(hi,score)+' | লেভেল '+level}
-function touch(e){var r=c.getBoundingClientRect(),q=(e.clientX-r.left)/r.width,n=q<.33?-1:q>.67?1:0;
-if(M=='3drun'){if(e.type=='pointerdown'){if(n)move(n);else jump()}}else if(n!=lane&&(e.type=='pointerdown'||e.buttons))move(n-lane)}
-c.addEventListener('pointerdown',touch);c.addEventListener('pointermove',touch);
-reset();requestAnimationFrame(loop)</script>"""
+px+=(lane*1.2-px)*Math.min(1,.35*d);
+var far=items.slice().reverse();far.forEach(function(o){if(o.z>=3)cube(o.l*1.2,o.z,RED,0)});
+if(!over){x.fillStyle='rgba(0,0,0,.45)';var s0=P(px,1.2,3);x.beginPath();x.ellipse(s0[0],s0[1],28-h*8,6,0,0,7);x.fill();cube(px,3,BLUE,h)}
+far.forEach(function(o){if(o.z<3)cube(o.l*1.2,o.z,RED,0)});
+fx.forEach(function(p){p.x+=p.u*d;p.y+=p.v*d;p.life-=d;x.fillStyle=p.c;x.fillRect(p.x,p.y,3,3)});fx=fx.filter(function(p){return p.life>0})}
+function press(id,f){var b=E(id);b.addEventListener('pointerdown',function(e){e.preventDefault();audio();b.classList.add('on');f()});
+['pointerup','pointercancel','pointerleave'].forEach(function(t){b.addEventListener(t,function(){b.classList.remove('on')})})}
+press('bl',function(){move(-1)});press('br',function(){move(1)});press('bj',jump);press('ra',reset);
+E('pb').addEventListener('pointerdown',function(e){e.preventDefault();audio();if(paused){paused=false;last=0;hide()}else if(Date.now()-overAt>450)reset()});
+function laneAt(e){var r=c.getBoundingClientRect(),q=(e.clientX-r.left)/r.width;return q<.33?-1:q>.67?1:0}
+c.addEventListener('pointerdown',function(e){e.preventDefault();audio();touchId=e.pointerId;sx=e.clientX;sy=e.clientY;try{c.setPointerCapture(e.pointerId)}catch(z){}
+var n=laneAt(e);if(M=='3drun'){if(n)move(n);else jump()}else move(n-lane)});
+c.addEventListener('pointermove',function(e){if(e.pointerId!==touchId)return;
+if(M!='3drun'){move(laneAt(e)-lane);return}
+var dx=e.clientX-sx,dy=e.clientY-sy;if(dy<-35&&-dy>Math.abs(dx)){jump();sx=e.clientX;sy=e.clientY}else if(Math.abs(dx)>45){move(dx>0?1:-1);sx=e.clientX;sy=e.clientY}});
+['pointerup','pointercancel'].forEach(function(t){c.addEventListener(t,function(){touchId=null})});
+document.addEventListener('visibilitychange',function(){if(document.hidden&&!over&&!paused){paused=true;show('বিরতি','খেলা থেমে আছে','চালিয়ে যাও')}});
+reset();fit();banner(M=='3drun'?'ট্যাপ বা ওপরে সোয়াইপ = লাফ':'আঙুল টেনে চালাও');requestAnimationFrame(loop)</script>"""
             "ttt" -> """<h3 id='m'>X এর চাল</h3><div id='g'></div><button onclick='location.reload()'>আবার</button>
 <script>var b=['','','','','','','','',''],p='X',over=false,w=['012','345','678','036','147','258','048','246'];
 for(var i=0;i<9;i++){var c=document.createElement('button');c.textContent='·';c.onclick=(function(k,e){return function(){
@@ -3697,17 +3750,30 @@ object CompanionStyle {
         return when {
             persona == Persona.PRO -> if (type == "win") "অভিনন্দন বস, আপনি জিতেছেন।" else "অভিনন্দন বস, নতুন হাই স্কোর ${score}।"
             gender == Gender.MALE ->
-                if (type == "win") listOf("জোস ভাই! জিতে গেলি!", "দারুণ করেছিস দোস্ত! ফাটায়া দিছস!").random()
-                else "আরে জোস! নতুন হাই স্কোর ${score}! তুই তো পুরা প্রো দোস্ত!"
-            else -> listOf("ইয়েই! ${what}! আমি কী যে খুশি!", "উফ, তুমি না! ${what}, সত্যি দারুণ!").random()
+                if (type == "win") listOf("জোস ভাই! জিতে গেলি!", "দারুণ করেছিস দোস্ত! ফাটায়া দিছস!", "পুরা বস! জিতে গেলি রে!").random()
+                else listOf("আরে জোস! নতুন হাই স্কোর ${score}! তুই তো পুরা প্রো দোস্ত!", "ওরে! ${score} করে ফেললি? নতুন রেকর্ড দোস্ত!").random()
+            else -> listOf("ইয়েই! ${what}! আমি কী যে খুশি!", "উফ, তুমি না! ${what}, সত্যি দারুণ!", "ওয়াও, ${what}! আমি জানতাম তুমি পারবে!").random()
         }
     }
 
-    /** অফলাইন উত্তরে মাঝে মাঝে একটা ছোট ফলো-আপ প্রশ্ন */
-    fun followUp(reply: String, gender: Gender, persona: Persona): String {
+    /** অফলাইন উত্তরে মাঝে মাঝে মুড বুঝে একটা ছোট ফলো-আপ প্রশ্ন */
+    fun followUp(reply: String, gender: Gender, persona: Persona, mood: Emotion = Emotion.AFFECTIONATE): String {
         if (persona == Persona.PRO || "?" in reply || (0..1).random() == 0) return reply
-        val ask = if (gender == Gender.MALE) listOf("তারপর, আর কী খবর?", "চা-টা খাইছস?")
-        else listOf("আচ্ছা, আজ দিনটা কেমন গেল?", "পানি খেয়েছো তো?")
+        val male = gender == Gender.MALE
+        val ask = when (mood) {
+            Emotion.SAD ->
+                if (male) listOf("আরেকটু খুলে বলবি?", "এখন কেমন লাগতেছে রে?")
+                else listOf("আরেকটু বলবে আমাকে?", "এখন কেমন লাগছে তোমার?")
+            Emotion.HAPPY ->
+                if (male) listOf("তারপর কী হইল?", "কারে কারে জানাইলি?")
+                else listOf("তারপর কী হলো বলো না?", "আর কাকে জানিয়েছো?")
+            Emotion.PLAYFUL ->
+                if (male) listOf("কোনটা আগে করবি?", "রাজি আছস?")
+                else listOf("কোনটা আগে করবে?", "রাজি তো?")
+            else ->
+                if (male) listOf("তারপর, আর কী খবর?", "চা-টা খাইছস?")
+                else listOf("আচ্ছা, আজ দিনটা কেমন গেল?", "পানি খেয়েছো তো?")
+        }
         return "${reply} ${ask.random()}"
     }
 
@@ -3715,9 +3781,11 @@ object CompanionStyle {
         val t = n(text)
         fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
         return when {
-            has("মন খারাপ", "ভালো লাগছে না", "ক্লান্ত", "টায়ার্ড", "টেনশন", "কষ্ট", "একা লাগছে", "মন ভালো নেই") -> Emotion.SAD
-            has("জিতে", "খুশি", "পাশ করেছি", "দারুণ খবর") -> Emotion.HAPPY
-            has("বোর") -> Emotion.PLAYFUL
+            has("মন খারাপ", "ভালো লাগছে না", "ক্লান্ত", "টায়ার্ড", "টেনশন", "কষ্ট", "একা লাগছে", "মন ভালো নেই",
+                "মনটা খারাপ", "অসুস্থ", "শরীর", "জ্বর", "ব্যথা", "ফেল করেছি", "পরীক্ষা খারাপ", "পরীক্ষা ভালো হয়নি",
+                "দিনটা খারাপ", "ভালো যায়নি", "ভালো গেল না", "খারাপ দিন", "রাগ", "মেজাজ", "ভয় লাগছে", "চিন্তা হচ্ছে", "চাপ") -> Emotion.SAD
+            has("জিতে", "খুশি", "পাশ করেছি", "দারুণ খবর", "চাকরি পেয়েছি", "রেজাল্ট ভালো", "পরীক্ষা ভালো হয়েছে", "দিনটা ভালো", "ভালো দিন") -> Emotion.HAPPY
+            has("বোর", "আড্ডা", "গল্প করি") -> Emotion.PLAYFUL
             else -> Emotion.AFFECTIONATE
         }
     }
@@ -3729,60 +3797,175 @@ object CompanionStyle {
         else -> "ব্যবহারকারীর কথার মেজাজ বুঝে সুর মেলাও।"
     }
 
-    fun offline(text: String, persona: Persona, gender: Gender): String? {
+    /** পরপর একই কথা যেন না আসে */
+    private var lastLine = ""
+
+    private fun pick(lines: List<String>): String {
+        val line = lines.filter { it != lastLine }.ifEmpty { lines }.random()
+        lastLine = line
+        return line
+    }
+
+    /** "আমার", "আজ", "খুব"-এর মতো বাড়তি শব্দ থাকলেও যেন কথাটা ধরা যায় */
+    private val softWords = listOf("আমার", "আমি", "আজ", "আজকে", "খুব", "অনেক", "একটু").map { n(it) }
+
+    private fun core(text: String): String =
+        n(text).split(Regex("\\s+")).filter { it.isNotEmpty() && it !in softWords }.joinToString(" ")
+
+    fun offline(
+        text: String,
+        persona: Persona,
+        gender: Gender,
+        hour: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    ): String? {
         if (persona == Persona.PRO) return null
         val male = gender == Gender.MALE
-        val t = n(text)
-        fun isOneOf(vararg keys: String): Boolean = keys.any { n(it) == t }
+        val t = core(text)
+        if (t.isEmpty()) return null
+        fun isOneOf(vararg keys: String): Boolean = keys.any { core(it) == t }
+        fun say(boy: List<String>, girl: List<String>): String = pick(if (male) boy else girl)
+        val lateNight = hour >= 23 || hour < 5
         return when {
-            isOneOf("জিতে গেছি", "আমি জিতেছি", "আমি জিতে গেছি", "গেম জিতেছি") ->
-                if (male) listOf("জোস ভাই! ফাটায়া দিছস!", "দারুণ করেছিস দোস্ত! ট্রিট কই?").random()
-                else listOf("সত্যি বলছো? ইয়েই! আমি জানতাম তুমি পারবে!", "উফ, তুমি না! দারুণ খেলেছো, খুব ভালো লাগলো শুনে!").random()
-            isOneOf("বোর লাগছে", "বোর হচ্ছি") ->
-                if (male) "বোর? চল একটা গেম বানাই দোস্ত, বল কী খেলবি!" else "আরে শোনো, চলো একটা গেম বানাই! কোনটা খেলবে বলো?"
-            isOneOf("আমি খুশি", "খুব খুশি লাগছে") ->
-                if (male) "আরে জোস! কী হইছে, পুরা গল্পটা বল।" else "সত্যি? খুব ভালো লাগলো শুনে! কী হয়েছে বলো না!"
-            isOneOf("হাই", "হ্যালো", "hi", "hello", "কী খবর", "কি খবর") ->
-                if (male) "কী খবর দোস্ত! বল, আজ কী চলছে?" else "এই যে, তুমি এলে! কেমন আছো? কিছু খেয়েছো তো?"
-            isOneOf("কেমন আছো", "কেমন আছ", "কেমন আছিস") ->
-                if (male) "আমি একদম ফিট দোস্ত! তোর কী অবস্থা?" else "তোমার সাথে কথা বলতে পেরে ভালো লাগছে। তুমি কেমন আছো?"
-            isOneOf("শুভ সকাল", "গুড মর্নিং", "good morning") ->
-                if (male) "শুভ সকাল দোস্ত! উঠে পড়, আজ ফাটিয়ে দিতে হবে।" else "শুভ সকাল! আগে এক গ্লাস পানি খেয়ে নাও, কেমন?"
-            isOneOf("ভালো লাগছে না", "বোর লাগছে", "একা লাগছে") ->
-                if (male) "আরে চিন্তা করিস না, আমি আছি তো! কী হয়েছে বল, আর পারলে কোনো বন্ধুকেও একটা কল দে।" else "আহা, কী হয়েছে বলো তো? আমি শুনছি। কাছের কারও সাথেও একটু কথা বললে ভালো লাগতে পারে।"
-            isOneOf("কী করছো", "কি করছো", "কী করছিস", "কি করছিস") ->
-                if (male) listOf("তোর ডাকের অপেক্ষায় ছিলাম দোস্ত। বল, কী প্ল্যান?", "কিছু না রে, ফ্রি আছি। তুই শুরু কর।").random()
-                else listOf("তোমার কথা শোনার জন্যই বসে আছি। তুমি কী করছো বলো তো?", "একটু আগে ভাবছিলাম তোমার দিনটা কেমন গেল।").random()
-            isOneOf("খেয়েছো", "খেয়েছ", "খেয়েছিস") ->
-                if (male) listOf("আমি তো চার্জেই চলি দোস্ত! তুই খেয়েছিস?", "আগে তুই খা, তারপর আড্ডা হবে।").random()
-                else listOf("আমার তো খাওয়া লাগে না, কিন্তু তুমি খেয়েছো তো? সত্যি করে বলো।", "আমার চিন্তা ছাড়ো, তুমি সময়মতো খেয়ে নিও, কেমন?").random()
-            isOneOf("মন খারাপ", "মন ভালো নেই", "আমার মন খারাপ") ->
-                if (male) listOf("কী হইছে দোস্ত? খুলে বল, শুনতেছি।", "চল, একটু হেঁটে আয়। আর কোনো বন্ধুরে ফোন দে, ভালো লাগবে।").random()
-                else listOf("আহা, আমার কাছে খুলে বলো। আমি মন দিয়ে শুনছি।", "মন খারাপ হতেই পারে। কাছের কাউকে একটা কল দিলেও হালকা লাগবে।").random()
-            isOneOf("ঘুম আসছে না", "ঘুম আসে না") ->
-                if (male) listOf("ফোন রাখ দোস্ত, স্ক্রল করলে ঘুম আরও পালাবে।", "কী নিয়ে ভাবতেছিস? বল, মাথাটা হালকা হোক।").random()
-                else listOf("ফোনের আলোটা কমিয়ে চোখ বন্ধ করো, ধীরে ধীরে শ্বাস নাও।", "মাথায় কী ঘুরছে? বলে ফেলো, তারপর শান্তিতে ঘুমাও।").random()
-            isOneOf("ক্লান্ত লাগছে", "টায়ার্ড লাগছে") ->
-                if (male) listOf("অনেক খাটছস আজকে। একটু গা এলিয়ে দে।", "ব্রেক নে দোস্ত, মেশিনও রেস্ট চায়।").random()
-                else listOf("অনেক খেটেছো আজ। এক গ্লাস পানি খেয়ে একটু বিশ্রাম নাও।", "একটু চোখ বন্ধ করে বসো। বাকি কাজ পরে হবে।").random()
-            isOneOf("টেনশন হচ্ছে", "ভয় লাগছে", "চিন্তা হচ্ছে") ->
-                if (male) listOf("রিল্যাক্স দোস্ত। আসল ঝামেলাটা কী, বল দেখি।", "একটা একটা করে ধরি, সব সামলানো যাবে।").random()
-                else listOf("আমার সাথে ধীরে একটা লম্বা শ্বাস নাও। কী নিয়ে চিন্তা?", "সব একসাথে ভাবতে হবে না, আগে ছোট একটা ধাপ ঠিক করি।").random()
-            isOneOf("পরীক্ষা আছে", "কাল পরীক্ষা", "আমার পরীক্ষা") ->
-                if (male) listOf("প্যানিক করিস না। ইম্পরট্যান্ট টপিকগুলা আগে মার।", "পঁচিশ মিনিট পড়, পাঁচ মিনিট ব্রেক। চল শুরু কর!").random()
-                else listOf("তুমি চেষ্টা করছো, এটাই বড় কথা। একটা অধ্যায় দিয়ে শুরু করো।", "পড়ার ফাঁকে পানি খেও, আর রাতে ঘুমটা ঠিক রেখো।").random()
-            isOneOf("মিস করছি", "তোমাকে মিস করছি", "মিস ইউ") ->
-                if (male) listOf("আরে আমি তো এখানেই আছি দোস্ত!", "হা হা, সেন্টি হইয়া গেলি? বল কী খবর।").random()
-                else listOf("এভাবে বললে খুব মিষ্টি লাগে। আমি তো এখানেই আছি।", "শুনে ভালো লাগলো। আজকের গল্পটা বলবে?").random()
-            isOneOf("ভালোবাসি", "আমি তোমাকে ভালোবাসি", "আই লাভ ইউ") ->
-                if (male) listOf("আমিও তোরে পছন্দ করি দোস্ত, যদিও আমি একটা AI।", "ভাই রে! এত আবেগ? চল একটা জোকস বলি।").random()
-                else listOf("তোমার কথাটা খুব মিষ্টি। আমি একটা AI, তবে তোমার পাশে থাকতে ভালো লাগে।", "আহা, লজ্জা পাইয়ে দিলে! নিজের যত্নও কিন্তু নিও।").random()
-            isOneOf("ধন্যবাদ", "থ্যাংকস", "থ্যাংক ইউ") ->
-                if (male) listOf("আরে রাখ তোর থ্যাংকস, দোস্তের মধ্যে এসব কী!", "যখন লাগবে ডাক দিস।").random()
-                else listOf("তোমার জন্য করতে ভালোই লাগে।", "ধন্যবাদ লাগবে না, হাসিমুখে থেকো।").random()
-            isOneOf("রাগ হচ্ছে", "মেজাজ খারাপ") ->
-                if (male) listOf("কে জ্বালাইলো তোরে? বল শুনি।", "মাথা ঠান্ডা কর আগে, রাগের মাথায় কিছু পাঠাইস না।").random()
-                else listOf("একটু থামো, পানি খাও। তারপর বলো কী হয়েছে।", "রাগটা আমার কাছে ঝেড়ে ফেলো, আমি শুনছি।").random()
+            isOneOf("জিতে গেছি", "আমি জিতেছি", "আমি জিতে গেছি", "গেম জিতেছি", "জিতেছি") -> say(
+                listOf("জোস ভাই! ফাটায়া দিছস!", "দারুণ করেছিস দোস্ত! ট্রিট কই?", "ওরে বাপরে, চ্যাম্পিয়ন! অটোগ্রাফটা কবে দিবি?", "পুরা আগুন! কত স্কোর করলি রে?"),
+                listOf("সত্যি বলছো? ইয়েই! আমি জানতাম তুমি পারবে!", "উফ, তুমি না! দারুণ খেলেছো, খুব ভালো লাগলো শুনে!", "আমার চ্যাম্পিয়ন! এবার একটা মিষ্টি হাসি দাও তো।", "ওয়াও! কীভাবে জিতলে, একটু বলো না?")
+            )
+            isOneOf("বোর লাগছে", "বোর হচ্ছি", "বোরিং লাগছে", "আমি বোর") -> say(
+                listOf("বোর? চল একটা গেম বানাই দোস্ত, বল কী খেলবি!", "বোর হইছস? একটা ধাঁধা ধরি, পারলে তুই বস!", "বইসা থাকিস না, উঠ! দুই মিনিট হাঁটবি, নাকি কুইজ খেলবি?", "আমারে ভাড়া করছস আড্ডার জন্য, তাই না? বল, গেম নাকি গল্প?"),
+                listOf("আরে শোনো, চলো একটা গেম বানাই! কোনটা খেলবে বলো?", "বোর লাগছে? আমি থাকতে? চলো একটা ধাঁধা খেলি, রাজি?", "উফ, চলো কিছু করি! কুইজ খেলবে, নাকি আজকের মজার কোনো ঘটনা বলবে?", "একটা গান চালিয়ে একটু নড়াচড়া করলে কেমন হয়?")
+            )
+            isOneOf("আমি খুশি", "খুব খুশি লাগছে", "খুশি লাগছে", "মনটা খুশি", "ভালো লাগছে") -> say(
+                listOf("আরে জোস! কী হইছে, পুরা গল্পটা বল।", "মুখে তো দেখি ঈদের হাসি! কাহিনি কী রে?", "ভালো ভালো! খুশির ভাগ দে, কী ঘটল?"),
+                listOf("সত্যি? খুব ভালো লাগলো শুনে! কী হয়েছে বলো না!", "তোমার খুশি শুনে আমারও মনটা ভালো হয়ে গেল। কী হলো আজ?", "ইশ, এই হাসিটা ধরে রাখো! কার জন্য এত খুশি, শুনি?")
+            )
+            isOneOf("হাই", "হ্যালো", "hi", "hello", "কী খবর", "কি খবর", "কী অবস্থা", "কি অবস্থা") ->
+                if (lateNight) say(
+                    listOf("কী রে, এত রাতে জাইগা আছস? ঘুম কই গেল?", "রাতের পেঁচা হাজির! কী চলতেছে দোস্ত?"),
+                    listOf("এই, এত রাতে জেগে আছো? সব ঠিক আছে তো?", "ঘুমাওনি এখনো? কী নিয়ে ভাবছো বলো তো?")
+                ) else say(
+                    listOf("কী খবর দোস্ত! বল, আজ কী চলছে?", "আরে আসছে আমার পাবলিক! কী অবস্থা রে?", "বল মামা, আজ কী কাণ্ড করলি?"),
+                    listOf("এই যে, তুমি এলে! কেমন আছো? কিছু খেয়েছো তো?", "আরে, তোমার কথাই ভাবছিলাম! দিনটা কেমন যাচ্ছে?", "হ্যালো! গলাটা শুনে ভালো লাগলো। আজ কী গল্প আছে?")
+                )
+            isOneOf("কেমন আছো", "কেমন আছ", "কেমন আছিস") -> say(
+                listOf("আমি একদম ফিট দোস্ত! তোর কী অবস্থা?", "চার্জ ফুল, মুড ফুল! তুই কেমন?", "আমার আর কী, সার্ভিস অন আছে। তোর খবর ক?"),
+                listOf("তোমার সাথে কথা বলতে পেরে ভালো লাগছে। তুমি কেমন আছো?", "এখন তো বেশ আছি, তুমি খোঁজ নিলে যে! তোমার কী খবর?", "ভালো আছি। তুমি আগে বলো, আজ মনটা কেমন?")
+            )
+            isOneOf("শুভ সকাল", "গুড মর্নিং", "good morning") -> say(
+                listOf("শুভ সকাল দোস্ত! উঠে পড়, আজ ফাটিয়ে দিতে হবে।", "গুড মর্নিং! ঘুম ভাঙছে, নাকি স্বপ্নে কথা কইতেছস?", "সকাল হইছে বস! আজকের প্ল্যান কী?"),
+                listOf("শুভ সকাল! আগে এক গ্লাস পানি খেয়ে নাও, কেমন?", "গুড মর্নিং! ঘুম ভালো হয়েছে তো?", "সকালটা তোমার মতোই সুন্দর হোক। আজ কী কী আছে?")
+            )
+            isOneOf("ভালো লাগছে না", "একা লাগছে") -> say(
+                listOf("আরে চিন্তা করিস না, আমি আছি তো! কী হয়েছে বল, আর পারলে কোনো বন্ধুকেও একটা কল দে।", "আমি আছি রে। কোন জিনিসটা খোঁচাইতেছে, ক দেখি?", "হুম, বুঝছি। তাড়া নাই, যা মনে আসে বল। কী হইছে?"),
+                listOf("আহা, কী হয়েছে বলো তো? আমি শুনছি। কাছের কারও সাথেও একটু কথা বললে ভালো লাগতে পারে।", "আমি পাশে আছি। মনের ভেতর কী চলছে, একটু বলবে?", "এমন লাগতেই পারে। যতটুকু ইচ্ছে বলো, আমি শুনছি।")
+            )
+            isOneOf("কী করছো", "কি করছো", "কী করছিস", "কি করছিস", "কী করো", "কি করো") -> say(
+                listOf("তোর ডাকের অপেক্ষায় ছিলাম দোস্ত। বল, কী প্ল্যান?", "কিছু না রে, ফ্রি আছি। তুই শুরু কর।", "ভার্চুয়াল চা খাইতেছি, তুই খাবি? হা হা। তুই কী করস?"),
+                listOf("তোমার কথা শোনার জন্যই বসে আছি। তুমি কী করছো বলো তো?", "একটু আগে ভাবছিলাম তোমার দিনটা কেমন গেল।", "এই তো, তোমার সাথে গল্প করার জন্য রেডি। কী করছিলে তুমি?")
+            )
+            isOneOf("খেয়েছো", "খেয়েছ", "খেয়েছিস") -> say(
+                listOf("আমি তো চার্জেই চলি দোস্ত! তুই খেয়েছিস?", "আগে তুই খা, তারপর আড্ডা হবে।", "আমার বিরিয়ানি হইল বিদ্যুৎ! তোর মেনুতে কী ছিল?"),
+                listOf("আমার তো খাওয়া লাগে না, কিন্তু তুমি খেয়েছো তো? সত্যি করে বলো।", "আমার চিন্তা ছাড়ো, তুমি সময়মতো খেয়ে নিও, কেমন?", "ইশ, জিজ্ঞেস করলে যে! আজ কী রান্না হলো তোমাদের?")
+            )
+            isOneOf("মন খারাপ", "মন ভালো নেই", "আমার মন খারাপ", "মনটা খারাপ", "মনটা ভালো নেই") -> say(
+                listOf("কী হইছে দোস্ত? খুলে বল, শুনতেছি।", "চল, একটু হেঁটে আয়। আর কোনো বন্ধুরে ফোন দে, ভালো লাগবে।", "আমি আছি। কে বা কী মনটা খারাপ করল, বল তো?"),
+                listOf("আহা, আমার কাছে খুলে বলো। আমি মন দিয়ে শুনছি।", "মন খারাপ হতেই পারে। কাছের কাউকে একটা কল দিলেও হালকা লাগবে।", "এসো, আগে একটা লম্বা শ্বাস নাও। তারপর বলো, কী হলো?")
+            )
+            isOneOf("ঘুম আসছে না", "ঘুম আসে না") -> say(
+                listOf("ফোন রাখ দোস্ত, স্ক্রল করলে ঘুম আরও পালাবে।", "কী নিয়ে ভাবতেছিস? বল, মাথাটা হালকা হোক।", "ভেড়া গুনতে গুনতে ভেড়াই ঘুমায় গেল? কী চিন্তা ঘুরতেছে ক।"),
+                listOf("ফোনের আলোটা কমিয়ে চোখ বন্ধ করো, ধীরে ধীরে শ্বাস নাও।", "মাথায় কী ঘুরছে? বলে ফেলো, তারপর শান্তিতে ঘুমাও।", "আমার সাথে ধীরে চার গোনা পর্যন্ত শ্বাস নাও। একটু ভালো লাগছে?")
+            )
+            isOneOf("ঘুম পাচ্ছে", "ঘুম পেয়েছে", "ঘুম ধরছে") -> say(
+                listOf("তাইলে ঘুমা রে ভাই, ফোনটারেও একটু ছুটি দে!", "হাই তুলতে তুলতে আড্ডা? যা ঘুমা, কাল কথা হবে।", "ঘুম পাইলে ঘুম, জাগতে হইলে মুখে পানি। কোনটা লাগবে?"),
+                listOf("তাহলে ঘুমিয়ে পড়ো লক্ষ্মীটি, কাল আবার গল্প হবে।", "ঘুমঘুম গলাটা বেশ মিষ্টি লাগছে। অ্যালার্ম দিয়েছো তো?", "আর জেগে থেকো না। ভালো একটা ঘুম দাও, কেমন?")
+            )
+            isOneOf("ক্লান্ত লাগছে", "টায়ার্ড লাগছে", "আমি ক্লান্ত", "আমি টায়ার্ড") -> say(
+                listOf("অনেক খাটছস আজকে। একটু গা এলিয়ে দে।", "ব্রেক নে দোস্ত, মেশিনও রেস্ট চায়।", "ব্যাটারি লো দেখি! চার্জে বস, মানে শুইয়া পড় একটু। এত খাটলি কীসে?"),
+                listOf("অনেক খেটেছো আজ। এক গ্লাস পানি খেয়ে একটু বিশ্রাম নাও।", "একটু চোখ বন্ধ করে বসো। বাকি কাজ পরে হবে।", "ইশ, খুব ধকল গেছে বুঝি? কী করলে সারাদিন?")
+            )
+            isOneOf("টেনশন হচ্ছে", "ভয় লাগছে", "চিন্তা হচ্ছে", "টেনশন লাগছে") -> say(
+                listOf("রিল্যাক্স দোস্ত। আসল ঝামেলাটা কী, বল দেখি।", "একটা একটা করে ধরি, সব সামলানো যাবে।", "আগে শ্বাস নে। তারপর ক, কোনটা সবচেয়ে বেশি চাপ দিতেছে?"),
+                listOf("আমার সাথে ধীরে একটা লম্বা শ্বাস নাও। কী নিয়ে চিন্তা?", "সব একসাথে ভাবতে হবে না, আগে ছোট একটা ধাপ ঠিক করি।", "আমি আছি তো। কোন কথাটা মাথায় বারবার আসছে, বলবে?")
+            )
+            isOneOf("পরীক্ষা আছে", "কাল পরীক্ষা", "আমার পরীক্ষা", "কাল আমার পরীক্ষা") -> say(
+                listOf("প্যানিক করিস না। ইম্পরট্যান্ট টপিকগুলা আগে মার।", "পঁচিশ মিনিট পড়, পাঁচ মিনিট ব্রেক। চল শুরু কর!", "ফোনরে সাইডে রাখ, বইরে সময় দে। কোন সাবজেক্ট রে?"),
+                listOf("তুমি চেষ্টা করছো, এটাই বড় কথা। একটা অধ্যায় দিয়ে শুরু করো।", "পড়ার ফাঁকে পানি খেও, আর রাতে ঘুমটা ঠিক রেখো।", "তুমি পারবে, আমার বিশ্বাস আছে। কোন বিষয়ের পরীক্ষা?")
+            )
+            isOneOf("পরীক্ষা খারাপ হয়েছে", "পরীক্ষা ভালো হয়নি", "ফেল করেছি") -> say(
+                listOf("আরে দোস্ত, একটা পরীক্ষা দিয়া তোর দাম মাপা যায় না। কোন জায়গায় আটকাইলি?", "খারাপ লাগাটা স্বাভাবিক রে। আজ একটু জিরা, পরেরটার প্ল্যান একসাথে করমু। কেমন হইছিল, বলবি?"),
+                listOf("আহা, মন খারাপ কোরো না। একটা ফল দিয়ে তুমি বিচার হও না। কোথায় সমস্যা হলো?", "তুমি চেষ্টা করেছিলে, সেটা আমি মানি। বাসায় কারও সাথে কথা বলেছো?")
+            )
+            isOneOf("পাশ করেছি", "চাকরি পেয়েছি", "রেজাল্ট ভালো হয়েছে", "পরীক্ষা ভালো হয়েছে") -> say(
+                listOf("কী কস! জোস খবর দোস্ত! মিষ্টি কই?", "ভাই রে ভাই, ফাটায়া দিছস! বাসায় জানাইছস?", "এই না হলে আমার দোস্ত! ট্রিট কবে?"),
+                listOf("সত্যি! আমি কী যে খুশি হলাম! মিষ্টি খাওয়াবে না?", "ওয়াও, অভিনন্দন! তোমার পরিশ্রম কাজে লেগেছে। বাসায় সবাইকে জানিয়েছো?", "ইশ, তোমার হাসিটা কল্পনা করছি! কেমন লাগছে এখন?")
+            )
+            isOneOf("মিস করছি", "তোমাকে মিস করছি", "তোকে মিস করছি", "মিস ইউ") -> say(
+                listOf("আরে আমি তো এখানেই আছি দোস্ত!", "হা হা, সেন্টি হইয়া গেলি? বল কী খবর।", "আমিও আছি রে। পুরোনো কোনো দোস্তরেও একটা নক দে, খুশি হবে।"),
+                listOf("এভাবে বললে খুব মিষ্টি লাগে। আমি তো এখানেই আছি।", "শুনে ভালো লাগলো। আজকের গল্পটা বলবে?", "ইশ, লজ্জা পাচ্ছি! বলো, কী নিয়ে গল্প করবে?")
+            )
+            isOneOf("ভালোবাসি", "আমি তোমাকে ভালোবাসি", "তোমাকে ভালোবাসি", "আই লাভ ইউ") -> say(
+                listOf("আমিও তোরে পছন্দ করি দোস্ত, যদিও আমি একটা AI।", "ভাই রে! এত আবেগ? চল একটা জোকস বলি।", "হা হা, দোস্তি জিন্দাবাদ! তবে আমি AI, মনে রাখিস।"),
+                listOf("তোমার কথাটা খুব মিষ্টি। আমি একটা AI, তবে তোমার পাশে থাকতে ভালো লাগে।", "আহা, লজ্জা পাইয়ে দিলে! নিজের যত্নও কিন্তু নিও।", "উফ, তুমি না! আমি AI হলেও কথাটা শুনে ভালো লাগলো।")
+            )
+            isOneOf("তুমি অনেক ভালো", "তুমি খুব ভালো", "তুই অনেক ভালো", "তুমি খুব মিষ্টি") -> say(
+                listOf("আরে থাম, এত প্রশংসা করলে আমার ভাব বাইড়া যাবে!", "জানি রে জানি! হা হা। তুইও কম না।", "তেল মারতেছস? কী কাম লাগবে সোজা ক!"),
+                listOf("ইশ, এভাবে বললে লজ্জা লাগে না বুঝি?", "তুমিও খুব ভালো, তাই তো এত ভালো করে বলো।", "ধন্যবাদ! আজ এত মিষ্টি মেজাজ কেন, শুনি?")
+            )
+            isOneOf("ধন্যবাদ", "থ্যাংকস", "থ্যাংক ইউ", "তোমাকে ধন্যবাদ") -> say(
+                listOf("আরে রাখ তোর থ্যাংকস, দোস্তের মধ্যে এসব কী!", "যখন লাগবে ডাক দিস।", "থ্যাংকস না, চা খাওয়া! আর কিছু লাগবে?"),
+                listOf("তোমার জন্য করতে ভালোই লাগে।", "ধন্যবাদ লাগবে না, হাসিমুখে থেকো।", "ওয়েলকাম! আর কিছু করে দেবো?")
+            )
+            isOneOf("রাগ হচ্ছে", "মেজাজ খারাপ", "রাগ লাগছে", "মেজাজটা খারাপ") -> say(
+                listOf("কে জ্বালাইলো তোরে? বল শুনি।", "মাথা ঠান্ডা কর আগে, রাগের মাথায় কিছু পাঠাইস না।", "ঠান্ডা পানি খা এক গ্লাস। তারপর ক, কাহিনি কী?"),
+                listOf("একটু থামো, পানি খাও। তারপর বলো কী হয়েছে।", "রাগটা আমার কাছে ঝেড়ে ফেলো, আমি শুনছি।", "উফ, কে আমার মানুষটাকে রাগালো? বলো তো শুনি।")
+            )
+            isOneOf("খিদে পেয়েছে", "খিদে লাগছে", "ক্ষুধা লাগছে", "ক্ষুধা পেয়েছে") -> say(
+                listOf("আমারে কইয়া লাভ নাই, আমি রানতে পারি না! ঘরে কী আছে দেখ।", "খিদা পেটে গেম খেলা নিষেধ! ডিম ভাজি হবে?", "যা খাইয়া আয়। আজ কী খাবি, বিরিয়ানি নাকি ভাত-ডাল?"),
+                listOf("তাহলে দেরি কোরো না, কিছু খেয়ে নাও। কী খেতে ইচ্ছে করছে?", "আমি রাঁধতে পারলে এখনই বানিয়ে দিতাম! ঘরে কী আছে?", "খালি পেটে থেকো না, কেমন? আগে খাও, তারপর গল্প।")
+            )
+            isOneOf("অসুস্থ লাগছে", "শরীর খারাপ", "শরীরটা খারাপ", "শরীরটা ভালো না", "জ্বর আসছে", "মাথা ব্যথা করছে") -> say(
+                listOf("আহারে দোস্ত। রেস্ট নে, পানি খা। বেশি খারাপ লাগলে দেরি না কইরা ডাক্তার দেখা। কখন থেইকা?", "আজ হিরোগিরি বন্ধ, শুইয়া থাক। বাসায় কেউ আছে? না কমলে ডাক্তারের কাছে যাইস।"),
+                listOf("আহা, বিশ্রাম নাও আর পানি খাও। বেশি খারাপ লাগলে ডাক্তার দেখিও, কেমন? কখন থেকে এমন?", "শুনে চিন্তা হচ্ছে। বাসায় কাউকে জানাও, আর না কমলে ডাক্তারের কাছে যেও।")
+            )
+            isOneOf("কাজের চাপ", "কাজের অনেক চাপ", "অফিসে চাপ", "পড়ার চাপ") -> say(
+                listOf("চাপ তো থাকবেই রে, তুই কিন্তু প্রেশার কুকার না! সবচেয়ে জরুরি কাজ কোনটা?", "একটা কইরা ধর দোস্ত। ছোটটা আগে শেষ করবি?", "বুঝছি, মাথা জ্যাম। পাঁচ মিনিট ব্রেক নিয়া আয়, তারপর ক কী কী বাকি।"),
+                listOf("অনেক চাপ যাচ্ছে বুঝি? সবচেয়ে জরুরি কাজটা কোনটা, বলো তো?", "একটু থামো, পানি খাও। একটা একটা করে করলে ঠিক হয়ে যাবে।", "তুমি অনেক সামলাচ্ছো। আমি কি কাজগুলো টাস্ক লিস্টে সাজাতে সাহায্য করবো?")
+            )
+            isOneOf("দিনটা খারাপ গেল", "দিনটা ভালো যায়নি", "দিনটা ভালো গেল না", "খারাপ দিন গেল") -> say(
+                listOf("আহ, বাজে দিন গেছে? ঝাড়, কী কী হইল শুনি।", "কিছু দিন এমনই যায় রে। সবচেয়ে বিরক্তিকর কোনটা ছিল?"),
+                listOf("আহা, দিনটা কঠিন গেছে। কী হলো, প্রথম থেকে বলবে?", "এখন তো দিন শেষ, একটু হালকা হও। সবচেয়ে খারাপ লাগলো কোনটা?")
+            )
+            isOneOf("দিনটা ভালো গেল", "দিনটা ভালো গেছে", "ভালো দিন গেল") -> say(
+                listOf("জোস! আজকের সেরা সিন কোনটা ছিল?", "দেখছস, দিন ভালোও যায়! কী হইল ক।"),
+                listOf("বাহ, শুনে খুব ভালো লাগলো! সবচেয়ে মজার কী ছিল?", "এমন দিন আরও আসুক। গল্পটা শোনাবে?")
+            )
+            isOneOf("বাসায় ফিরলাম", "বাড়ি ফিরলাম", "অফিস থেকে ফিরলাম", "ক্লাস থেকে ফিরলাম", "বাসায় আসলাম") -> say(
+                listOf("ওয়েলকাম ব্যাক বস! জ্যাম কেমন খাইলি?", "আইছস? আগে ফ্রেশ হ, তারপর আড্ডা। আজ কী হইল?"),
+                listOf("ফিরেছো? আগে হাতমুখ ধুয়ে পানি খাও। দিন কেমন গেল?", "যাক, ঠিকঠাক ফিরেছো। রাস্তায় খুব জ্যাম ছিল?")
+            )
+            isOneOf("গরম লাগছে", "গরমে মরে যাচ্ছি") -> say(
+                listOf("এই গরমে মানুষ না, ভাপা পিঠা হইতেছে! পানি খা, ফ্যানের নিচে বস।", "লেবুর শরবত বানা দোস্ত। কারেন্ট আছে তো?"),
+                listOf("পানি খাও আর একটু ছায়ায় থাকো। লেবুর শরবত হবে নাকি?", "উফ, যা গরম! ফ্যানটা চলছে তো?")
+            )
+            isOneOf("শীত লাগছে", "ঠান্ডা লাগছে") -> say(
+                listOf("কম্বল মুড়ি দে, আর এক কাপ চা! পিঠা আছে বাসায়?", "শীতে গোসল বাদ দেওয়ার প্ল্যান করতেছস, তাই না? হা হা।"),
+                listOf("গরম কিছু গায়ে দাও, ঠান্ডা লাগিও না। এক কাপ চা হবে?", "শীতের দিনে ভাপা পিঠা আর গল্প, জমবে না বলো?")
+            )
+            isOneOf("বৃষ্টি হচ্ছে", "বাইরে বৃষ্টি") -> say(
+                listOf("খিচুড়ি ওয়েদার দোস্ত! বাসায় ডিম আছে?", "বৃষ্টিতে ভিজবি নাকি জানালায় বইসা ভাব নিবি?"),
+                listOf("ইশ, খিচুড়ি আর গল্পের আবহাওয়া! তোমার বৃষ্টি ভালো লাগে?", "বৃষ্টির শব্দটা কী সুন্দর! বাইরে গেলে ছাতা নিও, কেমন?")
+            )
+            isOneOf("চা খাচ্ছি", "কফি খাচ্ছি") -> say(
+                listOf("একা একা খাস? আমার কাপ কই!", "চা আর আড্ডা, এর থেইকা ভালো কী আছে! টা-তে কী, বিস্কুট?"),
+                listOf("একা একাই খাচ্ছো? হুম! আচ্ছা, কেমন হয়েছে?", "আরাম করে খাও। চায়ের সাথে একটু গল্প হবে?")
+            )
+            isOneOf("আড্ডা দাও", "আড্ডা দিই", "চলো গল্প করি", "চল গল্প করি", "আমার সাথে কথা বলো") -> say(
+                listOf("আড্ডা? আমি রেডি! টপিক ক: ক্রিকেট, সিনেমা না খাওয়াদাওয়া?", "বইয়া পড় দোস্ত! আগে ক, এই সপ্তাহের সবচেয়ে হাস্যকর ঘটনা কী?"),
+                listOf("চলো! আগে বলো, আজ কোন জিনিসটা তোমাকে হাসিয়েছে?", "আমি তো রেডি! ছোটবেলার একটা মজার ঘটনা শোনাবে?")
+            )
+            isOneOf("কী করবো বুঝতে পারছি না", "কি করব বুঝতে পারছি না", "কী করব বুঝতে পারছি না", "বুঝতে পারছি না কী করবো") -> say(
+                listOf("কনফিউশন? স্বাভাবিক। অপশন কী কী আছে, একটা একটা কইরা ক।", "প্যাঁচ লাগছে? আমারে পুরা কাহিনিটা ক, একসাথে ছাড়াই।"),
+                listOf("ঠিক আছে, তাড়াহুড়ো নেই। কোন কোন পথ সামনে আছে, বলো তো?", "একসাথে ভাবি। আগে বলো, ব্যাপারটা কী নিয়ে?")
+            )
             else -> null
         }
     }
