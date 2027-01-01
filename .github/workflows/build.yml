@@ -17,13 +17,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Set version 4.4 (44) and release signing
+      - name: Set version 4.5 (45) and release signing
         run: |
           test -f debug.keystore || { echo "debug.keystore is missing from the repo root"; exit 1; }
           F=$(ls app/build.gradle app/build.gradle.kts 2>/dev/null | head -1)
           test -n "$F" || { echo "app/build.gradle(.kts) not found"; exit 1; }
-          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 44/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.4\"/" "$F"
-          grep -q "versionCode = 44" "$F" || { echo "versionCode not found in $F"; exit 1; }
+          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 45/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.5\"/" "$F"
+          grep -q "versionCode = 45" "$F" || { echo "versionCode not found in $F"; exit 1; }
           if ! grep -q "release-signing.gradle" "$F"; then
             case "$F" in
               *.kts) printf '\napply(from = "release-signing.gradle")\n' >> "$F" ;;
@@ -41,8 +41,9 @@ jobs:
           CERTS=$("$TOOLS/apksigner" verify --print-certs "$APK")
           grep -q "4a7c412c74461d4b00b7aeb21569c625d42d7ca4327cc6afd70047dc36219cb7" <<< "$CERTS" || { echo "APK was not signed with the repo key"; exit 1; }
           INFO=$("$TOOLS/aapt2" dump badging "$APK")
+          grep -q "^package: name='com.example.kothaai'" <<< "$INFO" || { echo "applicationId must stay com.example.kothaai"; exit 1; }
           if grep -q "application-debuggable" <<< "$INFO"; then echo "APK is still debuggable"; exit 1; fi
-          grep -q "versionCode='44' versionName='4.4'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
+          grep -q "versionCode='45' versionName='4.5'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
           if gh release download v4.0 --pattern '*.apk' --dir old; then
             NEW_ID=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$INFO")
             OLD_ID=$("$TOOLS/aapt2" dump badging old/*.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
@@ -53,24 +54,24 @@ jobs:
           if grep -qs 'isAccessibilityTool="true"' app/src/main/res/xml/accessibility_service_config.xml; then
             echo "::warning::isAccessibilityTool=true can trigger a Play Protect 'deceptive accessibility tool' warning"
           fi
-          cp "$APK" KothaAI-v4.4.apk
+          cp "$APK" KothaAI-v4.5.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: KothaAI-v44
-          path: KothaAI-v4.4.apk
+          name: KothaAI-v45
+          path: KothaAI-v4.5.apk
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.4
-          name: কথা AI v4.4
+          tag_name: v4.5
+          name: কথা AI v4.5
           make_latest: 'true'
           fail_on_unmatched_files: true
-          files: KothaAI-v4.4.apk
+          files: KothaAI-v4.5.apk
           body: |
-            • অ্যাপের ভেতর থেকে আপডেট: শতকরা আর MB দেখায়, বাতিল ও আবার চেষ্টা করা যায়
-            • হোম স্ক্রিনের কার্ড ও নিচের বোতাম আরও স্পষ্ট
-            • AI স্টুডিওতে এক চাপে কপি, সেভ, শেয়ার
-            • 3D গেমের টাচ আর স্কোরবোর্ড ভালো করা
-            • মেয়ে ও ছেলের আরও মজার উত্তর
-            • v4.0-এর ওপর সরাসরি আপডেট হবে, আনইনস্টল করতে হবে না
+            • আপডেটের পর ফোন কোনো সার্ভিস থামালে এক চাপে চালু করার ব্যানার
+            • আপডেট ডাউনলোড: নেট কাটলে যেখানে থেমেছিল সেখান থেকে, গতি ও শতকরা দেখায়
+            • 3D গেমে বিরতি, ৩টা জীবন, নতুন শব্দ আর ভালো হিটবক্স
+            • সেভ করা গেমের নাম বদলানো
+            • "হচ্ছে" বললে আর ভুল বোঝে না
+            • আগের ভার্সনের ওপর সরাসরি আপডেট হবে, আনইনস্টল করতে হবে না
