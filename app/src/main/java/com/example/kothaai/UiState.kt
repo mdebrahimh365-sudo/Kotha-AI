@@ -126,26 +126,34 @@ object UiState {
 
     fun clearTranscript() = main.post { transcript.clear(); chat.clear() }
 
+    /** একটা সেটিং পড়তে সমস্যা হলে শুধু সেটাই আগের মানে থাকে, বাকিগুলো ঠিকমতো আসে; কিছু লেখা বা মোছা হয় না */
+    private inline fun safe(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+        }
+    }
+
     fun load(prefs: Prefs) {
-        dark = prefs.isDarkMode
-        darkTheme = prefs.darkTheme
-        persona = prefs.personality
-        bilingual = prefs.bilingual
-        gender = prefs.voiceGender
-        tasks = prefs.tasks()
-        batterySaver = prefs.batterySaver
-        noteCount = prefs.notes().size
-        gamingMode = prefs.gamingMode
-        totalXp = prefs.totalXp
-        playerLevel = prefs.playerLevel
-        streak = prefs.currentStreak
-        pilot = prefs.autopilot
-        useStreak = prefs.usageStreak()
-        avatarOn = prefs.avatarMode
-        reminders = prefs.reminders()
-        askMode = prefs.askMode
-        ventOn = prefs.ventMode
-        studyEnd = prefs.studyEnd
-        if (prefs.apiKey.isBlank()) modelBadge = "OFFLINE"
+        safe { dark = prefs.isDarkMode }
+        safe { darkTheme = prefs.darkTheme }
+        safe { persona = prefs.personality }
+        safe { bilingual = prefs.bilingual }
+        safe { gender = prefs.voiceGender }
+        safe { tasks = prefs.tasks() }
+        safe { batterySaver = prefs.batterySaver }
+        safe { noteCount = prefs.notes().size }
+        safe { gamingMode = prefs.gamingMode }
+        safe { totalXp = prefs.totalXp }
+        safe { playerLevel = prefs.playerLevel }
+        safe { streak = prefs.currentStreak }
+        safe { pilot = prefs.autopilot }
+        safe { useStreak = prefs.usageStreak() }
+        safe { avatarOn = prefs.avatarMode }
+        safe { reminders = prefs.reminders() }
+        safe { askMode = prefs.askMode }
+        safe { ventOn = prefs.ventMode }
+        safe { studyEnd = prefs.studyEnd }
+        safe { if (prefs.apiKey.isBlank()) modelBadge = "OFFLINE" }
     }
 }

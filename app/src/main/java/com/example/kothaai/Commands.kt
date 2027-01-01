@@ -1886,9 +1886,32 @@ fun main() {
         return true
     }
 
+    /** ভাইব্রেট মোড আর Wi-Fi/ব্লুটুথের পাতা। শুধু ছোট, পরিষ্কার কমান্ড ধরে */
+    private fun radioOrVibrate(said: String, done: (Reply) -> Unit): Boolean {
+        fun nfc(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC)
+        val vibrate = Regex(nfc("(?:ফোন(?:টা)? )?(?:ভাইব্রেট|ভাইব্রেশন|vibrate|vibration)(?: মোড| মোডে| mode)?(?: (?:চালু|অন|on|করো|কর|করে দাও|দাও))*"))
+        if (vibrate.matches(said)) {
+            done(
+                if (PhoneTools.setVibrate(app)) Reply("ফোন ভাইব্রেট মোডে দিলাম।")
+                else Reply("ফোনটা ভাইব্রেট মোডে দিতে দিল না।", Emotion.SAD)
+            )
+            return true
+        }
+        val radio = Regex(nfc("(?:ফোনের )?(ওয়াইফাই|ওয়াই ফাই|wifi|wi-fi|ব্লুটুথ|bluetooth)(?:টা)?(?: সেটিংস| settings)?(?: (?:চালু|অন|on|বন্ধ|অফ|off|করো|কর|করে দাও|দাও|খোলো|খুলো|খুলে দাও|দেখাও))+"))
+        val match = radio.matchEntire(said) ?: return false
+        val bluetooth = match.groupValues[1] == nfc("ব্লুটুথ") || match.groupValues[1] == "bluetooth"
+        val name = if (bluetooth) "ব্লুটুথ" else "ওয়াইফাই"
+        done(
+            if (PhoneTools.openRadioSettings(app, bluetooth)) Reply("${name}-এর পাতা খুলে দিলাম, সুইচটা একবার চেপে দাও।", Emotion.NORMAL, Next.STANDBY)
+            else Reply("${name}-এর পাতা খুলতে পারলাম না।", Emotion.SAD)
+        )
+        return true
+    }
+
     private fun ringer(input: String, done: (Reply) -> Unit): Boolean {
         fun nfc(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFC)
         val said = nfc(input).trim().trimEnd('।', '.', '!', '?')
+        if (radioOrVibrate(said, done)) return true
         val pattern = nfc("(?:ফোন(?:টা)? )?(সাইলেন্ট|silent|নরমাল|নর্মাল|normal)(?: মোড| mode)?(?: (?:চালু|অন|করো|কর|করে দাও|দাও|বন্ধ|অফ))*")
         val match = Regex(pattern).matchEntire(said) ?: return false
         val off = said.endsWith(nfc(" অফ")) || nfc(" বন্ধ") in said || nfc(" অফ ") in said
@@ -2366,6 +2389,7 @@ fun main() {
 
         // টর্চ, ভলিউম, অ্যালার্ম, টাইমার
         BanglaBrain.parseTorch(raw)?.let { on ->
+            if (!on) PhoneTools.stopSosFlash()
             val err = PhoneTools.setTorch(app, on)
             done(
                 if (err != null) Reply(err, Emotion.SAD)
@@ -2616,6 +2640,15 @@ fun main() {
                 launchApp(it, done)
                 return true
             }
+            // শুধু অ্যাপের নাম বলা হয়েছে, ইনস্টল নেই: আগে স্ক্রিনে ওই নামের লেখা, না পেলে পরিষ্কার জানানো
+            val missing = AppLauncher.knownName(t)
+            if (missing != null && AppLauncher.isAppName(req.target)) {
+                if (service == null) done(Reply(AppLauncher.notInstalledText(missing), Emotion.SAD))
+                else service.findAndClick(req.target, 1) { result ->
+                    done(if (result.notFound) Reply(AppLauncher.notInstalledText(missing), Emotion.SAD) else result.reply)
+                }
+                return true
+            }
         }
         if (service == null) {
             done(needService())
@@ -2694,8 +2727,22 @@ fun main() {
             else -> null
         }
         if (shortcut != null) {
-            val ok = AppLauncher.launchShortcut(app, shortcut)
-            done(if (ok) Reply("শর্টকাট দিয়ে ${shortcut} খুলছি।", Emotion.HAPPY, Next.STANDBY) else Reply("অ্যাপটি ইনস্টল করা নেই বা খোলা যাচ্ছে না।", Emotion.SAD))
+            val name = when (shortcut) {
+                "camera" -> "ক্যামেরা"
+                "calculator" -> "ক্যালকুলেটর"
+                "settings" -> "সেটিংস"
+                "whatsapp" -> "হোয়াটসঅ্যাপ"
+                "youtube" -> "ইউটিউব"
+                else -> "ঘড়ি"
+            }
+            if (AppLauncher.launchShortcut(app, shortcut)) {
+                done(Reply("${name} খুলছি।", Emotion.HAPPY, Next.STANDBY))
+            } else {
+                // অন্য ব্র্যান্ডের ক্যালকুলেটর/ঘড়ি, বা WhatsApp Business
+                val other = AppLauncher.find(app, name)
+                if (other != null) launchApp(other, done)
+                else done(Reply(AppLauncher.notInstalledText(name), Emotion.SAD))
+            }
             return true
         }
         if (BanglaBrain.has(t, "খোলো", "খুলো", "খুলে দাও", "খুলে দেও", "ওপেন", "ওপেন করো",
@@ -2703,6 +2750,11 @@ fun main() {
             val target = AppLauncher.find(app, t)
             if (target != null) {
                 launchApp(target, done)
+                return true
+            }
+            val missing = AppLauncher.knownName(t)
+            if (missing != null && t.split(" ").size <= 5) {
+                done(Reply(AppLauncher.notInstalledText(missing), Emotion.SAD))
                 return true
             }
             if (t.split(" ").size <= 3) {
@@ -2744,9 +2796,9 @@ fun main() {
         }
 
         val global = when {
-            BanglaBrain.has(t, "হোমে যাও", "হোম স্ক্রিনে যাও", "হোম এ যাও", "go home") ->
+            BanglaBrain.has(t, "হোমে যাও", "হোম স্ক্রিনে যাও", "হোম এ যাও", "হোমে চলো", "go home") ->
                 AccessibilityService.GLOBAL_ACTION_HOME
-            BanglaBrain.has(t, "পিছনে যাও", "পেছনে যাও", "ব্যাক করো", "go back") ->
+            BanglaBrain.has(t, "পিছনে যাও", "পেছনে যাও", "ব্যাক করো", "ব্যাক যাও", "আগের পেজে যাও", "go back") ->
                 AccessibilityService.GLOBAL_ACTION_BACK
             BanglaBrain.has(t, "রিসেন্ট অ্যাপ", "সাম্প্রতিক অ্যাপ", "রিসেন্ট অ্যাপ দেখাও", "recent apps") ->
                 AccessibilityService.GLOBAL_ACTION_RECENTS
@@ -2758,7 +2810,7 @@ fun main() {
         if (global != null) {
             if (service == null) done(needService())
             else done(
-                if (service.performGlobalAction(global)) Reply("আচ্ছা।")
+                if (service.globalAction(global)) Reply("আচ্ছা।")
                 else Reply("ফোনটা এটা করতে দিল না।", Emotion.SAD)
             )
             return true
@@ -2782,7 +2834,7 @@ fun main() {
             // বাবল যেন ছবিতে না আসে
             VoiceService.instance?.setBubbleVisible(false)
             main.postDelayed({
-                val ok = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+                val ok = service.globalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
                 main.postDelayed({
                     VoiceService.instance?.setBubbleVisible(true)
                     done(
@@ -2810,15 +2862,10 @@ fun main() {
             return true
         }
 
-        if (BanglaBrain.has(t, "ব্যাটারি কত", "চার্জ কত", "ব্যাটারি কত আছে", "চার্জ কত আছে", "battery")) {
-            val st = PhoneTools.status(app)
-            done(
-                if (st.percent < 0) Reply("চার্জের তথ্য পেলাম না।", Emotion.SAD)
-                else Reply(
-                    "এখন চার্জ আছে ${BanglaBrain.toBnDigits(st.percent.toString())} শতাংশ, " +
-                        if (st.charging) "চার্জে লাগানো আছে।" else "চার্জে লাগানো নেই।"
-                )
-            )
+        if (BanglaBrain.has(t, "ব্যাটারি কত", "চার্জ কত", "ব্যাটারি কত আছে", "চার্জ কত আছে", "battery",
+                "চার্জ হচ্ছে কি", "চার্জ হচ্ছে", "ব্যাটারি লেভেল", "চার্জিং অবস্থা")) {
+            val line = PhoneTools.batteryText(app)
+            done(if (line == null) Reply("চার্জের তথ্য পেলাম না।", Emotion.SAD) else Reply(line))
             return true
         }
 

@@ -2,41 +2,86 @@ package com.example.kothaai
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.provider.MediaStore
 
 data class AppInfo(val label: String, val packageName: String)
 
 object AppLauncher {
 
-    private val aliases: List<Pair<List<String>, List<String>>> = listOf(
-        "ইউটিউব স্টুডিও|youtube studio|yt studio" to "com.google.android.apps.youtube.creator",
-        "ইউটিউব|youtube" to "com.google.android.youtube",
-        "ফেসবুক|facebook" to "com.facebook.katana|com.facebook.lite",
-        "হোয়াটসঅ্যাপ|হোয়াটসএপ|whatsapp" to "com.whatsapp|com.whatsapp.w4b",
-        "মেসেঞ্জার|messenger" to "com.facebook.orca|com.facebook.mlite",
-        "ইনস্টাগ্রাম|instagram" to "com.instagram.android",
-        "টেলিগ্রাম|telegram" to "org.telegram.messenger",
-        "ইমো|imo" to "com.imo.android.imoim",
-        "টিকটক|tiktok" to "com.zhiliaoapp.musically|com.ss.android.ugc.trill",
-        "ক্রোম|chrome" to "com.android.chrome",
-        "জিমেইল|gmail" to "com.google.android.gm",
-        "ম্যাপ|maps" to "com.google.android.apps.maps",
-        "প্লে স্টোর|play store" to "com.android.vending",
-        "বিকাশ|bkash" to "com.bKash.customerapp",
-        "নগদ|nagad" to "com.konasl.nagad",
-        "সেটিংস|settings" to "com.android.settings"
-    ).map { (names, packages) ->
-        names.split("|").map { BanglaBrain.norm(it) } to packages.split("|")
+    /** label = না পেলে যে নামে জানানো হবে; names = বাংলা/ইংরেজি ডাকনাম; packages = সম্ভাব্য প্যাকেজ (আগেরটা আগে) */
+    private class Known(val label: String, names: String, packages: String) {
+        val names: List<String> = names.split("|").map { BanglaBrain.norm(it) }
+        val packages: List<String> = packages.split("|")
     }
 
+    private val known: List<Known> by lazy {
+        listOf(
+            Known("ইউটিউব স্টুডিও", "ইউটিউব স্টুডিও|youtube studio|yt studio", "com.google.android.apps.youtube.creator"),
+            Known("ইউটিউব", "ইউটিউব|ইউটুব|ইউ টিউব|youtube|you tube", "com.google.android.youtube"),
+            Known("ফেসবুক", "ফেসবুক|ফেইসবুক|ফেছবুক|facebook|face book", "com.facebook.katana|com.facebook.lite"),
+            Known("হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ|হোয়াটসএপ|হোয়াটস অ্যাপ|ওয়াটসঅ্যাপ|whatsapp|whats app|watsapp", "com.whatsapp|com.whatsapp.w4b"),
+            Known("মেসেঞ্জার", "মেসেঞ্জার|ম্যাসেঞ্জার|messenger", "com.facebook.orca|com.facebook.mlite"),
+            Known("ইনস্টাগ্রাম", "ইনস্টাগ্রাম|ইন্সটাগ্রাম|ইনস্টা|instagram", "com.instagram.android|com.instagram.lite"),
+            Known("টেলিগ্রাম", "টেলিগ্রাম|telegram", "org.telegram.messenger|org.telegram.messenger.web|org.thunderdog.challegram"),
+            Known("ইমো", "ইমো|imo", "com.imo.android.imoim"),
+            Known("টিকটক", "টিকটক|টিক টক|tiktok|tik tok", "com.zhiliaoapp.musically|com.ss.android.ugc.trill|com.zhiliaoapp.musically.go"),
+            Known("ক্রোম", "ক্রোম|chrome", "com.android.chrome"),
+            Known("জিমেইল", "জিমেইল|জিমেল|gmail", "com.google.android.gm"),
+            Known("ম্যাপ", "ম্যাপ|ম্যাপস|maps|google map", "com.google.android.apps.maps|com.google.android.apps.mapslite"),
+            Known("প্লে স্টোর", "প্লে স্টোর|প্লেস্টোর|play store|playstore", "com.android.vending"),
+            Known("বিকাশ", "বিকাশ|বিকাস|bkash|b kash", "com.bKash.customerapp"),
+            Known("নগদ", "নগদ অ্যাপ|নগদ|nagad", "com.konasl.nagad"),
+            Known("ক্যালকুলেটর", "ক্যালকুলেটর|কেলকুলেটর|calculator",
+                "com.google.android.calculator|com.sec.android.app.popupcalculator|com.miui.calculator|com.android.calculator2|com.coloros.calculator|com.transsion.calculator"),
+            Known("গ্যালারি", "গ্যালারি|গ্যালারী|gallery",
+                "com.sec.android.gallery3d|com.miui.gallery|com.coloros.gallery3d|com.transsion.gallery|com.android.gallery3d|com.google.android.apps.photos"),
+            Known("ঘড়ি", "ঘড়ি|ক্লক|clock",
+                "com.google.android.deskclock|com.sec.android.app.clockpackage|com.android.deskclock|com.coloros.alarmclock|com.transsion.deskclock"),
+            Known("ফাইলস", "ফাইলস|ফাইল ম্যানেজার|files|file manager",
+                "com.google.android.apps.nbu.files|com.sec.android.app.myfiles|com.mi.android.globalFileexplorer|com.coloros.filemanager|com.google.android.documentsui|com.android.documentsui"),
+            Known("সেটিংস", "সেটিংস|সেটিং|settings", "com.android.settings")
+        )
+    }
+
+    /** অ্যাপের তালিকা পড়া ধীর, তাই অল্পক্ষণ মনে রাখা হয় */
+    private var cache: List<AppInfo> = emptyList()
+    private var cacheAt = 0L
+    private const val CACHE_MS = 30_000L
+
+    @Synchronized
     fun installed(context: Context): List<AppInfo> {
+        val now = SystemClock.elapsedRealtime()
+        if (cache.isNotEmpty() && now - cacheAt < CACHE_MS) return cache
         val pm = context.packageManager
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return pm.queryIntentActivities(query, 0)
+        cache = pm.queryIntentActivities(query, 0)
             .map { AppInfo(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
             .filter { it.packageName != context.packageName }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
+        cacheAt = now
+        return cache
+    }
+
+    /** বাক্যে পরিচিত কোনো অ্যাপের নাম থাকলে তার বাংলা নাম (ইনস্টল থাকুক বা না থাকুক) */
+    fun knownName(text: String): String? {
+        val t = BanglaBrain.norm(text)
+        return known.firstOrNull { k -> k.names.any { " $t".contains(" $it") } }?.label
+    }
+
+    /** লেখাটা শুধু একটা পরিচিত অ্যাপের নাম কি না */
+    fun isAppName(text: String): Boolean {
+        val t = BanglaBrain.norm(text)
+        return known.any { t in it.names }
+    }
+
+    fun notInstalledText(name: String) = "${name} অ্যাপটা এই ফোনে ইনস্টল করা নেই। প্লে স্টোর থেকে নামিয়ে নিয়ে আবার বলো।"
+
+    private fun firstInstalled(entry: Known, apps: List<AppInfo>): AppInfo? {
+        for (pkg in entry.packages) apps.firstOrNull { it.packageName == pkg }?.let { return it }
+        // অচেনা ব্র্যান্ডের ফোনে: অ্যাপের নাম হুবহু মিললে সেটাই
+        return apps.firstOrNull { BanglaBrain.norm(it.label) in entry.names }
     }
 
     /** বাক্যের ভেতর থেকে অ্যাপ খুঁজে বের করে */
@@ -44,11 +89,9 @@ object AppLauncher {
         val t = BanglaBrain.norm(text)
         val apps = installed(context)
 
-        for ((names, packages) in aliases) {
-            // "ইমো" বা "imo" অন্য শব্দের ভেতরে থাকতে পারে, তাই শব্দের শুরু থেকে মেলানো হয়
-            if (names.none { " $t".contains(" $it") }) continue
-            for (pkg in packages) apps.firstOrNull { it.packageName == pkg }?.let { return it }
-        }
+        // "ইমো" বা "imo" অন্য শব্দের ভেতরে থাকতে পারে, তাই শব্দের শুরু থেকে মেলানো হয়
+        val named = known.filter { k -> k.names.any { " $t".contains(" $it") } }
+        for (entry in named) firstInstalled(entry, apps)?.let { return it }
 
         if (BanglaBrain.has(t, "ক্যামেরা", "camera")) {
             resolve(context, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), apps)
@@ -61,11 +104,28 @@ object AppLauncher {
         val exact = apps.filter { BanglaBrain.norm(it.label).length >= 3 }
             .firstOrNull { BanglaBrain.has(t, it.label) }
         if (exact != null) return exact
-        // ASR-এর সামান্য ভুল: নামের শব্দের সঙ্গে সীমিত Levenshtein মিল
+        // পরিচিত নাম বলা হয়েছে কিন্তু ইনস্টল নেই: আন্দাজে অন্য অ্যাপ খুলি না
+        if (named.isNotEmpty()) return null
+        // ASR-এর সামান্য ভুল: আগে পরিচিত ডাকনাম, তারপর ইনস্টল থাকা অ্যাপের নাম
+        fuzzyKnown(t)?.let { entry -> firstInstalled(entry, apps)?.let { return it } }
         return apps.asSequence().filter { BanglaBrain.norm(it.label).length >= 4 }
             .map { it to fuzzyScore(t, BanglaBrain.norm(it.label)) }
             .filter { it.second >= 0.72 }
             .sortedByDescending { it.second }.firstOrNull()?.first
+    }
+
+    /** শুধু লম্বা নামে (৬+ অক্ষর), প্রথম অক্ষর মিলিয়ে, যাতে "বিকাল"-কে "বিকাশ" না ধরে */
+    private fun fuzzyKnown(t: String): Known? {
+        val tokens = t.split(' ').filter { it.isNotEmpty() }
+        val candidates = tokens + tokens.zipWithNext { a, b -> "$a $b" }
+        return known.firstOrNull { k ->
+            k.names.any { name ->
+                name.length >= 6 && candidates.any { word ->
+                    word.length >= 5 && word.first() == name.first() &&
+                        editDistance(word, name) <= if (name.length >= 9) 2 else 1
+                }
+            }
+        }
     }
 
     private fun resolve(context: Context, intent: Intent, apps: List<AppInfo>): AppInfo? {
@@ -88,7 +148,7 @@ object AppLauncher {
     fun launch(context: Context, packageName: String): Boolean {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         val ok = start(context, intent)
-        if (ok) recordUsage(context, packageName)
+        if (ok) recordUsage(context, packageName) else cacheAt = 0L
         return ok
     }
 
@@ -129,15 +189,25 @@ object AppLauncher {
     }
 
     fun recordUsage(context: Context, packageName: String) {
-        val sp = context.getSharedPreferences("kotha_app_usage", Context.MODE_PRIVATE)
-        val key = "app_" + packageName
-        sp.edit().putInt(key, (sp.getInt(key, 0) + 1).coerceAtMost(100000)).putLong("last_" + packageName, System.currentTimeMillis()).apply()
+        runCatching {
+            val sp = context.getSharedPreferences("kotha_app_usage", Context.MODE_PRIVATE)
+            val key = "app_" + packageName
+            val count = runCatching { sp.getInt(key, 0) }.getOrDefault(0)
+            sp.edit().putInt(key, (count + 1).coerceAtMost(100000)).putLong("last_" + packageName, System.currentTimeMillis()).apply()
+        }
     }
 
-    fun frequentlyUsed(context: Context, limit: Int = 6): List<AppInfo> {
-        val sp = context.getSharedPreferences("kotha_app_usage", Context.MODE_PRIVATE)
-        return installed(context).filter { sp.getInt("app_${it.packageName}", 0) > 0 }
-            .sortedByDescending { sp.getInt("app_${it.packageName}", 0) }.take(limit)
-    }
-
+    /** শুধু ব্যবহৃত অ্যাপগুলোর নাম পড়ে, সব অ্যাপ স্ক্যান করে না */
+    fun frequentlyUsed(context: Context, limit: Int = 6): List<AppInfo> = runCatching {
+        val pm = context.packageManager
+        context.getSharedPreferences("kotha_app_usage", Context.MODE_PRIVATE).all.entries
+            .filter { it.key.startsWith("app_") }
+            .sortedByDescending { (it.value as? Int) ?: 0 }
+            .asSequence()
+            .mapNotNull { entry ->
+                val pkg = entry.key.removePrefix("app_")
+                runCatching { AppInfo(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(), pkg) }.getOrNull()
+            }
+            .take(limit).toList()
+    }.getOrDefault(emptyList())
 }

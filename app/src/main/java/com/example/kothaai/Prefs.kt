@@ -627,9 +627,10 @@ class Prefs(context: Context) {
                 packageName = pkg,
                 label = o.optString("label", pkg),
                 lockPackage = o.optString("lockPackage", pkg),
-                pin = if (o.has("pin")) Secret.decrypt(o.getString("pin")) else null,
+                // একটা নষ্ট লক পড়তে না পারলে বাকিগুলো আর অ্যাপ ঠিক থাকে; সেভ করা ডেটা মোছা হয় না
+                pin = if (o.has("pin")) runCatching { Secret.decrypt(o.getString("pin")) }.getOrNull() else null,
                 gesture = if (o.has("gesture")) {
-                    Secret.decrypt(o.getString("gesture"))?.let { parseGesture(it) }
+                    runCatching { Secret.decrypt(o.getString("gesture"))?.let { parseGesture(it) } }.getOrNull()
                 } else null
             )
         }.toList()

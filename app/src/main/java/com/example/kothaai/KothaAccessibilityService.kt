@@ -66,6 +66,35 @@ class KothaAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    /** ফোন সার্ভিস খুলে নিলে সাথে সাথে "বন্ধ" ধরা হয়, যাতে পুরোনো instance-এ কাজ না যায় */
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        removeHighlight()
+        removeOverlay()
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
+    }
+
+    // ---------------- নিরাপদ পড়া: স্ক্রিন বদলালে ভিউ হারিয়ে যেতে পারে ----------------
+
+    private fun root(): AccessibilityNodeInfo? = try {
+        rootInActiveWindow
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun childOf(node: AccessibilityNodeInfo, index: Int): AccessibilityNodeInfo? = try {
+        node.getChild(index)
+    } catch (e: Exception) {
+        null
+    }
+
+    /** হোম/ব্যাক/রিসেন্ট: একবার না হলে কখনো ক্র্যাশ নয়, false */
+    fun globalAction(action: Int): Boolean = try {
+        performGlobalAction(action)
+    } catch (e: Exception) {
+        false
+    }
+
     override fun onDestroy() {
         removeHighlight()
         removeOverlay()
@@ -73,7 +102,7 @@ class KothaAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun currentPackage(): String? = rootInActiveWindow?.packageName?.toString()
+    private fun currentPackage(): String? = root()?.packageName?.toString()
 
     private val windowManager get() = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
@@ -89,11 +118,11 @@ class KothaAccessibilityService : AccessibilityService() {
     private fun nodes(limit: Int = 600): List<AccessibilityNodeInfo> {
         val result = mutableListOf<AccessibilityNodeInfo>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
-        rootInActiveWindow?.let { queue.add(it) }
+        root()?.let { queue.add(it) }
         while (queue.isNotEmpty() && result.size < limit) {
             val node = queue.removeFirst()
             result.add(node)
-            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+            for (i in 0 until node.childCount) childOf(node, i)?.let { queue.add(it) }
         }
         return result
     }
@@ -367,13 +396,17 @@ class KothaAccessibilityService : AccessibilityService() {
     }
 
     private fun gesture(path: Path, duration: Long, after: (Boolean) -> Unit) {
-        val description = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
-            .build()
-        val sent = dispatchGesture(description, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) = after(true)
-            override fun onCancelled(gestureDescription: GestureDescription?) = after(false)
-        }, main)
+        val sent = try {
+            val description = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
+                .build()
+            dispatchGesture(description, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) = after(true)
+                override fun onCancelled(gestureDescription: GestureDescription?) = after(false)
+            }, main)
+        } catch (e: Exception) {
+            false
+        }
         if (!sent) after(false)
     }
 
@@ -666,20 +699,23 @@ class KothaAccessibilityService : AccessibilityService() {
      * ঠিক মাঝখানে আঙুলের ট্যাপ (dispatchGesture) পাঠায়।
      */
     /** node বা তার উপরের parents স্তর পর্যন্ত প্রথম ক্লিক-করা-যায় এমনটায় ACTION_CLICK; পুরো স্ক্রিন জোড়া container বাদ */
-    private fun performClick(node: AccessibilityNodeInfo, parents: Int): Boolean {
+    private fun performClick(node: AccessibilityNodeInfo, parents: Int): Boolean = try {
         val size = screenSize()
         val maxArea = size.x.toLong() * size.y * 85 / 100
         var target: AccessibilityNodeInfo? = node
         var level = 0
-        while (target != null && level <= parents) {
+        var clicked = false
+        while (!clicked && target != null && level <= parents) {
             val t = target
             val r = bounds(t)
             val tooBig = level > 0 && r.width().toLong() * r.height() > maxArea
-            if (!tooBig && t.isClickable && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            if (!tooBig && t.isClickable && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) clicked = true
             target = t.parent
             level++
         }
-        return false
+        clicked
+    } catch (e: Exception) {
+        false
     }
 
     /** node-এর দৃশ্যমান অংশের ঠিক মাঝখানে আঙুলের ট্যাপ (dispatchGesture) */
@@ -881,15 +917,15 @@ class KothaAccessibilityService : AccessibilityService() {
     /** পড়ার ক্রমে (উপর থেকে নিচে) সব ভিউ */
     private fun walk(limit: Int = 1500): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>()
-        fun visit(node: AccessibilityNodeInfo) {
-            if (out.size >= limit) return
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (out.size >= limit || depth > 60) return
             out.add(node)
             for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: continue
-                visit(child)
+                val child = childOf(node, i) ?: continue
+                visit(child, depth + 1)
             }
         }
-        rootInActiveWindow?.let { visit(it) }
+        root()?.let { visit(it, 0) }
         return out
     }
 
@@ -917,7 +953,7 @@ class KothaAccessibilityService : AccessibilityService() {
     fun visibleTexts(limit: Int = 5): List<String> = BanglaBrain.cleanScreenItems(screenLabels(), limit)
 
     /** স্ক্রিনের তথ্য পড়া যাচ্ছে কি না (rootInActiveWindow আছে কি) */
-    fun screenReady(): Boolean = rootInActiveWindow != null
+    fun screenReady(): Boolean = root() != null
 
     private fun isYouTube(pkg: String?) = pkg == "com.google.android.youtube"
 
@@ -926,7 +962,7 @@ class KothaAccessibilityService : AccessibilityService() {
      * পরিষ্কার নাম (সময়/ভিউ/চ্যানেল বাদ) আর মেনুর লেখা (Home, Shorts, Subscribe ...) বাদ। পড়া না গেলে null।
      */
     fun screenSnapshot(): ScreenSnapshot? {
-        val root = rootInActiveWindow ?: return null
+        val root = root() ?: return null
         val pkg = root.packageName?.toString()
         val labels = screenLabels()
         val home = pkg != null && pkg == homePackage()
@@ -964,7 +1000,7 @@ class KothaAccessibilityService : AccessibilityService() {
 
     /** দৃশ্যমান বোতাম/লেখার অবস্থান হাইলাইট করে hands-free নির্দেশনা দেয়। */
     fun whereToClick(query: String = ""): String {
-        val root = rootInActiveWindow ?: return "স্ক্রিন পড়তে পারছি না। আগে অ্যাক্সেসিবিলিটি অনুমতি চালু করো।"
+        val root = root() ?: return "স্ক্রিন পড়তে পারছি না। আগে অ্যাক্সেসিবিলিটি অনুমতি চালু করো।"
         val wanted = BanglaBrain.norm(query)
         val found = mutableListOf<Pair<String, Rect>>()
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
@@ -974,7 +1010,7 @@ class KothaAccessibilityService : AccessibilityService() {
             if (label.isNotBlank() && (wanted.isBlank() || norm.contains(wanted) || wanted.contains(norm)) && (node.isClickable || node.isFocusable)) {
                 val bounds = Rect(); node.getBoundsInScreen(bounds); if (!bounds.isEmpty) found.add(label.take(50) to bounds)
             }
-            for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
+            for (i in 0 until node.childCount) visit(childOf(node, i), depth + 1)
         }
         visit(root, 0)
         val target = found.firstOrNull() ?: return "যে বোতামটি খুঁজছ, সেটি স্ক্রিনে পাচ্ছি না।"
@@ -1271,7 +1307,7 @@ class KothaAccessibilityService : AccessibilityService() {
         fun visit(n: AccessibilityNodeInfo) {
             if (count++ >= maxNodes) return
             label(n).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
-            for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it) }
+            for (i in 0 until n.childCount) childOf(n, i)?.let { visit(it) }
         }
         visit(node)
         return BanglaBrain.norm(parts.joinToString(" "))
@@ -1285,7 +1321,7 @@ class KothaAccessibilityService : AccessibilityService() {
             if (count++ >= maxNodes || n.isPassword) return
             n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
             n.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-            for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it) }
+            for (i in 0 until n.childCount) childOf(n, i)?.let { visit(it) }
         }
         visit(node)
         return out
@@ -1907,7 +1943,7 @@ class KothaAccessibilityService : AccessibilityService() {
      */
     fun typeText(text: String, done: (Reply) -> Unit) {
         if (currentPackage() == packageName) return done(ownScreenReply())
-        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val focused = root()?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (focused != null && focused.isPassword) {
             return done(Reply("এটা পাসওয়ার্ডের ঘর, এখানে আমি ভয়েসে কিছু লিখি না বস।", Emotion.SAD))
         }
@@ -2107,6 +2143,20 @@ class KothaAccessibilityService : AccessibilityService() {
         val path = Path()
         path.moveTo(x, size.y * if (down) 0.75f else 0.3f)
         path.lineTo(x, size.y * if (down) 0.3f else 0.75f)
-        gesture(path, 300, after)
+        gesture(path, 250) { ok ->
+            if (ok) after(true) else after(scrollByNode(down))
+        }
+    }
+
+    /** আঙুলের সোয়াইপ আটকে গেলে সবচেয়ে বড় স্ক্রল-করা-যায় ভিউকে সরাসরি বলা */
+    private fun scrollByNode(down: Boolean): Boolean = try {
+        val target = nodes()
+            .filter { it.isVisibleToUser && it.isScrollable }
+            .maxByOrNull { val r = bounds(it); r.width().toLong() * r.height() }
+        target?.performAction(
+            if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        ) == true
+    } catch (e: Exception) {
+        false
     }
 }

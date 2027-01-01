@@ -97,6 +97,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -848,13 +850,14 @@ private fun liveClock(c: Calendar): String {
 
 @Composable
 private fun Badge(text: String, color: Color, size: Int = 10) {
+    val ink = readableInk(color)
     Box(
         Modifier
             .border(1.dp, color, RoundedCornerShape(50))
             .background(color.copy(alpha = 0.16f), RoundedCornerShape(50))
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
-        Text(text, color = color, fontSize = size.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
+        Text(text, color = ink, fontSize = size.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
     }
 }
 
@@ -868,7 +871,7 @@ private fun Pill(text: String, color: Color, active: Boolean, modifier: Modifier
             .padding(horizontal = 6.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+        Text(text, color = readableInk(color), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
     }
 }
 
@@ -919,9 +922,19 @@ private fun QuickAction(icon: String, label: String, accent: Color, active: Bool
     }
 }
 
+/** হালকা থিমে হলুদ/সবুজ/সায়ান লেখা পড়া যায় না, তাই গাঢ় করা হয়; অন্ধকার থিমে আসল রং */
+@Composable
+private fun readableInk(color: Color): Color {
+    val lightTheme = LocalContentColor.current.luminance() < 0.5f
+    return if (lightTheme) Color.Black.copy(alpha = 0.45f).compositeOver(color) else color
+}
+
 /** জ্বলজ্বলে গোল বোতাম (STOP / MIC / SEND) */
 @Composable
 private fun GlowButton(label: String, glyph: String, color: Color, size: Dp, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    // স্ক্রিন নতুন করে আঁকলেও চলমান লং-প্রেস যেন বাতিল না হয়
+    val tapNow by rememberUpdatedState(onClick)
+    val holdNow by rememberUpdatedState(onLongClick)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
@@ -944,8 +957,8 @@ private fun GlowButton(label: String, glyph: String, color: Color, size: Dp, onL
                     .border(2.dp, color, CircleShape)
                     .then(
                         if (onLongClick == null) Modifier.clickable(onClick = onClick)
-                        else Modifier.pointerInput(onClick, onLongClick) {
-                            detectTapGestures(onTap = { onClick() }, onLongPress = { onLongClick() })
+                        else Modifier.pointerInput(Unit) {
+                            detectTapGestures(onTap = { tapNow() }, onLongPress = { holdNow?.invoke() })
                         }
                     ),
                 contentAlignment = Alignment.Center
@@ -953,7 +966,7 @@ private fun GlowButton(label: String, glyph: String, color: Color, size: Dp, onL
                 Text(glyph, fontSize = (size.value * 0.4f).sp)
             }
         }
-        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text(label, color = readableInk(color), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
     }
 }
 
@@ -973,7 +986,7 @@ private fun RailButton(glyph: String, label: String, pal: Pal, onClick: () -> Un
                 .border(1.dp, pal.cyan.copy(alpha = 0.7f), CircleShape),
             contentAlignment = Alignment.Center
         ) { Text(glyph, fontSize = 18.sp) }
-        Text(label, fontSize = 8.sp, color = pal.sub, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, fontSize = 9.sp, color = pal.sub, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -1831,7 +1844,7 @@ private fun HomeTab(
                         onClick = { AppLauncher.launch(context, app.packageName) },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 2.dp, vertical = 5.dp)
-                    ) { Text(app.label.take(9), fontSize = 9.sp, maxLines = 1) }
+                    ) { Text(app.label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
@@ -1845,7 +1858,7 @@ private fun HomeTab(
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
-    Text("STOP: ছোট চাপে থামে, বেশিক্ষণ চেপে ধরলে TERMINATE (সব বন্ধ)", fontSize = 9.sp, color = pal.sub, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    Text("STOP: ছোট চাপে থামে, বেশিক্ষণ চেপে ধরলে TERMINATE (সব বন্ধ)", fontSize = 11.sp, color = pal.sub, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -2852,7 +2865,9 @@ private fun LiveChips(pal: Pal) {
     val start = UiState.stopwatchStart
     var now by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(end, start) {
-        while (end > 0L || start > 0L) {
+        // টাইমার শেষ হয়ে গেলে আর ঘড়ি চালিয়ে পর্দা নতুন করে আঁকা হয় না
+        now = android.os.SystemClock.elapsedRealtime()
+        while (start > 0L || (end > 0L && now < end + 1000L)) {
             now = android.os.SystemClock.elapsedRealtime()
             delay(500)
         }

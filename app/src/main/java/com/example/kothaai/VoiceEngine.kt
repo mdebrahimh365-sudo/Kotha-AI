@@ -47,7 +47,9 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     private val waiting = HashMap<String, Waiting>()
     private var ready = false
     private var failed = false
+    private var released = false
     private var pending: Pair<Reply, (() -> Unit)?>? = null
+    private var pendingForce = false
     private var recognizer: SpeechRecognizer? = null
     private var currentId: String? = null
 
@@ -102,7 +104,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
                     finished(utteranceId, !interrupted)
             })
             ready = true
-            pending?.let { speak(it.first, onDone = it.second) }
+            pending?.let { speak(it.first, force = pendingForce, onDone = it.second) }
             pending = null
         }
     }
@@ -216,8 +218,9 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
     private fun finished(id: String?, run: Boolean) {
         main.post {
-            if (id != null && id == currentId && UiState.orb == OrbState.SPEAKING) {
-                UiState.orb = OrbState.READY
+            if (id != null && id == currentId) {
+                UiState.isSpeaking = false
+                if (UiState.orb == OrbState.SPEAKING) UiState.orb = OrbState.READY
             }
             val w = waiting.remove(id ?: return@post) ?: return@post
             main.removeCallbacks(w.watchdog)
@@ -284,6 +287,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         if (!ready) {
             pending = reply to onDone
+            pendingForce = force
             return
         }
         dropWaiting()
@@ -326,7 +330,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         // বাক্য ধরে সুর বদল: প্রশ্নে সুর একটু ওঠে, বিস্ময়ে জোর, শেষ বাক্যে সুর নামে, ছোট বাক্য একটু ধীরে। রোবটের মতো একটানা নয়
         val chunks = sentences(spoken)
-        var failed = false
+        val queue = ArrayList<Utterance>()
         var lastPitch = -1f
         chunks.forEachIndexed { i, chunk ->
             val (dp, dr) = prosody(chunk, i, chunks.size)
@@ -347,15 +351,37 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
                 p.coerceIn(0.72f, 0.80f)
             }
             val soft = System.currentTimeMillis() < UiState.softUntil
-            tts.setPitch((if (soft) boundedPitch * 0.95f else boundedPitch) * prefs.voicePitch)
+            val pitch = ((if (soft) boundedPitch * 0.95f else boundedPitch) * prefs.voicePitch).coerceIn(0.5f, 2.0f)
             val gamingLift = if (prefs.gamingMode && reply.emotion == Emotion.PLAYFUL) 0.025f else 0f
             val genderRate = if (prefs.voiceGender == Gender.MALE) -0.03f else 0f
-            tts.setSpeechRate((if (soft) 0.88f else (baseRate + dr + gamingLift + genderRate).coerceIn(0.92f, 1.08f)) * prefs.voiceSpeed)
+            val rate = ((if (soft) 0.88f else (baseRate + dr + gamingLift + genderRate).coerceIn(0.92f, 1.08f)) * prefs.voiceSpeed)
+                .coerceIn(0.5f, 2.0f)
             val cid = if (i == chunks.lastIndex) id else "$id-$i"
-            val r = tts.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), cid)
-            if (r != TextToSpeech.SUCCESS) failed = true
+            queue.add(Utterance(chunk, pitch, rate, cid))
         }
-        if (failed) finished(id, true)
+        enqueue(queue, id, 0, 0)
+    }
+
+    private class Utterance(val text: String, val pitch: Float, val rate: Float, val id: String)
+
+    /** TTS একটু ব্যস্ত থাকলে একই জায়গা থেকে দু'বার আবার চেষ্টা; নতুন কথা বা STOP এলে পুরোনোটা বাদ */
+    private fun enqueue(queue: List<Utterance>, id: String, from: Int, attempt: Int) {
+        if (released || id != currentId) return
+        for (i in from until queue.size) {
+            val u = queue[i]
+            val result = try {
+                tts.setPitch(u.pitch)
+                tts.setSpeechRate(u.rate)
+                tts.speak(u.text, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), u.id)
+            } catch (e: Exception) {
+                TextToSpeech.ERROR
+            }
+            if (result != TextToSpeech.SUCCESS) {
+                if (attempt < 2) main.postDelayed({ enqueue(queue, id, i, attempt + 1) }, 250L * (attempt + 1))
+                else finished(id, true)
+                return
+            }
+        }
     }
 
     /** লম্বা উত্তর বাক্যে ভাগ (সর্বোচ্চ ১২ ভাগ); খুব ছোট টুকরো আগেরটার সাথে জোড়া */
@@ -388,6 +414,8 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun stop() {
+        currentId = null
+        pending = null
         dropWaiting()
         UiState.isSpeaking = false
         if (ready) tts.stop()
@@ -437,7 +465,12 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         swapped: Boolean
     ) {
         cancelListening()
-        val r = SpeechRecognizer.createSpeechRecognizer(app)
+        val r = try {
+            SpeechRecognizer.createSpeechRecognizer(app)
+        } catch (e: Exception) {
+            onFail("মাইক্রোফোন এখন অন্য কাজে ব্যস্ত।", SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+            return
+        }
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
@@ -509,7 +542,12 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
         if (offline) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        r.startListening(intent)
+        try {
+            r.startListening(intent)
+        } catch (e: Exception) {
+            cancelListening()
+            onFail("মাইক্রোফোন চালু করা গেল না।", SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        }
     }
 
     private fun beep() {
@@ -522,6 +560,9 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun shutdown() {
+        released = true
+        currentId = null
+        pending = null
         cancelListening()
         dropWaiting()
         tts.stop()

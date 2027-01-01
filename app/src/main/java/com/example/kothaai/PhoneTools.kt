@@ -49,7 +49,7 @@ object PhoneTools {
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     fun status(context: Context): Status {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val intent = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val plugged = (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
@@ -297,8 +297,12 @@ object PhoneTools {
     fun sendSmartHomeWebhook(template: String, device: String, room: String, state: String): Boolean =
         smartHome(template, SmartHomeRequest(device, room, state.equals("on", true) || state.equals("true", true))) == true
 
+    private val sosHandler = Handler(Looper.getMainLooper())
+
+    fun stopSosFlash() = sosHandler.removeCallbacksAndMessages(null)
+
     fun startSosFlash(context: Context) {
-        val handler = Handler(Looper.getMainLooper())
+        stopSosFlash()
         val pattern = listOf(180L, 180L, 180L, 180L, 180L, 180L, 540L, 540L, 540L, 540L, 540L, 540L, 180L, 180L, 180L, 180L, 180L, 180L)
         var on = false
         var index = 0
@@ -311,10 +315,10 @@ object PhoneTools {
                 on = !on
                 setTorch(context, on)
                 val delay = pattern[index++]
-                handler.postDelayed(this, delay)
+                sosHandler.postDelayed(this, delay)
             }
         }
-        handler.post(step)
+        sosHandler.post(step)
     }
 
     fun setTorch(context: Context, on: Boolean): String? = try {
@@ -335,12 +339,48 @@ object PhoneTools {
         "টর্চ এখন চালানো গেল না, হয়তো ক্যামেরা অন্য কাজে ব্যস্ত।"
     }
 
+    /** ভাইব্রেট মোড; ফোন অনুমতি না দিলে false */
+    fun setVibrate(context: Context): Boolean = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Android অ্যাপকে নিজে থেকে Wi-Fi/ব্লুটুথ চালু-বন্ধ করতে দেয় না, তাই সঠিক পাতাটা খুলে দেওয়া হয়।
+     * সফল হলে true
+     */
+    fun openRadioSettings(context: Context, bluetooth: Boolean): Boolean {
+        val first = when {
+            bluetooth -> Settings.ACTION_BLUETOOTH_SETTINGS
+            Build.VERSION.SDK_INT >= 29 -> Settings.Panel.ACTION_WIFI
+            else -> Settings.ACTION_WIFI_SETTINGS
+        }
+        return AppLauncher.start(context, Intent(first)) ||
+            AppLauncher.start(context, Intent(if (bluetooth) Settings.ACTION_SETTINGS else Settings.ACTION_WIFI_SETTINGS))
+    }
+
+    /** চার্জ আর চার্জিং অবস্থা এক বাক্যে */
+    fun batteryText(context: Context): String? {
+        val st = status(context)
+        if (st.percent < 0) return null
+        val state = when {
+            st.charging && st.percent >= 100 -> "পুরো চার্জ হয়ে গেছে, চার্জার খুলতে পারো।"
+            st.charging -> "এখন চার্জ হচ্ছে।"
+            st.percent < 20 -> "চার্জে লাগানো নেই, চার্জ কম, এখনই লাগাও।"
+            else -> "চার্জে লাগানো নেই।"
+        }
+        return "এখন চার্জ আছে ${BanglaBrain.toBnDigits(st.percent.toString())} শতাংশ, ${state}"
+    }
+
     /** সাইলেন্ট বা নরমাল রিংগার; ফোন অনুমতি না দিলে false */
     fun setRinger(context: Context, silent: Boolean): Boolean = try {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         am.ringerMode = if (silent) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_NORMAL
         true
-    } catch (e: SecurityException) {
+    } catch (e: Exception) {
         false
     }
 

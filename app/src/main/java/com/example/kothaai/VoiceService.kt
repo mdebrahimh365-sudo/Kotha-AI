@@ -4,6 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.Manifest
+import android.animation.ValueAnimator
+import android.content.res.Configuration
+import android.view.animation.DecelerateInterpolator
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -60,6 +63,11 @@ class VoiceService : Service() {
     private var stopBtn: TextView? = null
     private var stopParams: WindowManager.LayoutParams? = null
     private val main = Handler(Looper.getMainLooper())
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var snap: ValueAnimator? = null
+    private var pendingLongPress: Runnable? = null
+    private var lastTapAt = 0L
+    private var stops = 0            // STOP চাপলে বাড়ে; তার আগের দেরিতে আসা উত্তর আর বলা হয় না
 
     private var mode = Mode.STANDBY
     private var gen = 0                 // মোড বদলালে বাড়ে; পুরোনো কলব্যাক তখন বাতিল
@@ -143,19 +151,16 @@ class VoiceService : Service() {
         val step = object : Runnable {
             override fun run() {
                 if (bubble !== view) return
-                if (UiState.batterySaver) {
-                    view.animate().cancel()
-                    view.scaleX = 1f
-                    view.scaleY = 1f
-                    view.alpha = 1f
-                    view.postDelayed(this, 3000L)
-                    return
-                }
-                val active = UiState.orb == OrbState.LISTENING || UiState.orb == OrbState.SPEAKING
+                val active = !UiState.batterySaver && view.visibility == View.VISIBLE &&
+                    (UiState.orb == OrbState.LISTENING || UiState.orb == OrbState.SPEAKING)
+                val wasSmall = small
                 small = active && !small
-                val scale = if (small) 0.85f else 1f
-                view.animate().scaleX(scale).scaleY(scale).alpha(if (small) 0.7f else 1f).setDuration(450).start()
-                view.postDelayed(this, if (active) 450L else 1000L)
+                // অলস অবস্থায় বারবার অ্যানিমেশন চালানো হয় না (ব্যাটারি বাঁচে)
+                if (active || wasSmall) {
+                    val scale = if (small) 0.85f else 1f
+                    view.animate().scaleX(scale).scaleY(scale).alpha(if (small) 0.7f else 1f).setDuration(450).start()
+                }
+                view.postDelayed(this, if (active) 450L else if (UiState.batterySaver) 3000L else 1000L)
             }
         }
         view.post(step)
@@ -379,36 +384,35 @@ class VoiceService : Service() {
             longPressed = true
             val menu = PopupMenu(this, view)
             menu.menu.add("🎙 শুনুন").setOnMenuItemClickListener { onBubbleTap(); true }
-            menu.menu.add("👁 স্ক্রিন পড়ুন").setOnMenuItemClickListener {
-                val g = gen
-                commands.handle("স্ক্রিনে কী আছে") { deliver(it, g) }
-                true
-            }
+            menu.menu.add("👁 স্ক্রিন পড়ুন").setOnMenuItemClickListener { runQuick("স্ক্রিনে কী আছে"); true }
             menu.menu.add("📷 ক্যামেরা").setOnMenuItemClickListener {
-                startActivity(Intent(this, CameraActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                interrupt()
+                open(CameraActivity::class.java)
                 true
             }
             menu.menu.add("🎨 AI Studio").setOnMenuItemClickListener {
                 UiState.openStudio = true
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                open(MainActivity::class.java)
                 true
             }
             menu.menu.add("🎮 Gaming Mode").setOnMenuItemClickListener {
-                val g = gen
-                commands.handle(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো") { deliver(it, g) }
+                runQuick(if (UiState.gamingMode) "গেমিং মোড বন্ধ করো" else "গেমিং মোড চালু করো")
                 true
             }
             menu.menu.add("⏹ থামান").setOnMenuItemClickListener { interrupt(); true }
             menu.menu.add("🙈 বাবল লুকান").setOnMenuItemClickListener { setBubbleVisible(false); true }
-            menu.menu.add("⚙️ ড্যাশবোর্ড").setOnMenuItemClickListener {
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                true
+            menu.menu.add("⚙️ ড্যাশবোর্ড").setOnMenuItemClickListener { open(MainActivity::class.java); true }
+            try {
+                menu.show()
+            } catch (e: Exception) {
+                open(MainActivity::class.java)
             }
-            menu.show()
         }
+        pendingLongPress = longPress
         view.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    snap?.cancel()
                     startX = params.x
                     startY = params.y
                     downX = e.rawX
@@ -423,22 +427,37 @@ class VoiceService : Service() {
                         main.removeCallbacks(longPress)
                     }
                     if (moved) {
-                        params.x = startX + (e.rawX - downX).toInt()
-                        params.y = startY + (e.rawY - downY).toInt()
-                        windowManager.updateViewLayout(view, params)
-                        syncStopButton(params, size, density)
+                        val screen = resources.displayMetrics
+                        params.x = (startX + (e.rawX - downX).toInt()).coerceIn(0, (screen.widthPixels - size).coerceAtLeast(0))
+                        params.y = (startY + (e.rawY - downY).toInt()).coerceIn(0, (screen.heightPixels - size).coerceAtLeast(0))
+                        moveBubble(params, size, density)
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     main.removeCallbacks(longPress)
-                    if (!moved && !longPressed) onBubbleTap()
+                    val now = SystemClock.uptimeMillis()
+                    if (moved) {
+                        snapToEdge(params, size, density)
+                    } else if (!longPressed && now - lastTapAt > 350L) {
+                        lastTapAt = now
+                        onBubbleTap()
+                    }
                 }
-                MotionEvent.ACTION_CANCEL -> main.removeCallbacks(longPress)
+                MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(longPress)
+                    if (moved) snapToEdge(params, size, density)
+                }
             }
             true
         }
-        windowManager.addView(view, params)
+        try {
+            windowManager.addView(view, params)
+        } catch (e: Exception) {
+            // বাবলের অনুমতি তুলে নেওয়া হলে সার্ভিস ভয়েস দিয়ে চলতে থাকে
+            return
+        }
         bubble = view
+        bubbleParams = params
         startPulse(view)
         addStopButton(params, size, density)
     }
@@ -467,7 +486,7 @@ class VoiceService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = bubbleParams.x + bubbleSize - (8 * density).toInt()
+            x = stopX(bubbleParams, bubbleSize, density)
             y = bubbleParams.y - (6 * density).toInt()
         }
         stop.setOnClickListener {
@@ -486,12 +505,74 @@ class VoiceService : Service() {
     private fun syncStopButton(bubbleParams: WindowManager.LayoutParams, bubbleSize: Int, density: Float) {
         val v = stopBtn ?: return
         val sp = stopParams ?: return
-        sp.x = bubbleParams.x + bubbleSize - (8 * density).toInt()
+        sp.x = stopX(bubbleParams, bubbleSize, density)
         sp.y = bubbleParams.y - (6 * density).toInt()
         try {
             windowManager.updateViewLayout(v, sp)
         } catch (e: Exception) {
         }
+    }
+
+    /** ডান কিনারায় গেলে STOP বোতাম বাবলের বাঁ পাশে চলে আসে, যাতে পর্দার বাইরে না যায় */
+    private fun stopX(params: WindowManager.LayoutParams, bubbleSize: Int, density: Float): Int {
+        val stopSize = (34 * density).toInt()
+        val right = params.x + bubbleSize - (8 * density).toInt()
+        return if (right + stopSize <= resources.displayMetrics.widthPixels) right
+        else (params.x - stopSize + (8 * density).toInt()).coerceAtLeast(0)
+    }
+
+    private fun moveBubble(params: WindowManager.LayoutParams, size: Int, density: Float) {
+        val view = bubble ?: return
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (e: Exception) {
+            return
+        }
+        syncStopButton(params, size, density)
+    }
+
+    /** ছেড়ে দিলে কাছের কিনারায় মসৃণভাবে আটকায় */
+    private fun snapToEdge(params: WindowManager.LayoutParams, size: Int, density: Float) {
+        val width = resources.displayMetrics.widthPixels
+        val target = if (params.x + size / 2 < width / 2) 0 else (width - size).coerceAtLeast(0)
+        snap?.cancel()
+        snap = ValueAnimator.ofInt(params.x, target).apply {
+            duration = 180L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                params.x = it.animatedValue as Int
+                moveBubble(params, size, density)
+            }
+            start()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val params = bubbleParams ?: return
+        val screen = resources.displayMetrics
+        val size = (64 * screen.density).toInt()
+        params.y = params.y.coerceIn(0, (screen.heightPixels - size).coerceAtLeast(0))
+        snapToEdge(params, size, screen.density)
+    }
+
+    private fun open(activity: Class<*>) {
+        try {
+            startActivity(Intent(this, activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            Toast.makeText(this, "খুলতে পারলাম না", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** মেনুর কাজ: চলমান শোনা/বলা থামিয়ে সাথে সাথে শুরু */
+    private fun runQuick(command: String) {
+        gen++
+        voice.stop()
+        voice.cancelListening()
+        mode = Mode.ACTIVE
+        silentTurns = 0
+        pausedUntil = 0L
+        process(command)
     }
 
     fun setBubbleVisible(visible: Boolean) {
@@ -524,6 +605,7 @@ class VoiceService : Service() {
 
     /** ড্যাশবোর্ডের STOP বোতাম: বলা আর শোনা দুটোই থামিয়ে স্ট্যান্ডবাইয়ে ফেরে */
     fun interrupt() {
+        stops++
         Commands.stopAll()
         gen++
         voice.stop()
@@ -610,7 +692,8 @@ class VoiceService : Service() {
     private fun process(text: String) {
         face("🤔")
         val g = gen
-        commands.handle(text) { deliver(it, g) }
+        val s = stops
+        commands.handle(text) { if (s == stops) deliver(it, g) }
     }
 
     private fun onListenFail(message: String, code: Int, g: Int) {
@@ -628,7 +711,7 @@ class VoiceService : Service() {
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
             mode == Mode.STANDBY ->
-                main.postDelayed({ listenOnce(g) }, if (busy) 1500L else if (offlinePack) 15000L else if (network) 4000L else 350L)
+                main.postDelayed({ listenOnce(g) }, if (busy) 1500L else if (offlinePack) 15000L else if (network) 4000L else if (UiState.batterySaver) 1500L else 350L)
             network || busy -> {
                 deliver(Reply(message, Emotion.SAD, Next.STANDBY), g)
             }
@@ -671,9 +754,12 @@ class VoiceService : Service() {
         gen++
         main.removeCallbacks(ticker)
         stopCallListener()
+        snap?.cancel()
+        pendingLongPress?.let { main.removeCallbacks(it) }
         if (instance === this) {
-            bubble?.let { windowManager.removeView(it) }
+            bubble?.let { runCatching { windowManager.removeView(it) } }
             bubble = null
+            bubbleParams = null
             try {
                 stopBtn?.let { windowManager.removeView(it) }
             } catch (e: Exception) {

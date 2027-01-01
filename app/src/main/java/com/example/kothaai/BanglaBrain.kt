@@ -155,6 +155,31 @@ data class NotifMsg(
 /** Android ছাড়া চলে এমন সব ভাষা-বোঝার লজিক */
 object BanglaBrain {
 
+    // একটা কমান্ড বুঝতে শত শত বার norm()/intentText() ডাকা হয়, তাই regex আগে বানিয়ে রাখা আর ছোট ফল মনে রাখা।
+    // এগুলো object-এর সবার আগে থাকতে হবে, নইলে নিচের কোনো মান বানানোর সময় null থাকতে পারে।
+    private val normCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val intentCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val digitComma = Regex("(?<=[0-9০-৯]),(?=[0-9০-৯])")
+    private val looseDot = Regex("(?<![0-9০-৯])\\.|\\.(?![0-9০-৯])")
+    private val punctuation = Regex("[।,?!\"'“”‘’:;()\\[\\]]")
+    private val invisible = Regex("[\\u200B-\\u200F\\uFEFF]")
+    private val symbols = Regex("[~`*_+=<>|{}]")
+    private val spaces = Regex("\\s+")
+    private val closeSuffixes by lazy { listOf("টা", "টি", "টার", "টায়", "টাকে").map { norm(it) } }
+    private val fillerRegexes by lazy {
+        listOf("দয়া করে", "দয়া করে", "প্লিজ", "please", "হুম", "হুমম",
+            "আরে", "একটু", "তুমি", "এখন", "ওই", "এই", "বস", "কথা", "আমাকে", "আচ্ছা")
+            .map { Regex("(^| )" + Regex.escape(norm(it)) + "(?= |$)") }
+    }
+    private const val CACHE_TEXT = 120
+    private const val CACHE_SIZE = 4000
+
+    private fun remember(cache: java.util.concurrent.ConcurrentHashMap<String, String>, key: String, value: String) {
+        if (key.length > CACHE_TEXT) return
+        if (cache.size >= CACHE_SIZE) cache.clear()
+        cache[key] = value
+    }
+
     const val CAPTION_CHIP = "ক্যাপশন ও হ্যাশট্যাগ"
     const val CAPTION_PROMPT = "এই ছবি দেখে Facebook/Instagram-এর জন্য ৩টি আকর্ষণীয় বাংলা ও ২টি ইংরেজি ক্যাপশন লেখো, প্রতিটির সাথে মানানসই হ্যাশট্যাগ দাও।"
     const val CAPTION_OFFLINE = "ছবি দেখে ক্যাপশন লিখতে ইন্টারনেট আর সেটিংসে API key লাগবে।"
@@ -163,14 +188,17 @@ object BanglaBrain {
 
     /** য়/ড়/ঢ় দুইভাবে লেখা যায়, তাই সবকিছু NFC করে মেলানো হয় */
     fun norm(input: String): String {
+        normCache[input]?.let { return it }
         var s = Normalizer.normalize(input, Normalizer.Form.NFC).lowercase(Locale.ROOT)
         s = s.replace("\u200C", "").replace("\u200D", "")
-        s = s.replace(Regex("(?<=[0-9০-৯]),(?=[0-9০-৯])"), "")
-        s = s.replace(Regex("(?<![0-9০-৯])\\.|\\.(?![0-9০-৯])"), " ")
-        s = s.replace(Regex("[।,?!\"'“”‘’:;()\\[\\]]"), " ")
-        s = s.replace(Regex("[\\u200B-\\u200F\\uFEFF]"), "")
-        s = s.replace(Regex("[~`*_+=<>|{}]"), " ")
-        return s.replace(Regex("\\s+"), " ").trim()
+        s = s.replace(digitComma, "")
+        s = s.replace(looseDot, " ")
+        s = s.replace(punctuation, " ")
+        s = s.replace(invisible, "")
+        s = s.replace(symbols, " ")
+        val out = s.replace(spaces, " ").trim()
+        remember(normCache, input, out)
+        return out
     }
 
     /**
@@ -178,13 +206,14 @@ object BanglaBrain {
      * মূল input অপরিবর্তিত থাকে—নাম বা মেসেজের body পার্স করতে এটি ব্যবহার করা যাবে না।
      */
     fun intentText(input: String): String {
+        intentCache[input]?.let { return it }
         var value = norm(input)
-        val fillers = listOf("দয়া করে", "দয়া করে", "প্লিজ", "please", "হুম", "হুমম",
-            "আরে", "একটু", "তুমি", "এখন", "ওই", "এই", "বস", "কথা", "আমাকে", "আচ্ছা")
-        fillers.forEach { word ->
-            value = Regex("(^| )" + Regex.escape(norm(word)) + "(?= |$)").replace(value) { it.groupValues[1] }
+        fillerRegexes.forEach { filler ->
+            value = filler.replace(value) { it.groupValues[1] }
         }
-        return value.replace(Regex("\\s+"), " ").trim()
+        val out = value.replace(spaces, " ").trim()
+        remember(intentCache, input, out)
+        return out
     }
 
     /** regex-এর চিহ্ন অক্ষত রেখে শুধু বাংলা অক্ষর NFC করা হয় */
@@ -220,7 +249,7 @@ object BanglaBrain {
 
     private fun closeWord(wanted: String, spoken: String): Boolean {
         if (wanted == spoken) return true
-        if (listOf("টা", "টি", "টার", "টায়", "টাকে").any { spoken == wanted + norm(it) }) return true
+        if (closeSuffixes.any { spoken == wanted + it }) return true
         if (wanted.length < 6 || kotlin.math.abs(wanted.length - spoken.length) > 2) return false
         if (wanted.first() != spoken.firstOrNull() || wanted.last() != spoken.lastOrNull()) return false
         return phraseEditDistance(wanted, spoken) <= if (wanted.length >= 9) 2 else 1
@@ -3769,9 +3798,11 @@ x.clearRect(0,0,300,300);x.fillStyle='red';x.fillRect(f[0]*20,f[1]*20,19,19);x.f
 }
 
 object CompanionStyle {
+    private val endMarks = Regex("[?!।,.]")
+
     private fun n(s: String): String =
         java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFC)
-            .replace(Regex("[?!।,.]"), "").trim()
+            .replace(endMarks, "").trim()
 
     fun prompt(persona: Persona, gender: Gender): String {
         if (persona == Persona.PRO) return ""
@@ -3800,11 +3831,11 @@ object CompanionStyle {
         val male = gender == Gender.MALE
         val ask = when (mood) {
             Emotion.SAD ->
-                if (male) listOf("আরেকটু খুলে বলবি?", "এখন কেমন লাগতেছে রে?")
-                else listOf("আরেকটু বলবে আমাকে?", "এখন কেমন লাগছে তোমার?")
+                if (male) listOf("আরেকটু খুলে বলবি?", "এখন কেমন লাগতেছে রে?", "কোনটা সবচেয়ে বেশি খোঁচাইতেছে?")
+                else listOf("আরেকটু বলবে আমাকে?", "এখন কেমন লাগছে তোমার?", "আমি কি শুধু শুনবো, নাকি একসাথে কিছু ভাববো?")
             Emotion.HAPPY ->
-                if (male) listOf("তারপর কী হইল?", "কারে কারে জানাইলি?")
-                else listOf("তারপর কী হলো বলো না?", "আর কাকে জানিয়েছো?")
+                if (male) listOf("তারপর কী হইল?", "কারে কারে জানাইলি?", "সেলিব্রেট করবি কেমনে?")
+                else listOf("তারপর কী হলো বলো না?", "আর কাকে জানিয়েছো?", "কীভাবে উদযাপন করবে, শুনি?")
             Emotion.PLAYFUL ->
                 if (male) listOf("কোনটা আগে করবি?", "রাজি আছস?")
                 else listOf("কোনটা আগে করবে?", "রাজি তো?")
@@ -3907,6 +3938,10 @@ object CompanionStyle {
                     listOf("তাইলে শোন: আজকের চ্যালেঞ্জ, এমন কাউরে নক দে যারে অনেকদিন দেস নাই। কারে দিবি?"),
                     listOf("তাহলে শোনো: আজ এমন কাউকে একটা মেসেজ দাও যার খোঁজ অনেকদিন নাওনি। কাকে দেবে?")
                 )
+            isOneOf("হুম", "হুমম", "আচ্ছা") && sad -> say(
+                listOf("আছি দোস্ত। চুপ কইরা থাকতে মন চাইলেও সমস্যা নাই।", "হুম। যখন মন চায় ক, তাড়া নাই।"),
+                listOf("আমি আছি। চুপ করে থাকতে ইচ্ছে হলেও ঠিক আছে।", "হুম, বুঝতে পারছি। যখন ইচ্ছে হয় বলো।")
+            )
             sad && isOneOf("এখন ভালো লাগছে", "একটু ভালো লাগছে", "এখন ভালো", "ভালো লাগছে এখন") -> say(
                 listOf("এইটাই শুনতে চাইছিলাম দোস্ত। আবার খারাপ লাগলে ডাক দিস।"),
                 listOf("শুনে স্বস্তি পেলাম। আবার খারাপ লাগলে আমাকে বলবে, কেমন?")
@@ -4074,6 +4109,22 @@ object CompanionStyle {
             isOneOf("কী করবো বুঝতে পারছি না", "কি করব বুঝতে পারছি না", "কী করব বুঝতে পারছি না", "বুঝতে পারছি না কী করবো") -> say(
                 listOf("কনফিউশন? স্বাভাবিক। অপশন কী কী আছে, একটা একটা কইরা ক।", "প্যাঁচ লাগছে? আমারে পুরা কাহিনিটা ক, একসাথে ছাড়াই।"),
                 listOf("ঠিক আছে, তাড়াহুড়ো নেই। কোন কোন পথ সামনে আছে, বলো তো?", "একসাথে ভাবি। আগে বলো, ব্যাপারটা কী নিয়ে?")
+            )
+            isOneOf("ইন্টারভিউ আছে", "কাল ইন্টারভিউ", "নার্ভাস লাগছে") -> say(
+                listOf("নার্ভাস হওয়া নরমাল দোস্ত। নিজের পরিচয়টা একবার আমারে শুনাবি?", "চিল! ভালো ঘুম, ইস্তিরি করা শার্ট, বাকিটা তুই পারবি। কয়টায় রে?"),
+                listOf("একটু নার্ভাস লাগা স্বাভাবিক। আমার সামনে একবার নিজের পরিচয় দিয়ে অভ্যাস করবে?", "ধীরে একটা শ্বাস নাও। তুমি তৈরি হচ্ছো, এটাই বড় কথা। কখন ইন্টারভিউ?")
+            )
+            isOneOf("ঝগড়া হয়েছে", "ঝগড়া হইছে", "বন্ধুর সাথে ঝগড়া হয়েছে") -> say(
+                listOf("উফ, ঝামেলা? আগে মাথা ঠান্ডা কর, তারপর ক কী হইছিল।", "কার লগে লাগলো রে? দুই দিকটাই শুনি।"),
+                listOf("ইশ, মনটা নিশ্চয়ই ভার। কী নিয়ে হলো, বলবে?", "আগে একটু শান্ত হও। তারপর চাইলে দুজনের দিকটাই ভেবে দেখি।")
+            )
+            isOneOf("জন্মদিন", "আজ আমার জন্মদিন") -> say(
+                listOf("আরে শুভ জন্মদিন দোস্ত! কেক কই আমার?", "হ্যাপি বার্থডে বস! আজকে তোর দিন, প্ল্যান কী?"),
+                listOf("শুভ জন্মদিন! আজকের দিনটা অনেক হাসিতে ভরে থাকুক। কীভাবে কাটাবে?", "ওয়াও, হ্যাপি বার্থডে! বাড়িতে কী রান্না হচ্ছে, শুনি?")
+            )
+            isOneOf("বেতন পেয়েছি", "বেতন পাইছি", "স্যালারি পেয়েছি") -> say(
+                listOf("ওরে বড়লোক! ট্রিট পরে, আগে একটু জমাইস।", "জোস! খরচের হিসাবটা লিখে রাখবি?"),
+                listOf("বাহ, মাসের পরিশ্রমের ফল! একটু জমিয়ে রেখো, কেমন?", "দারুণ! নিজের জন্যও ছোট কিছু কিনবে নাকি?")
             )
             else -> null
         }

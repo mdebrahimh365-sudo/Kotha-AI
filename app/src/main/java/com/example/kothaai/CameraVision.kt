@@ -52,6 +52,15 @@ object CameraVision {
         private set
     var scanMode by mutableStateOf("GENERAL")
 
+    /** ক্যামেরা চালু না হওয়ার কারণ (স্ক্রিন এটা বলে শোনায়); খালি = সমস্যা নেই */
+    var problem by mutableStateOf("")
+        private set
+
+    private var builder: CaptureRequest.Builder? = null
+    private var surface: Surface? = null
+    private var traits: CameraCharacteristics? = null
+    private var busyRetries = 0
+
     private var appContext: Context? = null
     private var view: TextureView? = null
     private var device: CameraDevice? = null
@@ -96,63 +105,153 @@ object CameraVision {
         appContext = context.applicationContext
         front = useFront
         note = "ক্যামেরা চালু হচ্ছে…"
+        problem = ""
+        busyRetries = 0
         running = true
         if (view?.isAvailable == true) openCamera()
     }
 
     fun stop() {
         running = false
-        if (flashEnabled) {
-            appContext?.let { PhoneTools.setTorch(it, false) }
-            flashEnabled = false
-        }
+        flashEnabled = false
         note = ""
+        problem = ""
         closeCamera()
     }
 
     fun chooseScanMode(mode: String) { scanMode = mode.takeIf { it in listOf("GENERAL", "TEXT", "OBJECT") } ?: "GENERAL" }
 
+    /** অনুমতি না পাওয়ার মতো বাইরের সমস্যা স্ক্রিনে দেখানো আর বলার জন্য */
+    fun reportProblem(text: String) {
+        note = text
+        problem = text
+    }
+
+    /** প্রিভিউ চলার সময় টর্চ সেশনের ভেতর থেকেই জ্বালাতে হয়; setTorchMode তখন কাজ করে না */
     fun toggleFlash(context: Context): Boolean {
         val next = !flashEnabled
-        val result = PhoneTools.setTorch(context, next)
-        if (result != null) { note = result; return false }
-        flashEnabled = next
-        return true
+        val b = builder
+        val s = session
+        if (b == null || s == null) {
+            note = "ক্যামেরা চালু হলে ফ্ল্যাশ জ্বালানো যাবে।"
+            return false
+        }
+        if (traits?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) != true) {
+            note = "এই ক্যামেরায় ফ্ল্যাশ নেই।"
+            return false
+        }
+        return try {
+            b.set(CaptureRequest.FLASH_MODE, if (next) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+            s.setRepeatingRequest(b.build(), null, bg)
+            flashEnabled = next
+            true
+        } catch (e: Exception) {
+            note = "ফ্ল্যাশ চালানো গেল না।"
+            false
+        }
+    }
+
+    private fun continuousFocusMode(): Int {
+        val modes = traits?.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+        return when {
+            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in modes -> CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            CaptureRequest.CONTROL_AF_MODE_AUTO in modes -> CaptureRequest.CONTROL_AF_MODE_AUTO
+            else -> CaptureRequest.CONTROL_AF_MODE_OFF
+        }
+    }
+
+    private val restoreFocus = Runnable {
+        val b = builder ?: return@Runnable
+        val s = session ?: return@Runnable
+        try {
+            b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+            b.set(CaptureRequest.CONTROL_AF_MODE, continuousFocusMode())
+            s.setRepeatingRequest(b.build(), null, bg)
+        } catch (e: Exception) {
+        }
     }
 
     /** স্ক্রিনে ট্যাপের স্থান অনুযায়ী অটোফোকাস/এক্সপোজার মিটারিং। */
     fun focusAt(x: Float, y: Float, width: Int, height: Int) {
-        val cam = device ?: return
-        val active = appContext?.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
-        val id = active.cameraIdList.firstOrNull { candidate -> try { active.getCameraCharacteristics(candidate).get(CameraCharacteristics.LENS_FACING) == if (front) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK } catch (_: Exception) { false } } ?: return
-        val rect = try { active.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) } catch (_: Exception) { null } ?: return
-        val nx = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
-        val ny = (y / height.coerceAtLeast(1)).coerceIn(0f, 1f)
-        val cx = (rect.left + nx * rect.width()).toInt().coerceIn(rect.left + 50, rect.right - 50)
-        val cy = (rect.top + ny * rect.height()).toInt().coerceIn(rect.top + 50, rect.bottom - 50)
-        val area = Rect(cx - 50, cy - 50, cx + 50, cy + 50)
+        val b = builder ?: return
+        val s = session ?: return
+        val ch = traits ?: return
+        val rect = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+        val maxAf = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+        val maxAe = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
+        val vx = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val vy = (y / height.coerceAtLeast(1)).coerceIn(0f, 1f)
+        // পর্দার স্থানকে সেন্সরের ঘোরানো স্থানে আনা (পোর্ট্রেট ধরে)
+        val (nx, ny) = when (sensorOrientation) {
+            90 -> vy to (if (front) vx else 1f - vx)
+            270 -> (1f - vy) to (if (front) 1f - vx else vx)
+            180 -> (1f - vx) to (1f - vy)
+            else -> vx to vy
+        }
+        val half = (minOf(rect.width(), rect.height()) / 12).coerceAtLeast(50)
+        val cx = (rect.left + nx * rect.width()).toInt().coerceIn(rect.left + half, rect.right - half)
+        val cy = (rect.top + ny * rect.height()).toInt().coerceIn(rect.top + half, rect.bottom - half)
+        val area = arrayOf(MeteringRectangle(Rect(cx - half, cy - half, cx + half, cy + half), MeteringRectangle.METERING_WEIGHT_MAX))
         try {
-            val builder = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
-            session?.let { activeSession ->
-                val surface = view?.surfaceTexture?.let { Surface(it) } ?: return
-                builder.addTarget(surface)
-                builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
-                builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(MeteringRectangle(area, MeteringRectangle.METERING_WEIGHT_MAX)))
-                builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(MeteringRectangle(area, MeteringRectangle.METERING_WEIGHT_MAX)))
-                builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
-                activeSession.capture(builder.build(), null, bg)
+            bg?.removeCallbacks(restoreFocus)
+            if (maxAe > 0) b.set(CaptureRequest.CONTROL_AE_REGIONS, area)
+            if (maxAf > 0) {
+                b.set(CaptureRequest.CONTROL_AF_REGIONS, area)
+                b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+                s.capture(b.build(), null, bg)
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
             }
+            s.setRepeatingRequest(b.build(), null, bg)
+            if (maxAf > 0) bg?.postDelayed(restoreFocus, 3500L)
         } catch (_: Exception) { note = "ফোকাস সেট করা যায়নি" }
     }
 
     /** সামনে/পিছনের ক্যামেরা বদল */
     fun switchLens() {
         front = !front
+        flashEnabled = false
         if (running) {
             closeCamera()
+            busyRetries = 0
             note = if (front) "সামনের ক্যামেরা চালু হচ্ছে…" else "পিছনের ক্যামেরা চালু হচ্ছে…"
             if (view?.isAvailable == true) openCamera()
         }
+    }
+
+    /** ক্যামেরা ব্যস্ত হলে সাথে সাথে হার না মেনে দু'বার আবার চেষ্টা */
+    private fun retryBusy(gen: Int) {
+        main.post {
+            if (gen != generation || !running) return@post
+            if (busyRetries >= 2) {
+                fail("ক্যামেরা অন্য অ্যাপ ব্যবহার করছে। সেটা বন্ধ করে আবার চেষ্টা করো।")
+                return@post
+            }
+            busyRetries++
+            note = "ক্যামেরা ব্যস্ত, আবার চেষ্টা করছি…"
+            closeCamera()
+            val waiting = generation
+            main.postDelayed({
+                if (waiting == generation && running && device == null && view?.isAvailable == true) openCamera()
+            }, 700L * busyRetries)
+        }
+    }
+
+    /** ছবিটা খুব অন্ধকার কি না (ছোট নমুনা দেখে) */
+    fun isTooDark(): Boolean = try {
+        val bmp = view?.getBitmap(24, 24)
+        if (bmp == null) false else {
+            var sum = 0L
+            for (x in 0 until bmp.width) for (y in 0 until bmp.height) {
+                val c = bmp.getPixel(x, y)
+                sum += (android.graphics.Color.red(c) * 3 + android.graphics.Color.green(c) * 6 + android.graphics.Color.blue(c)) / 10
+            }
+            val average = sum / (bmp.width * bmp.height)
+            bmp.recycle()
+            average < 35
+        }
+    } catch (e: Exception) {
+        false
     }
 
     private fun closeCamera() {
@@ -161,6 +260,10 @@ object CameraVision {
         try { device?.close() } catch (e: Exception) { }
         session = null
         device = null
+        builder = null
+        try { surface?.release() } catch (e: Exception) { }
+        surface = null
+        bg?.removeCallbacks(restoreFocus)
         thread?.quitSafely()
         thread = null
         bg = null
@@ -169,6 +272,8 @@ object CameraVision {
     private fun fail(text: String) {
         main.post {
             note = text
+            problem = text
+            flashEnabled = false
             running = false
             closeCamera()
         }
@@ -202,6 +307,7 @@ object CameraVision {
                 }
             }
             val ch = cm.getCameraCharacteristics(id)
+            traits = ch
             sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             val sizes = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 ?.getOutputSizes(SurfaceTexture::class.java).orEmpty()
@@ -232,13 +338,20 @@ object CameraVision {
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    if (gen == generation) fail("ক্যামেরা চালু করা গেল না (কোড $error)।")
+                    if (gen != generation) return
+                    when (error) {
+                        CameraDevice.StateCallback.ERROR_CAMERA_IN_USE,
+                        CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE -> retryBusy(gen)
+                        CameraDevice.StateCallback.ERROR_CAMERA_DISABLED -> fail("ফোনের সেটিংসে ক্যামেরা বন্ধ করে রাখা আছে।")
+                        else -> fail("ক্যামেরা চালু করা গেল না। ফোনটা একবার রিস্টার্ট করে দেখো।")
+                    }
                 }
             }, handler)
         } catch (e: SecurityException) {
             fail("ক্যামেরার অনুমতি দাও।")
         } catch (e: CameraAccessException) {
-            fail("ক্যামেরায় ঢুকতে পারলাম না, হয়তো অন্য অ্যাপ ব্যবহার করছে।")
+            if (e.reason == CameraAccessException.CAMERA_IN_USE || e.reason == CameraAccessException.MAX_CAMERAS_IN_USE) retryBusy(gen)
+            else fail("ক্যামেরায় ঢুকতে পারলাম না, হয়তো অন্য অ্যাপ ব্যবহার করছে।")
         } catch (e: Exception) {
             fail("ক্যামেরা চালু করতে সমস্যা হলো।")
         }
@@ -248,19 +361,29 @@ object CameraVision {
         try {
             val st = tv.surfaceTexture ?: return fail("প্রিভিউ-সারফেস তৈরি হয়নি।")
             st.setDefaultBufferSize(previewSize.width, previewSize.height)
-            val surface = Surface(st)
-            val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                addTarget(surface)
-                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            val target = Surface(st)
+            surface = target
+            // কম আলোতে শাটার বেশি সময় খোলা রাখতে সবচেয়ে কম নিচের সীমার FPS রেঞ্জ
+            val fps = traits?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.filter { it.upper in 24..30 }
+                ?.minByOrNull { it.lower }
+            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(target)
+                set(CaptureRequest.CONTROL_AF_MODE, continuousFocusMode())
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                if (fps != null) set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
             }
             @Suppress("DEPRECATION")
-            camera.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+            camera.createCaptureSession(listOf(target), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
                     if (gen != generation) { s.close(); return }
                     session = s
                     try {
-                        s.setRepeatingRequest(builder.build(), null, handler)
+                        s.setRepeatingRequest(request.build(), null, handler)
+                        builder = request
+                        busyRetries = 0
                         main.post {
+                            problem = ""
                             note = if (front) "সামনের ক্যামেরা চলছে" else "পিছনের ক্যামেরা চলছে"
                             configureTransform(tv.width, tv.height)
                         }

@@ -63,8 +63,7 @@ class CameraActivity : ComponentActivity() {
         if (ok) {
             CameraVision.start(this, wantFront)
         } else {
-            Toast.makeText(this, "ক্যামেরা চালাতে অনুমতি দিতে হবে", Toast.LENGTH_LONG).show()
-            finish()
+            CameraVision.reportProblem("ক্যামেরার অনুমতি পাইনি। নিচের বোতাম চেপে সেটিংস থেকে ক্যামেরা অনুমতি দাও।")
         }
     }
 
@@ -87,6 +86,8 @@ class CameraActivity : ComponentActivity() {
         } else if (!askedPermission) {
             askedPermission = true
             permissionLauncher.launch(Manifest.permission.CAMERA)
+        } else {
+            CameraVision.reportProblem("ক্যামেরার অনুমতি পাইনি। নিচের বোতাম চেপে সেটিংস থেকে ক্যামেরা অনুমতি দাও।")
         }
     }
 
@@ -133,8 +134,18 @@ private fun CameraScreen(autoQuestion: String?, onClose: () -> Unit) {
 
     fun grab(): String? {
         val frame = CameraVision.frameBase64()
-        if (frame == null) Toast.makeText(context, "প্রিভিউ এখনো তৈরি হয়নি, একটু অপেক্ষা করো", Toast.LENGTH_SHORT).show()
+        if (frame == null) {
+            Toast.makeText(context, "প্রিভিউ এখনো তৈরি হয়নি, একটু অপেক্ষা করো", Toast.LENGTH_SHORT).show()
+        } else if (CameraVision.isTooDark()) {
+            voice.speak(Reply("আলো খুব কম। ফ্ল্যাশ জ্বালালে আরও পরিষ্কার দেখতে পাবো।"))
+        }
         return frame
+    }
+
+    // সমস্যা হলে মুখেও বলে দেওয়া, যাতে পর্দা না দেখেও বোঝা যায়
+    LaunchedEffect(CameraVision.problem) {
+        val text = CameraVision.problem
+        if (text.isNotBlank()) voice.speak(Reply(text, Emotion.SAD))
     }
 
     // ভয়েসে "এটা কী দেখে বলো" বললে প্রিভিউ তৈরি হওয়ার পর একবার নিজে থেকে বিশ্লেষণ
@@ -200,6 +211,25 @@ private fun CameraScreen(autoQuestion: String?, onClose: () -> Unit) {
         }
 
         if (CameraVision.note.isNotBlank()) Text(CameraVision.note, color = Color(0xFFBBBBBB), fontSize = 12.sp)
+        if (CameraVision.problem.isNotBlank()) {
+            Button(
+                onClick = {
+                    if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        CameraVision.start(context, CameraVision.front)
+                    } else {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("🔁 আবার চেষ্টা করো") }
+        }
 
         if (result.isNotBlank() || busy) {
             Box(
@@ -231,6 +261,7 @@ private fun CameraScreen(autoQuestion: String?, onClose: () -> Unit) {
                     if (busy) return@Button
                     val frame = grab() ?: return@Button
                     busy = true
+                    voice.stop()
                     commands.scan(frame, { r -> finish(r) }, CameraVision.scanMode)
                 },
                 modifier = Modifier.weight(1f)
