@@ -4194,6 +4194,13 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
         }
     }
 
+    // যে গেমের পাশের বোতাম চাপা হলো, সেই গেমটাই আপগ্রেড হয়
+    fun upgrade(code: String, request: String) {
+        if (session.busy) return
+        session.lastHtml = code
+        send(request)
+    }
+
     GeminiChat(
         pal = pal,
         title = "🎮 গেম স্টুডিও",
@@ -4208,6 +4215,11 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
             "Hill Climb" to "Hill Climb গেম বানাও: পাহাড়ি রাস্তা, গ্যাস-ব্রেক, ফুয়েল আর ফ্লিপ বোনাসসহ",
             "Shooting (Battle)" to "Shooting Battle গেম বানাও: জয়স্টিক, ফায়ার, রিলোড, সেফ জোন, শত্রু আর লুটসহ",
             "কালারিং গেম" to "কালারিং গেম বানাও: গাড়ি, ঘর, ফুল আর প্রাণীর ছবি, রং প্যালেট, ব্রাশ, ফিল আর আনডুসহ",
+            "Free Fire স্টাইল 3D" to "Free Fire স্টাইল 3D ব্যাটল গেম বানাও: জয়স্টিক, এইম, ফায়ার, রিলোড, ক্রাউচ, সেফ জোন, ঘর, গাছ, ক্রেট আর চলন্ত শত্রুসহ",
+            "রাতের ভেজা রাস্তা (বাইক/গাড়ি)" to "রাতের ভেজা রাস্তায় 3D বাইক ও গাড়ি চালানোর গেম বানাও: পানি জমা রাস্তা, হেডলাইট, স্ট্রিট ল্যাম্প, বডি লিন আর টায়ারের দাগসহ",
+            "রিকশা গেম (3D)" to "3D রিকশা গেম বানাও: প্যাডেল, ব্রেক, যাত্রী, ভাড়া, বাংলা সাইনবোর্ড আর ঢাকার গলিসহ",
+            "ভূতের গেম (টর্চ)" to "ভূতের গেম বানাও: অন্ধকার রাত, টর্চের আলো, পলেস্তারা খসা পুরনো বাড়ি, ধুলো আর ভয়ের শব্দসহ",
+            "নৌকার গেম (ঢেউ)" to "নৌকার গেম বানাও: নদীর ঢেউ, পানিতে আকাশের প্রতিফলন, ফেনা, কাঠের নৌকা আর কুয়াশাসহ",
             "3D City Drive" to "3D সিটি ড্রাইভ গেম বানাও: সত্যিকারের 3D শহর, বিল্ডিং, গাছ, ট্রাফিক আর কয়েনসহ",
             "ক্রিকেট" to "ক্রিকেট গেম বানাও: ব্যাটিং, বোলার, রান, ওভার, উইকেট আর স্টেডিয়ামসহ",
             "লুডু" to "লুডু গেম বানাও: ছক্কা, চার রঙের গুটি আর কম্পিউটার প্রতিপক্ষসহ",
@@ -4242,6 +4254,17 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
             Text(msg.text, fontSize = 15.sp)
             msg.html?.let { code ->
                 PlayGameButton(code)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChatChip("✨ রিয়েলিস্টিক করো") {
+                        upgrade(code, "Make it realistic: Pick the best 8–12 realism prompts (lighting, wet ground, particles, sound FX, camera) and upgrade this exact game without breaking controls or score.")
+                    }
+                    ChatChip("⚡ ফাস্ট করো (FPS)") {
+                        upgrade(code, "The game is slow. Apply prompt 99: cap pixel ratio at 1.5, reuse meshes/buffers, simplify far objects, and keep it smooth on Android WebView.")
+                    }
+                    ChatChip("🔊 সাউন্ড ও পার্টিকেল") {
+                        upgrade(code, "Upgrade Web Audio API sound effects and particle effects (dust, sparks, smoke, muzzle flash, screen shake) in this game.")
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChatChip("📋 কোড কপি") { copyText(context, code) }
                     ChatChip("💾 সেভ গেম") { saving = code }

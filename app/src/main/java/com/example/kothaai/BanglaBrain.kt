@@ -3551,6 +3551,29 @@ object HtmlApps {
         return listOf("3d", "থ্রিডি", "থ্রি ডি", "৩ডি", "৩ডি").any { n(it) in t }
     }
 
+    // ---------------- "Make it realistic": AI গেম নির্দেশের বাস্তবতার অংশ ----------------
+    const val REALISM_GUIDE =
+        "REALISM ENGINE (Make it realistic). For every new game, and whenever asked to make a game realistic, work through these 5 steps silently and output only the HTML. " +
+            "STEP 1 LOOK: find what looks flat, blocky, empty or fake for this genre. " +
+            "STEP 2 PICK: choose the 8 to 15 rules below with the biggest effect, in this order: light first, then ground, materials, detail, camera. " +
+            "STEP 3 BUILD them procedurally in code, never with paid or external assets. " +
+            "LIGHT (rules 1-14): a directional main light, soft contact shadows, sky fill light so nothing is pure black, warm dawn or dusk sun, glowing windows and signs, light shafts, headlights and torch beams with soft falloff, flickering neon or fire, filmic (ACES) tone mapping. " +
+            "SKY AND AIR (15-24): horizon gradient sky, layered drifting clouds, distance haze matching the sky color, low fog in streets and valleys, rain streaks with splashes and wet surfaces, dust or pollen near lights, rising fading smoke and steam, wind sway on trees and wires, stars, moon and distant city glow at night. " +
+            "MATERIALS (25-44): procedural Canvas textures for color, roughness and bump feel, subtle color variation instead of flat fills, cracks, patches, rust, chipped paint, dirt near the base, wood grain, scratched metal, reflective smudged glass, slightly rounded edges, large noise to hide repeating tiles. " +
+            "GROUND AND WATER (45-54): cracked and patched asphalt with tire marks, wet puddles with blurred reflections, curbs, drains and worn lane lines, grass clumps, uneven terrain, layered waves with fresnel reflection and depth color, foam and wake behind moving objects. " +
+            "DETAIL AND LIFE (55-66): buildings that differ in height, windows and balconies, readable Bangla or English signs, wires, pipes, vents, water tanks, roadside clutter, trees with trunk, branches and leaf clusters (never one sphere), slight random rotation and tilt, far parallax layers. " +
+            "PEOPLE AND ANIMALS (67-76): jointed characters with natural proportions, walk and idle animation, and small individual differences. " +
+            "MOTION AND PHYSICS (77-86): weight and inertia, gradual acceleration and braking, suspension, body roll and lean in turns, wheels spinning at true ground speed, debris, dust and short screen shake on hits, bounce and roll, trailing dust or spray, a fixed 1/60 s physics step with the frame time clamped. " +
+            "SOUND (84-85): synthesize with Web Audio only what the game needs: engine hum that follows speed, rain hiss, footsteps, gunfire, explosions, coin chimes, jump and slide, city or wind ambience, quieter with distance. " +
+            "CAMERA AND MOOD (87-94): a natural 35-50mm lens feel, smooth delayed follow, subtle handheld sway, gentle bloom on bright lights only, subtle vignette and film grain, cool shadows with warm lights. " +
+            "STEP 4 OPTIMIZE (99): set the pixel ratio to Math.min(window.devicePixelRatio || 1, 1.5), reuse geometry, buffers, objects and pre-rendered textures, simplify or skip far objects, and hold 30-60 fps in an Android WebView. Drop an effect before dropping the frame rate. " +
+            "STEP 5 CHECK: controls, score, high score, pause, restart and win or loss still work. Realism never changes the rules of the game or hides what the player must see. " +
+            "GENRE PRESETS. Bike, car or rickshaw, especially a wet night road: puddles, headlights, body lean, cracked road, tyre marks, street lamps. " +
+            "Free Fire style battle royale or shooter: true 3D, virtual joystick with aim, fire, reload and crouch, shrinking safe zone, buildings, trees and crates as cover, muzzle flash, tracers, smoke, explosions, hit debris, screen shake, health and armor HUD, moving enemy AI. " +
+            "Ghost or horror: dark night, uneven torch beam, light shafts, peeling plaster, dust motes. " +
+            "Boat or water: waves, sky reflected in the water, wake and foam, wood grain, haze. " +
+            "Board, card, puzzle and creative games: use materials, soft light and polish, and skip weather and camera shake. "
+
     // ---------------- অনলাইনে AI-কে দেওয়া 3D নির্দেশ ----------------
     private val THREE_D_GUIDE =
         "THIS MUST BE A TRUE 3D GAME: real (x, y, z) world coordinates and a perspective camera that follows, orbits or looks around. A flat 2D or fake road-strip picture is not acceptable. " +
@@ -3718,7 +3741,7 @@ function end(title){if(over)return;over=true;overAt=Date.now();held={};engine(0)
 function reset(){if(started&&!over)record();try{hi=+localStorage.getItem(G.key)||0}catch(e){hi=0}startHi=hi;score=0;coins=0;parts=[];pops=[];shake=0;flash=0;T=0;last=0;over=false;paused=false;started=true;won=false;held={};E('bp').textContent='⏸';hide();G.init();hud()}
 function pause(){if(over||paused)return;paused=true;held={};engine(0);E('bp').textContent='▶';show('বিরতি','খেলা থেমে আছে','চালিয়ে যাও',true)}
 function resume(){paused=false;last=0;E('bp').textContent='⏸';hide()}
-function fit(){var s=E('stage');lw=s.clientWidth;lh=s.clientHeight;if(!lw||!lh)return;DPR=Math.min(window.devicePixelRatio||1,2);K=Math.min(lw/360,lh/420);W=lw/K;H=lh/K;cv.width=Math.round(lw*DPR);cv.height=Math.round(lh*DPR);if(G.size)G.size()}
+function fit(){var s=E('stage');lw=s.clientWidth;lh=s.clientHeight;if(!lw||!lh)return;DPR=Math.min(window.devicePixelRatio||1,1.5);K=Math.min(lw/360,lh/420);W=lw/K;H=lh/K;cv.width=Math.round(lw*DPR);cv.height=Math.round(lh*DPR);if(G.size)G.size()}
 function tap(b,f){b.addEventListener('pointerdown',function(e){e.preventDefault();audio();f()})}
 function pad(id,label,down){var b=document.createElement('button');b.textContent=label;E('pads').appendChild(b);
 b.addEventListener('pointerdown',function(e){e.preventDefault();audio();try{b.setPointerCapture(e.pointerId)}catch(z){}b.classList.add('on');held[id]=true;if(down&&!over&&!paused)down()});

@@ -2901,7 +2901,7 @@ internal object AiClient {
             "puzzle (match-3, brick breaker, sudoku, quiz, maze, flappy, rhythm); creative (coloring, drawing, dress-up, makeup, cooking). Anything else is welcome too. " +
             "First work out what makes that game what it is, then implement its real rules: legal moves, turns, dice, scoring, win, loss and draw, and a computer opponent where one is expected. " +
             "If the whole game is too large, make a smaller but fully playable version of the SAME game. " +
-            "Visible text in the game is Bangla. Fill a portrait phone screen without scrolling and use devicePixelRatio up to 2. " +
+            "Visible text in the game is Bangla. Fill a portrait phone screen without scrolling and set the pixel ratio to Math.min(window.devicePixelRatio || 1, 1.5). " +
             "OFFLINE ONLY: the game runs inside an Android WebView with the network blocked, so never use external images, CDNs, libraries, fonts or requests. Draw every texture, prop and character procedurally with Canvas, WebGL, CSS or inline SVG. " +
             "LOOK: rich, colorful and console-like, with a setting that suits this game (a stadium with crowd for cricket, a wooden board for carrom, a kitchen for cooking), gradients, soft shadows, depth and smooth animation. " +
             "Outdoor worlds get a sky gradient, clouds, mountains or skyline, textured ground or roads, buildings with lit windows and layered trees. " +
@@ -2910,9 +2910,10 @@ internal object AiClient {
             "AUDIO: Web Audio API only, unlocked on the first tap. " +
             "HUD: score and high score where they make sense, lives, health or turn indicator, Pause and Restart, never covering the play area; keep the high score in localStorage inside try/catch under a key unique to this game. Turn-based and creative games may leave out what does not apply. " +
             "FLOW: a start screen with one-line instructions, fair difficulty that rises, a clear result panel, automatic pause on visibilitychange, and a Restart that resets every variable without reloading or starting a second loop. " +
-            "TIMING: one requestAnimationFrame loop with delta time capped at 0.05s. Pre-render heavy static layers to stay smooth on a mid-range phone. " +
+            "TIMING: one requestAnimationFrame loop with delta time capped at 0.05s feeding a fixed physics step. Pre-render heavy static layers to stay smooth on a mid-range phone. " +
             "Before answering, check that every variable and function you use is defined, that no top-level variable is named like a window property (history, location, name, status), " +
-            "that the game can be started, won or lost and restarted, and that the file ends with </html>. A complete working game matters more than extra features."
+            "that the game can be started, won or lost and restarted, and that the file ends with </html>. A complete working game matters more than extra features. " +
+            HtmlApps.REALISM_GUIDE
 
     fun gameTask(request: String): String {
         val threeD = HtmlApps.threeDGuide(request)
