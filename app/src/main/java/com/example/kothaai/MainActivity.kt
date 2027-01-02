@@ -420,8 +420,10 @@ private fun KothaApp(pal: Pal, refresh: Int, onChanged: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var studioOpen by rememberSaveable { mutableStateOf(false) }
     var builderOpen by rememberSaveable { mutableStateOf(false) }
-    val studioChat = remember { ChatSession() }
-    val gameChat = remember { ChatSession() }
+    val studioChat = remember { ChatSession("AI").also { it.store = prefs } }
+    val gameChat = remember { ChatSession("GAME").also { it.store = prefs } }
+    studioChat.openOther = { if (!gameChat.busy) { gameChat.open(it); studioOpen = false; builderOpen = true } }
+    gameChat.openOther = { if (!studioChat.busy) { studioChat.open(it); builderOpen = false; studioOpen = true } }
     val chatScope = rememberCoroutineScope()
     LaunchedEffect(UiState.openStudio) {
         if (UiState.openStudio) {
@@ -3321,7 +3323,11 @@ private data class ChatMsg(
 )
 
 /** এক চ্যাটের অবস্থা; স্ক্রিন বন্ধ করে আবার খুললেও থাকে */
-private class ChatSession {
+private class ChatSession(val kind: String) {
+    var store: Prefs? = null
+    var openOther: (ChatThread) -> Unit = {}
+    var threadId = newId()
+        private set
     val messages = mutableStateListOf<ChatMsg>()
     var draft by mutableStateOf("")
     var mode by mutableStateOf("")
@@ -3349,6 +3355,7 @@ private class ChatSession {
         lastId += 1
         messages.add(ChatMsg(lastId, you, text, before, photo, video, look, html, spoken))
         if (video != null && !you) activeVideo = lastId
+        store?.saveChat(threadId, kind, messages.map { ChatLine(it.you, it.text, it.html, it.spoken) })
         // মেমোরি বাঁচাতে শুধু শেষ ৮টা ছবিওয়ালা মেসেজে ছবি থাকে
         val withPhoto = messages.indices.filter { messages[it].photo != null }
         withPhoto.dropLast(8).forEach { i ->
@@ -3356,7 +3363,21 @@ private class ChatSession {
         }
     }
 
+    // AI আর গেম চ্যাটের আইডি যেন কখনো এক না হয়
+    private fun newId() = System.currentTimeMillis() * 10 + (if (kind == "GAME") 1 else 0)
+
+    fun open(t: ChatThread) {
+        clear()
+        threadId = t.id
+        t.lines.forEach {
+            lastId += 1
+            messages.add(ChatMsg(lastId, it.you, it.text, html = it.html, spoken = it.spoken))
+        }
+        lastHtml = t.lines.lastOrNull { it.html != null }?.html
+    }
+
     fun clear() {
+        threadId = newId()
         messages.clear()
         draft = ""
         mode = ""
@@ -3385,6 +3406,64 @@ private fun RoundIcon(glyph: String, color: Color, enabled: Boolean = true, onCl
 }
 
 @Composable
+private fun HistoryDialog(store: Prefs, onPick: (ChatThread) -> Unit, onDeleted: (Long) -> Unit, onClose: () -> Unit) {
+    var chats by remember { mutableStateOf(store.chats()) }
+    var renaming by remember { mutableStateOf<ChatThread?>(null) }
+    var doomed by remember { mutableStateOf(0L) }
+    var name by remember { mutableStateOf("") }
+    val dates = remember { java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale("bn", "BD")) }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("🕒 চ্যাট হিস্ট্রি") },
+        text = {
+            if (chats.isEmpty()) Text("এখনো কোনো চ্যাট সেভ হয়নি।")
+            else LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(chats, key = { it.id }) { t ->
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { onPick(t) }
+                            .padding(12.dp)
+                    ) {
+                        Text(t.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2)
+                        Text("${if (t.kind == "GAME") "🎮 গেম" else "🎨 AI"} · ${dates.format(java.util.Date(t.time))}", fontSize = 12.sp, color = Color(0xFFC4C4D4))
+                        Row {
+                            TextButton(onClick = { name = t.title; renaming = t }) { Text("✏️ রিনেম") }
+                            TextButton(onClick = {
+                                if (doomed != t.id) doomed = t.id
+                                else {
+                                    store.deleteChat(t.id)
+                                    onDeleted(t.id)
+                                    chats = store.chats()
+                                }
+                            }) { Text(if (doomed == t.id) "নিশ্চিত মুছবো?" else "🗑 ডিলিট", color = Color(0xFFFF8A80)) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("বন্ধ") } }
+    )
+
+    renaming?.let { t ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("নতুন নাম") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.renameChat(t.id, name)
+                    chats = store.chats()
+                    renaming = null
+                }) { Text("সেভ") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("বাদ") } }
+        )
+    }
+}
+
+@Composable
 private fun ChatChip(label: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Text(
@@ -3392,9 +3471,9 @@ private fun ChatChip(label: String, onClick: () -> Unit) {
         Modifier
             .clip(shape)
             .background(ChatSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         fontSize = 13.sp,
         color = Color.White
     )
@@ -3423,6 +3502,7 @@ private fun GeminiChat(
         words?.firstOrNull()?.let { session.draft = it }
     }
     val list = rememberLazyListState()
+    var history by remember { mutableStateOf(false) }
     LaunchedEffect(session.messages.size, session.busy) {
         val count = session.messages.size + if (session.busy) 1 else 0
         if (count > 0) list.animateScrollToItem(count - 1)
@@ -3434,6 +3514,18 @@ private fun GeminiChat(
             background = ChatBg, onBackground = Color.White, surface = ChatSurface, onSurface = Color.White
         )
     ) {
+        val store = session.store
+        if (history && store != null) {
+            HistoryDialog(
+                store,
+                onPick = {
+                    history = false
+                    if (it.kind == session.kind) session.open(it) else session.openOther(it)
+                },
+                onDeleted = { if (it == session.threadId) session.clear() },
+                onClose = { history = false }
+            )
+        }
         // pointerInput: পেছনের ড্যাশবোর্ডে যেন চাপ না পড়ে
         Surface(
             color = ChatBg,
@@ -3444,6 +3536,7 @@ private fun GeminiChat(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onClose) { Text("✖ বন্ধ", color = Color.White) }
                     Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center)
+                    TextButton(onClick = { history = true }, enabled = !session.busy) { Text("🕒", fontSize = 18.sp) }
                     TextButton(onClick = { session.clear() }, enabled = !session.busy) { Text("＋ নতুন", color = pal.cyan) }
                 }
                 if (session.messages.isEmpty() && !session.busy) {
@@ -4263,6 +4356,9 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
                     }
                     ChatChip("🔊 সাউন্ড ও পার্টিকেল") {
                         upgrade(code, "Upgrade Web Audio API sound effects and particle effects (dust, sparks, smoke, muzzle flash, screen shake) in this game.")
+                    }
+                    ChatChip("🔥 লেভেল ও বস যোগ করো") {
+                        upgrade(code, "Add several levels with rising difficulty, collectible power-ups, and a boss or smarter opponent AI that fits this game, without breaking existing controls, score or restart.")
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

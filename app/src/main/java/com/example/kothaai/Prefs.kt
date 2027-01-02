@@ -107,7 +107,68 @@ private class SafePrefs(private val base: SharedPreferences) : SharedPreferences
         try { base.getString(key, defValue) } catch (e: ClassCastException) { raw(key) ?: defValue }
 }
 
+class ChatLine(val you: Boolean, val text: String, val html: String?, val spoken: Boolean)
+class ChatThread(val id: Long, val kind: String, val title: String, val time: Long, val lines: List<ChatLine>)
+
 class Prefs(context: Context) {
+
+    // চ্যাট হিস্ট্রি: প্রতিটা চ্যাট আলাদা JSON ফাইলে, সর্বোচ্চ ৩০টা
+    private val chatDir = java.io.File(context.applicationContext.filesDir, "chat_history")
+
+    private fun chatFile(id: Long) = java.io.File(chatDir, "${id}.json")
+
+    private fun chatFiles() = chatDir.listFiles()?.filter { it.name.endsWith(".json") }.orEmpty()
+
+    private fun readChat(file: java.io.File): ChatThread? = try {
+        val o = JSONObject(file.readText())
+        val a = o.getJSONArray("lines")
+        val lines = (0 until a.length()).map {
+            val l = a.getJSONObject(it)
+            ChatLine(l.getBoolean("you"), l.getString("text"), l.optString("html").ifEmpty { null }, l.optBoolean("spoken"))
+        }
+        ChatThread(o.getLong("id"), o.getString("kind"), o.getString("title"), o.getLong("time"), lines)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun writeChat(t: ChatThread) {
+        try {
+            chatDir.mkdirs()
+            val kept = t.lines.takeLast(100)
+            val latest = kept.indexOfLast { it.html != null }
+            val a = JSONArray()
+            kept.forEachIndexed { i, l ->
+                val o = JSONObject().put("you", l.you).put("text", l.text).put("spoken", l.spoken)
+                if (i == latest) o.put("html", l.html)
+                a.put(o)
+            }
+            val tmp = java.io.File(chatDir, "${t.id}.tmp")
+            tmp.writeText(JSONObject().put("id", t.id).put("kind", t.kind).put("title", t.title).put("time", t.time).put("lines", a).toString())
+            tmp.renameTo(chatFile(t.id))
+        } catch (e: Exception) {
+        }
+    }
+
+    fun saveChat(id: Long, kind: String, lines: List<ChatLine>) {
+        if (lines.none { it.you || it.html != null }) return
+        val title = readChat(chatFile(id))?.title
+            ?: lines.firstOrNull { it.you }?.text?.replace('\n', ' ')?.take(40)
+            ?: "নতুন গেম"
+        writeChat(ChatThread(id, kind, title, System.currentTimeMillis(), lines))
+        runCatching { chatFiles().sortedByDescending { it.lastModified() }.drop(30).forEach { it.delete() } }
+    }
+
+    fun chats(): List<ChatThread> = runCatching { chatFiles().mapNotNull { readChat(it) }.sortedByDescending { it.time } }.getOrDefault(emptyList())
+
+    fun renameChat(id: Long, title: String) {
+        val t = readChat(chatFile(id)) ?: return
+        if (title.isNotBlank()) writeChat(ChatThread(id, t.kind, title.trim().take(60), t.time, t.lines))
+    }
+
+    fun deleteChat(id: Long) {
+        runCatching { chatFile(id).delete() }
+    }
+
 
     private val gameStore: SharedPreferences =
         SafePrefs(context.applicationContext.getSharedPreferences("kotha_games", Context.MODE_PRIVATE))

@@ -18,6 +18,24 @@ import java.util.Locale
 /** বাংলা কণ্ঠে (ডিফল্ট মিষ্টি নারী কণ্ঠ; চাইলে ছেলে কণ্ঠ) কথা বলা আর বাংলা শোনা। সব ফাংশন main thread থেকে ডাকতে হবে। */
 class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
+    // কথা বলার সময় গান একটু নিচু হয়, বলা শেষে আগের মতো
+    private val audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var focus: android.media.AudioFocusRequest? = null
+
+    private fun duck() {
+        if (android.os.Build.VERSION.SDK_INT < 26 || focus != null) return
+        runCatching {
+            val request = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).build()
+            if (audio?.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = request
+        }
+    }
+
+    private fun unduck() {
+        if (android.os.Build.VERSION.SDK_INT < 26) return
+        focus?.let { runCatching { audio?.abandonAudioFocusRequest(it) } }
+        focus = null
+    }
+
     companion object {
         /** ফোনে ভয়েস চেনার সার্ভিসই নেই */
         const val ERR_UNAVAILABLE = -1
@@ -220,6 +238,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         main.post {
             if (id != null && id == currentId) {
                 UiState.isSpeaking = false
+                unduck()
                 if (UiState.orb == OrbState.SPEAKING) UiState.orb = OrbState.READY
             }
             val w = waiting.remove(id ?: return@post) ?: return@post
@@ -282,6 +301,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         if (failed || UiState.muted || (!force && !prefs.autoSpeak)) {
             UiState.orb = OrbState.READY
             UiState.isSpeaking = false
+            unduck()
             onDone?.let { main.post(it) }
             return
         }
@@ -295,6 +315,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         currentId = id
         UiState.orb = OrbState.SPEAKING
         UiState.isSpeaking = true
+        duck()
         UiState.isListening = false
         if (onDone != null) {
             // TTS কখনো সাড়া না দিলে লুপ যেন আটকে না যায়
@@ -418,6 +439,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         pending = null
         dropWaiting()
         UiState.isSpeaking = false
+        unduck()
         if (ready) runCatching { tts.stop() }
         if (UiState.orb == OrbState.SPEAKING) UiState.orb = OrbState.READY
     }
@@ -567,5 +589,6 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         dropWaiting()
         runCatching { tts.stop() }
         runCatching { tts.shutdown() }
+        unduck()
     }
 }

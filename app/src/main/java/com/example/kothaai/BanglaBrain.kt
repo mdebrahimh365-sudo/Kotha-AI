@@ -3578,7 +3578,12 @@ object HtmlApps {
             "Free Fire style battle royale or shooter: true 3D, virtual joystick with aim, fire, reload and crouch, shrinking safe zone, buildings, trees and crates as cover, muzzle flash, tracers, smoke, explosions, hit debris, screen shake, health and armor HUD, moving enemy AI. " +
             "Ghost or horror: dark night, uneven torch beam, light shafts, peeling plaster, dust motes. " +
             "Boat or water: waves, sky reflected in the water, wake and foam, wood grain, haze. " +
-            "Board, card, puzzle and creative games: use materials, soft light and polish, and skip weather and camera shake. "
+            "Board, card, puzzle and creative games: use materials, soft light and polish, and skip weather and camera shake. " +
+            "ARCHITECTURE FIRST: before writing code, silently design a state machine MENU, PLAYING, PAUSED, GAMEOVER or WIN (adapt it for turn-based games), a fixed-step update with clamped dt, collision layers, and object pools for bullets, particles and obstacles. " +
+            "Layout uses 100dvh with a 100vh fallback and touch-action: none, and fits a small portrait phone. " +
+            "When 3D is asked, use raw WebGL with lighting, fog and a perspective camera, or a depth-sorted 3D canvas projection. " +
+            "Big impacts get a short hit-stop, camera shake, particles and floating score or damage text; the sound engine adds a victory fanfare. " +
+            "Keep the code compact enough to finish the whole file. "
 
     // ---------------- অনলাইনে AI-কে দেওয়া 3D নির্দেশ ----------------
     private val THREE_D_GUIDE =
