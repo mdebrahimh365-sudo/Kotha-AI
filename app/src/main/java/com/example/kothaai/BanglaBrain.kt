@@ -3551,6 +3551,31 @@ object HtmlApps {
         return listOf("3d", "থ্রিডি", "থ্রি ডি", "৩ডি", "৩ডি").any { n(it) in t }
     }
 
+    // ---------------- অনলাইনে AI-কে দেওয়া 3D নির্দেশ ----------------
+    private val THREE_D_GUIDE =
+        "THIS MUST BE A TRUE 3D GAME: real (x, y, z) world coordinates and a perspective camera that follows, orbits or looks around. A flat 2D or fake road-strip picture is not acceptable. " +
+            "Choose one renderer. (A) Raw WebGL with getContext(webgl): small vertex and fragment shaders, per-vertex normals and colors, one directional light plus ambient, distance fog, depth test, your own perspective and lookAt matrices, static scenery packed into a few large buffers. " +
+            "(B) A 3D projection engine on Canvas 2D: camera yaw, pitch and follow, near-plane clipping, backface culling, painter depth sorting of polygons, per-face lighting, fog and a perspective horizon. " +
+            "Use no three.js or any other library and no CDN. If WebGL is unavailable, show a Bangla message instead of a blank screen. " +
+            "Build solid 3D props for the theme (buildings with lit windows, textured roads or floors, trees, vehicles, characters, enemies), a sky gradient with clouds and mountains, and collisions in world space. " +
+            "Controls: a virtual joystick or steering buttons, drag-to-look where the genre allows it, and large action buttons. " +
+            "Keep a HUD with score, high score, lives or health, Pause and Restart. " +
+            "If you are editing a previous game, keep its rendering approach unless the user asks to change it."
+
+    /** 3D চাওয়া হয়েছে, বা ধরনটা 3D-তে ভালো মানায় (2D না বললে) */
+    fun threeDGuide(request: String): String {
+        val t = n(request)
+        fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
+        if (is3d(request)) return THREE_D_GUIDE
+        if (has("2d", "২ডি", "টুডি", "টু ডি")) return ""
+        val friendly = has(
+            "রেসিং", "রেস গেম", "racing", "শুটার", "শুটিং", "shooter", "shooting", "fps", "স্নাইপার", "sniper",
+            "রানার", "runner", "প্লেন", "plane", "flight", "flying", "মেজ", "maze", "সিটি ড্রাইভ", "city drive",
+            "ড্রাইভিং", "driving", "বাস গেম", "ট্রেন গেম", "ব্যাটল রয়্যাল", "battle royale", "free fire", "ফ্রি ফায়ার"
+        )
+        return if (friendly) THREE_D_GUIDE else ""
+    }
+
     fun kind(text: String): String? {
         val t = n(text)
         fun has(vararg keys: String): Boolean = keys.any { n(it) in t }
@@ -3565,6 +3590,9 @@ object HtmlApps {
             // "গেম" বলা থাকলেও মেসেজ/সার্চ/রিমাইন্ডারের কথা হলে গেম বানানো হবে না
             isOtherCommand(text) -> null
             has("গেম", "game") -> gameKind(text)
+            // "গেম" না বললেও যে নামগুলো শুধু খেলাই বোঝায়
+            has("লুডু", "ludo", "ক্যারম", "carrom", "সুডোকু", "sudoku", "দাবা খেলা", "chess", "ম্যাচ থ্রি", "ম্যাচ-৩", "match 3", "match-3", "ব্রিক ব্রেকার", "brick breaker") -> gameKind(text)
+            is3d(text) && has("রেসিং", "racing", "শুটার", "shooter", "রানার", "runner", "মেজ", "maze", "ড্রাইভ", "drive", "flight") -> gameKind(text)
             else -> null
         }
     }
@@ -3584,6 +3612,7 @@ object HtmlApps {
             has("কালারিং", "coloring", "colouring", "রং করার", "রঙ করার", "আঁকার গেম", "ড্রয়িং গেম", "drawing game") -> "color"
             has("hill climb", "hill racing", "হিল ক্লাইম্ব", "হিল রেসিং", "পাহাড়ি গাড়ি", "পাহাড়ে গাড়ি") -> "hill"
             has("subway", "সাবওয়ে", "endless runner", "এন্ডলেস", "রানার গেম", "runner game") -> "3drun"
+            has("সিটি ড্রাইভ", "city drive") || (is3d(text) && has("সিটি", "city", "শহর", "ড্রাইভ", "drive", "রেসিং", "racing", "গাড়ি", "car")) -> "3d"
             is3d(text) && has("স্পেস", "space", "শুটার", "shooter") -> "3dspace"
             is3d(text) && has("রান", "run", "রানার") -> "3drun"
             has("স্নেক", "snake", "সাপ গেম", "সাপের গেম", "সাপ খেলা") -> "snake"
@@ -3606,7 +3635,8 @@ object HtmlApps {
 
     fun offline(kind: String): String = page(
         when (kind) {
-            "race", "3d" -> game(kind, RACE_JS)
+            "race" -> game(kind, RACE_JS)
+            "3d" -> game("city3d", CITY_JS)
             "3drun" -> game(kind, RUNNER_JS)
             "3dspace" -> game(kind, SPACE_JS)
             "hill" -> game(kind, HILL_JS)
@@ -3970,6 +4000,145 @@ update:function(){},
 draw:function(){var g=x.createLinearGradient(0,0,W,H);g.addColorStop(0,'#3a1c71');g.addColorStop(1,'#d76d77');x.fillStyle=g;x.fillRect(-20,-20,W+40,H+40);
 sc=Math.min((W-16)/300,(H-40)/350);ox=(W-300*sc)/2;oy=32+(H-40-350*sc)/2;box(ox-5,oy-5,300*sc+10,350*sc+10,14,'#fff');x.drawImage(paintC,ox,oy,300*sc,350*sc);x.drawImage(lineC,ox,oy,300*sc,350*sc);
 x.textAlign='center';x.font='bold 17px sans-serif';x.fillStyle='#fff';x.fillText(DATA[page][0],W/2,22)}});"""
+
+    private val CITY_JS = """// সত্যিকারের 3D: raw WebGL, নিজস্ব shader, perspective ক্যামেরা, আলো আর কুয়াশা। বাইরের কিছু লাগে না।
+var gl,glc,prog,skyProg,loc={},sloc={},skyBuf,mStatic,mCar=[],mShadow,mCoin,boxes=[],car,traffic,coinList,lives,safe,level,camYaw,look,drag=null,stick=null,VP,night=0,noGL=false;
+var N=6,CELL=44,HALF=N*CELL/2,ROAD=7;
+var SKIES=[{top:[.18,.5,.93],low:[.8,.92,1],fog:[.72,.84,.96],sun:[1,.97,.88],amb:.5,dif:.62,lit:0},
+{top:[.22,.12,.44],low:[1,.66,.45],fog:[.78,.48,.5],sun:[1,.72,.5],amb:.44,dif:.62,lit:.55},
+{top:[.01,.01,.07],low:[.25,.09,.42],fog:[.12,.07,.24],sun:[.6,.68,1],amb:.34,dif:.36,lit:1}];
+var seed=7;function rn(){seed=(seed*16807)%2147483647;return seed/2147483647}
+// ---------- জ্যামিতি: প্রতি শীর্ষে অবস্থান(3) নরমাল(3) রং(3) ধরন(1) ----------
+function tri(m,a,b,c,col,k){var ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2],nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,l=Math.sqrt(nx*nx+ny*ny+nz*nz)||1;
+[a,b,c].forEach(function(p){m.push(p[0],p[1],p[2],nx/l,ny/l,nz/l,col[0],col[1],col[2],k||0)})}
+function quad(m,a,b,c,d,col,k){tri(m,a,b,c,col,k);tri(m,a,c,d,col,k)}
+function flat(m,x0,z0,x1,z1,y,col,k){quad(m,[x0,y,z0],[x0,y,z1],[x1,y,z1],[x1,y,z0],col,k)}
+function cube(m,cx,y0,cz,w,h,d,col,k){var a=cx-w/2,b=cx+w/2,c=cz-d/2,e=cz+d/2,t=y0+h;
+quad(m,[a,y0,e],[b,y0,e],[b,t,e],[a,t,e],col,k);quad(m,[b,y0,c],[a,y0,c],[a,t,c],[b,t,c],col,k);
+quad(m,[b,y0,e],[b,y0,c],[b,t,c],[b,t,e],col,k);quad(m,[a,y0,c],[a,y0,e],[a,t,e],[a,t,c],col,k);quad(m,[a,t,e],[b,t,e],[b,t,c],[a,t,c],col,k)}
+function cone(m,cx,y0,cz,r,h,n,col){for(var i=0;i<n;i++){var a=i/n*6.2832,b=(i+1)/n*6.2832;tri(m,[cx+Math.cos(a)*r,y0,cz+Math.sin(a)*r],[cx,y0+h,cz],[cx+Math.cos(b)*r,y0,cz+Math.sin(b)*r],col,0)}}
+var WALLS=[[.91,.45,.35],[.95,.72,.29],[.35,.66,.9],[.61,.49,.87],[.36,.8,.63],[.94,.5,.66],[.75,.78,.84],[.55,.6,.72]];
+function windows(m,cx,cz,w,h,d){for(var y=2.2;y<h-2;y+=3.2)for(var f=0;f<4;f++){var span=f<2?w:d,n=Math.max(1,Math.floor(span/3));
+for(var i=0;i<n;i++){var u=-span/2+(i+.5)*span/n,lit=rn()<.55,col=lit?[1,.88,.5]:[.22,.38,.55],k=lit?1:3,s=.75,t=y+1.6,z,X;
+if(f==0){z=cz+d/2+.06;quad(m,[cx+u-s,y,z],[cx+u+s,y,z],[cx+u+s,t,z],[cx+u-s,t,z],col,k)}
+else if(f==1){z=cz-d/2-.06;quad(m,[cx+u+s,y,z],[cx+u-s,y,z],[cx+u-s,t,z],[cx+u+s,t,z],col,k)}
+else if(f==2){X=cx+w/2+.06;quad(m,[X,y,cz+u+s],[X,y,cz+u-s],[X,t,cz+u-s],[X,t,cz+u+s],col,k)}
+else{X=cx-w/2-.06;quad(m,[X,y,cz+u-s],[X,y,cz+u+s],[X,t,cz+u+s],[X,t,cz+u-s],col,k)}}}}
+function building(m,cx,cz,w,h,d){var col=WALLS[Math.floor(rn()*WALLS.length)];cube(m,cx,0,cz,w,h,d,col);cube(m,cx,h,cz,w+.6,.6,d+.6,[col[0]*.6,col[1]*.6,col[2]*.6]);cube(m,cx+w*.2,h+.6,cz,w*.25,1.4,d*.25,[.5,.52,.58]);
+cube(m,cx,0,cz+d/2+.1,2,2.8,.1,[.29,.17,.1]);windows(m,cx,cz,w,h,d);boxes.push([cx-w/2,cz-d/2,cx+w/2,cz+d/2])}
+function house(m,cx,cz){var col=WALLS[Math.floor(rn()*6)],roof=[col[0]*.55,col[1]*.4,col[2]*.4];cube(m,cx,0,cz,8,5,8,col);
+var a=[cx-4.8,5,cz+4.8],b=[cx+4.8,5,cz+4.8],c=[cx+4.8,5,cz-4.8],d=[cx-4.8,5,cz-4.8],t=[cx,9,cz];tri(m,a,b,t,roof);tri(m,b,c,t,roof);tri(m,c,d,t,roof);tri(m,d,a,t,roof);
+windows(m,cx,cz,8,6,8);cube(m,cx,0,cz+4.1,1.6,2.4,.1,[.29,.17,.1]);boxes.push([cx-4,cz-4,cx+4,cz+4])}
+function tree(m,cx,cz,s){cube(m,cx,0,cz,.7*s,2.4*s,.7*s,[.42,.26,.15]);cone(m,cx,1.8*s,cz,2.6*s,3*s,8,[.12,.46,.2]);cone(m,cx,3.4*s,cz,2.1*s,2.7*s,8,[.18,.6,.25]);cone(m,cx,5*s,cz,1.5*s,2.4*s,8,[.32,.72,.33]);boxes.push([cx-.5*s,cz-.5*s,cx+.5*s,cz+.5*s])}
+function lamp(m,cx,cz){cube(m,cx,0,cz,.3,6,.3,[.33,.37,.48]);cube(m,cx,6,cz,1,.6,1,[1,.93,.62],1);boxes.push([cx-.2,cz-.2,cx+.2,cz+.2])}
+function city(){var m=[];seed=7;boxes=[];flat(m,-HALF-90,-HALF-90,HALF+90,HALF+90,-.05,[.23,.55,.27],2);
+for(var i=0;i<=N;i++){var p=-HALF+i*CELL;flat(m,p-ROAD,-HALF-ROAD,p+ROAD,HALF+ROAD,0,[.27,.28,.31],2);flat(m,-HALF-ROAD,p-ROAD,HALF+ROAD,p+ROAD,.01,[.27,.28,.31],2)}
+for(var i=0;i<=N;i++)for(var j=0;j<N;j++){var p=-HALF+i*CELL,q=-HALF+j*CELL;
+for(var s=q+ROAD+2;s<q+CELL-ROAD-2;s+=5){flat(m,p-.18,s,p+.18,s+2.6,.03,[1,.86,.4]);flat(m,s,p-.18,s+2.6,p+.18,.03,[1,.86,.4])}
+for(var c=-5;c<=5;c+=2.5){flat(m,p+c-.6,q+ROAD+.2,p+c+.6,q+ROAD+2,.04,[.95,.95,.95]);flat(m,q+ROAD+.2,p+c-.6,q+ROAD+2,p+c+.6,.04,[.95,.95,.95])}}
+for(var i=0;i<N;i++)for(var j=0;j<N;j++){var x0=-HALF+i*CELL+ROAD,z0=-HALF+j*CELL+ROAD,W2=CELL-2*ROAD,cx=x0+W2/2,cz=z0+W2/2,kind=Math.floor(rn()*6);
+flat(m,x0,z0,x0+W2,z0+W2,.12,[.66,.66,.7],2);flat(m,x0+2.5,z0+2.5,x0+W2-2.5,z0+W2-2.5,.15,kind>=4?[.27,.66,.3]:[.56,.55,.58],2);
+[[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(c,n){var bx=cx+c[0]*7.4,bz=cz+c[1]*7.4;
+if(kind==5)tree(m,bx+rn()*3-1.5,bz+rn()*3-1.5,.8+rn()*.5);else if(kind==4){if(n%3)house(m,bx,bz);else tree(m,bx,bz,1.1)}
+else building(m,bx,bz,8+rn()*3,7+rn()*(kind==0?30:16),8+rn()*3)});
+lamp(m,x0+1,z0+1);lamp(m,x0+W2-1,z0+W2-1)}
+var E2=HALF+ROAD+3;for(var t=-E2;t<=E2;t+=7){tree(m,t,-E2,1.2);tree(m,t,E2,1.2);tree(m,-E2,t,1.2);tree(m,E2,t,1.2)}
+return m}
+function carMesh(col){var m=[],dk=[.1,.1,.12];cube(m,0,.5,0,2.4,.8,4.4,col);cube(m,0,1.3,-.35,2.1,.75,2.2,col);cube(m,0,1.4,-.35,2.16,.5,1.8,[.12,.2,.35]);cube(m,0,2.05,-.35,2.14,.12,2.2,col);
+[[-1.15,1.4],[1.15,1.4],[-1.15,-1.4],[1.15,-1.4]].forEach(function(w){cube(m,w[0],0,w[1],.45,.95,1,dk)});
+[-.75,.75].forEach(function(o){cube(m,o,.85,2.21,.5,.25,.05,[1,.96,.75],1);cube(m,o,.85,-2.21,.5,.25,.05,[1,.15,.1],1)});return m}
+function coinMesh(){var m=[],n=10,gold=[1,.78,.05];for(var i=0;i<n;i++){var a=i/n*6.2832,b=(i+1)/n*6.2832,p=[Math.cos(a),Math.sin(a)],q=[Math.cos(b),Math.sin(b)];
+tri(m,[0,0,.18],[p[0],p[1],.18],[q[0],q[1],.18],gold,1);tri(m,[0,0,-.18],[q[0],q[1],-.18],[p[0],p[1],-.18],gold,1);quad(m,[p[0],p[1],-.18],[q[0],q[1],-.18],[q[0],q[1],.18],[p[0],p[1],.18],[.8,.55,0],1)}return m}
+// ---------- WebGL ----------
+function shader(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s}
+function program(v,f){var p=gl.createProgram();gl.attachShader(p,shader(gl.VERTEX_SHADER,v));gl.attachShader(p,shader(gl.FRAGMENT_SHADER,f));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));return p}
+function mesh(m){var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m),gl.STATIC_DRAW);return {b:b,n:m.length/10}}
+var VS='attribute vec3 p,n,c;attribute float k;uniform mat4 vp;uniform vec4 t;uniform float ms;varying vec3 vc,vn,vw;varying float vk,vd;'+
+'void main(){float s=sin(t.w),o=cos(t.w);vec3 q=p*ms;vec3 w=vec3(q.x*o+q.z*s,q.y,q.z*o-q.x*s)+t.xyz;vn=vec3(n.x*o+n.z*s,n.y,n.z*o-n.x*s);vc=c;vk=k;vw=w;gl_Position=vp*vec4(w,1.0);vd=gl_Position.w;}';
+var FS='precision mediump float;varying vec3 vc,vn,vw;varying float vk,vd;uniform vec3 sun,fog,eye;uniform float amb,dif,lit;'+
+'void main(){vec3 n=normalize(vn);float l=max(dot(n,normalize(vec3(.45,.8,.35))),0.0);vec3 base=vc;'+
+'if(vk>1.5&&vk<2.5){float h=fract(sin(dot(floor(vw.xz*2.5),vec2(12.99,78.23)))*43758.5);base*=.9+.2*h;}'+
+'vec3 col=base*(amb+dif*l*sun);'+
+'if(vk>.5&&vk<1.5)col=mix(col,base*1.15,max(lit,.35));'+
+'if(vk>2.5){vec3 v=normalize(eye-vw);col+=sun*pow(1.0-abs(dot(v,n)),3.0)*.5;}'+
+'gl_FragColor=vec4(mix(col,fog,clamp((vd-45.0)/130.0,0.0,1.0)),1.0);}';
+var SVS='attribute vec2 a;varying vec2 v;void main(){v=a;gl_Position=vec4(a,0.0,1.0);}';
+var SFS='precision mediump float;varying vec2 v;uniform vec3 top,low,sun;uniform float yaw,hor,tx,lit,time;'+
+'void main(){float ang=yaw-atan(v.x*tx);float h=v.y-hor;vec3 col=mix(low,top,clamp(h*1.4,0.0,1.0));'+
+'float cl=sin(ang*5.0+time*.03)*sin(ang*11.0+h*9.0)+sin(h*23.0+ang*3.0)*.4;col=mix(col,vec3(1.0),smoothstep(.55,1.2,cl)*step(.12,h)*(.75-lit*.55));'+
+'vec2 d=vec2((ang-.7-6.2832*floor((ang-.7+3.1416)/6.2832))*1.1,h-.38);col=mix(col,sun,smoothstep(.09,.075,length(d)));'+
+'float m=.1+.07*sin(ang*4.0)+.04*sin(ang*13.0+1.7)+.02*sin(ang*29.0);if(h<m)col=mix(low,top,.55)*.8;'+
+'if(lit>.8&&h>m){vec2 g=floor(vec2(ang*120.0,h*120.0));if(fract(sin(dot(g,vec2(41.3,289.1)))*45758.5)>.996)col=vec3(1.0);}'+
+'gl_FragColor=vec4(col,1.0);}';
+function initGL(){glc=document.createElement('canvas');glc.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%';E('stage').insertBefore(glc,cv);
+try{gl=glc.getContext('webgl')||glc.getContext('experimental-webgl');if(!gl)throw new Error('no webgl');
+prog=program(VS,FS);skyProg=program(SVS,SFS);['p','n','c','k'].forEach(function(a){loc[a]=gl.getAttribLocation(prog,a)});['vp','t','ms','sun','fog','eye','amb','dif','lit'].forEach(function(u){loc[u]=gl.getUniformLocation(prog,u)});
+sloc.a=gl.getAttribLocation(skyProg,'a');['top','low','sun','yaw','hor','tx','lit','time'].forEach(function(u){sloc[u]=gl.getUniformLocation(skyProg,u)});
+skyBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,skyBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+mStatic=mesh(city());mCar=[[.02,.6,.9],[.9,.2,.2],[.98,.8,.15],[.56,.15,.68],[.26,.65,.28],[.93,.94,.96]].map(function(c){return mesh(carMesh(c))});
+var s=[];flat(s,-1.5,-2.5,1.5,2.5,.06,[.07,.07,.09]);mShadow=mesh(s);mCoin=mesh(coinMesh());
+glc.addEventListener('webglcontextlost',function(e){e.preventDefault();noGL=true})}catch(e){noGL=true}}
+// ---------- ক্যামেরা ----------
+function perspective(fy,asp,n,f){var t=1/Math.tan(fy/2);return [t/asp,0,0,0,0,t,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0]}
+function lookAt(e,c){var fx=c[0]-e[0],fy=c[1]-e[1],fz=c[2]-e[2],l=Math.sqrt(fx*fx+fy*fy+fz*fz);fx/=l;fy/=l;fz/=l;var sx=-fz,sz=fx,sl=Math.sqrt(sx*sx+sz*sz)||1;sx/=sl;sz/=sl;var ux=-sz*fy,uy=sz*fx-sx*fz,uz=sx*fy;
+return [sx,ux,-fx,0,0,uy,-fy,0,sz,uz,-fz,0,-(sx*e[0]+sz*e[2]),-(ux*e[0]+uy*e[1]+uz*e[2]),fx*e[0]+fy*e[1]+fz*e[2],1]}
+function mul(a,b){var o=[];for(var c=0;c<4;c++)for(var r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o}
+function screen(px,py,pz){var m=VP,w=m[3]*px+m[7]*py+m[11]*pz+m[15];if(w<.1)return null;return [(1+(m[0]*px+m[4]*py+m[8]*pz+m[12])/w)/2*W,(1-(m[1]*px+m[5]*py+m[9]*pz+m[13])/w)/2*H]}
+function draw1(ms,X,Y,Z,a,s){gl.bindBuffer(gl.ARRAY_BUFFER,ms.b);[['p',3,0],['n',3,12],['c',3,24],['k',1,36]].forEach(function(v){gl.enableVertexAttribArray(loc[v[0]]);gl.vertexAttribPointer(loc[v[0]],v[1],gl.FLOAT,false,40,v[2])});
+gl.uniform4f(loc.t,X,Y,Z,a);gl.uniform1f(loc.ms,s||1);gl.drawArrays(gl.TRIANGLES,0,ms.n)}
+function render(){var S=SKIES[(level-1)%3],yaw=camYaw+look,fx=Math.sin(yaw),fz=Math.cos(yaw),dist=11,eh=5.6;
+for(var d=11;d>2.5;d-=.5){dist=d;if(!inside(car.x-fx*d,car.z-fz*d,.6))break}
+var eye=[car.x-fx*dist,eh+(11-dist)*.5,car.z-fz*dist],at=[car.x+fx*6,1.6,car.z+fz*6],asp=lw/lh,fov=asp<.8?1.15:.95;
+VP=mul(perspective(fov,asp,.5,260),lookAt(eye,at));var pitch=Math.atan2(eye[1]-at[1],Math.hypot(at[0]-eye[0],at[2]-eye[2])),th=Math.tan(fov/2),hor=Math.tan(pitch)/th;
+gl.viewport(0,0,glc.width,glc.height);gl.disable(gl.DEPTH_TEST);gl.useProgram(skyProg);
+for(var i=1;i<4;i++)gl.disableVertexAttribArray(i);gl.bindBuffer(gl.ARRAY_BUFFER,skyBuf);gl.enableVertexAttribArray(sloc.a);gl.vertexAttribPointer(sloc.a,2,gl.FLOAT,false,0,0);
+gl.uniform3fv(sloc.top,S.top);gl.uniform3fv(sloc.low,S.low);gl.uniform3fv(sloc.sun,S.sun);gl.uniform1f(sloc.yaw,yaw);gl.uniform1f(sloc.hor,hor);gl.uniform1f(sloc.tx,th*asp);gl.uniform1f(sloc.lit,S.lit);gl.uniform1f(sloc.time,T);gl.drawArrays(gl.TRIANGLES,0,3);
+gl.enable(gl.DEPTH_TEST);gl.clear(gl.DEPTH_BUFFER_BIT);gl.useProgram(prog);
+gl.uniformMatrix4fv(loc.vp,false,new Float32Array(VP));gl.uniform3fv(loc.sun,S.sun);gl.uniform3fv(loc.fog,S.fog);gl.uniform3fv(loc.eye,eye);gl.uniform1f(loc.amb,S.amb);gl.uniform1f(loc.dif,S.dif);gl.uniform1f(loc.lit,S.lit);
+draw1(mStatic,0,0,0,0);
+traffic.forEach(function(o){draw1(mShadow,o.x,0,o.z,o.a);draw1(mCar[o.c],o.x,0,o.z,o.a)});
+draw1(mShadow,car.x,0,car.z,car.a);if(!(safe>0&&Math.floor(safe*10)%2))draw1(mCar[0],car.x,0,car.z,car.a);
+coinList.forEach(function(c){draw1(mCoin,c.x,1.8+Math.sin(T*3+c.x)*.25,c.z,T*3,1.1)})}
+// ---------- খেলা ----------
+function inside(px,pz,r){for(var i=0;i<boxes.length;i++){var b=boxes[i];if(px>b[0]-r&&px<b[2]+r&&pz>b[1]-r&&pz<b[3]+r)return b}return null}
+function roadPoint(){var line=-HALF+Math.floor(rnd(0,N+1))*CELL,t=rnd(-HALF,HALF),o=rnd(-3.5,3.5);return Math.random()<.5?{x:line+o,z:t}:{x:t,z:line+o}}
+function newCoin(){var c,n=0;do{c=roadPoint();n++}while(n<20&&car&&Math.hypot(c.x-car.x,c.z-car.z)<25);return c}
+function hurt(){if(safe>0)return;lives--;safe=2;shake=12;flash=.6;sfx.crash();var s=screen(car.x,1.5,car.z);if(s)burst(s[0],s[1],'#ff9100',30,220);try{navigator.vibrate(60)}catch(e){}if(lives<=0){lives=0;hud();end('গাড়ি ভেঙে গেছে!')}}
+start({key:G_KEY,title:'🌆 3D সিটি ড্রাইভ',help:'◀ ▶ দিয়ে স্টিয়ারিং, গ্যাস আর ব্রেক (থেমে ব্রেক ধরলে পেছাবে)। স্ক্রিন টেনে চারপাশ দেখো। সোনার কয়েন তোলো, ধাক্কা খেও না!',goal:150,
+extra:function(){return '♥♥♥'.slice(0,lives)||'0'},
+build:function(){pad('left','◀');pad('right','▶');pad('brake','ব্রেক');pad('gas','গ্যাস');initGL();
+cv.addEventListener('pointerdown',function(e){e.preventDefault();audio();var p=pos(e);if(p[0]<W*.5&&p[1]>H*.55)stick={id:e.pointerId,x:p[0],y:p[1],dx:0,dy:0};else drag={id:e.pointerId,x:p[0],l:look}});
+cv.addEventListener('pointermove',function(e){var p=pos(e);if(stick&&e.pointerId===stick.id){stick.dx=clamp((p[0]-stick.x)/45,-1,1);stick.dy=clamp((p[1]-stick.y)/45,-1,1)}else if(drag&&e.pointerId===drag.id)look=drag.l+(p[0]-drag.x)/90});
+['pointerup','pointercancel'].forEach(function(t){cv.addEventListener(t,function(e){if(stick&&e.pointerId===stick.id)stick=null;if(drag&&e.pointerId===drag.id)drag=null})})},
+size:function(){if(glc){glc.width=Math.round(lw*DPR);glc.height=Math.round(lh*DPR)}},
+init:function(){lives=3;safe=1;level=1;look=0;drag=null;stick=null;car={x:3,z:-HALF+12,a:0,v:0};camYaw=0;traffic=[];coinList=[];
+for(var i=0;i<12;i++){var line=-HALF+(i%(N+1))*CELL,dir=i%2?1:-1,along=rnd(-HALF,HALF),axis=(i>>1)%2;if(Math.abs(along-car.z)<25)along+=50;
+traffic.push({axis:axis,line:line,dir:dir,t:along,v:rnd(7,13),c:1+i%5,x:0,z:0,a:0})}
+for(var i=0;i<14;i++)coinList.push(newCoin());coinList[0]={x:3,z:-HALF+34};moveTraffic(0)},
+update:function(dt){if(noGL){end('এই ফোনে 3D চালু হলো না');return}
+var gas=held.gas||(stick&&stick.dy<-.3),brake=held.brake||(stick&&stick.dy>.3),steer=(held.left?1:0)-(held.right?1:0);if(!steer&&stick)steer=-stick.dx;
+if(gas)car.v=Math.min(30,car.v+(car.v<0?30:14)*dt);else if(brake)car.v=Math.max(-8,car.v-(car.v>0?30:9)*dt);else car.v*=1-Math.min(1,dt*.9);
+car.a+=steer*clamp(car.v/9,-1,1)*1.9*dt;var nx=car.x+Math.sin(car.a)*car.v*dt,nz=car.z+Math.cos(car.a)*car.v*dt,E2=HALF+ROAD-1.5;
+var b=inside(nx,nz,1.5);if(b){if(Math.abs(car.v)>13)hurt();else tone(120,.1,'sawtooth',60,.05);if(!inside(nx,car.z,1.5))car.x=nx;else if(!inside(car.x,nz,1.5))car.z=nz;car.v*=-.25}else{car.x=nx;car.z=nz}
+if(Math.abs(car.x)>E2||Math.abs(car.z)>E2){car.x=clamp(car.x,-E2,E2);car.z=clamp(car.z,-E2,E2);car.v*=.5}
+camYaw+=Math.atan2(Math.sin(car.a-camYaw),Math.cos(car.a-camYaw))*Math.min(1,dt*5);if(!drag)look*=1-Math.min(1,dt*2.5);
+safe=Math.max(0,safe-dt);moveTraffic(dt);engine(45+Math.abs(car.v)*5+(gas?20:0));
+traffic.forEach(function(o){if(safe<=0&&Math.hypot(o.x-car.x,o.z-car.z)<3){car.v*=-.3;hurt()}});
+for(var i=0;i<coinList.length;i++){var c=coinList[i];if(Math.hypot(c.x-car.x,c.z-car.z)<2.8){coins++;addScore(10);sfx.coin();var s=screen(c.x,2,c.z);if(s){pop(s[0],s[1]-20,'+10');burst(s[0],s[1],'#ffe600',14,140,60)}coinList[i]=newCoin();
+if(coins%10==0){level++;pop(W/2,H*.35,'লেভেল '+level+'!','#7cff6b');sfx.win();traffic.forEach(function(o){o.v+=1.5})}}}
+if(Math.abs(car.v)>15&&brake&&s3())puff(s3()[0],s3()[1],'#ddd',0,30)},
+draw:function(){x.clearRect(-30,-30,W+60,H+60);if(noGL){x.fillStyle='#1c0a46';x.fillRect(0,0,W,H);x.fillStyle='#fff';x.textAlign='center';x.font='16px sans-serif';x.fillText('এই ফোনে WebGL পাওয়া যায়নি',W/2,H/2);return}
+render();
+var R=40,mx=W-R-10,my=R+10;disc(mx,my,R+3,'rgba(0,0,0,.5)');var best=null,bd=1e9;coinList.forEach(function(c){var d=Math.hypot(c.x-car.x,c.z-car.z);if(d<bd){bd=d;best=c}
+var u=c.x-car.x,v=c.z-car.z,rx=-u*Math.cos(car.a)+v*Math.sin(car.a),ry=u*Math.sin(car.a)+v*Math.cos(car.a);if(Math.hypot(rx,ry)<70)disc(mx+rx*R/70,my-ry*R/70,2.5,'#ffd000')});
+traffic.forEach(function(o){var u=o.x-car.x,v=o.z-car.z,rx=-u*Math.cos(car.a)+v*Math.sin(car.a),ry=u*Math.sin(car.a)+v*Math.cos(car.a);if(Math.hypot(rx,ry)<70)disc(mx+rx*R/70,my-ry*R/70,2.5,'#ff5252')});
+if(best){var u=best.x-car.x,v=best.z-car.z,ang=Math.atan2(-u*Math.cos(car.a)+v*Math.sin(car.a),u*Math.sin(car.a)+v*Math.cos(car.a));x.save();x.translate(W/2,34);x.rotate(ang);x.fillStyle='#ffd000';x.beginPath();x.moveTo(0,-14);x.lineTo(10,8);x.lineTo(0,3);x.lineTo(-10,8);x.fill();x.restore();x.textAlign='center';x.font='bold 12px sans-serif';x.fillStyle='#fff';x.fillText(Math.round(bd)+' মি',W/2,60)}
+disc(mx,my,3.5,'#00e5ff');x.textAlign='left';x.font='bold 13px sans-serif';x.fillStyle='#fff';x.fillText(Math.round(Math.abs(car.v)*3.6)+' কিমি/ঘ',10,22);x.fillText('লেভেল '+level,10,40);
+if(stick){x.strokeStyle='rgba(255,255,255,.6)';x.lineWidth=3;x.beginPath();x.arc(stick.x,stick.y,45,0,7);x.stroke();disc(stick.x+stick.dx*45,stick.y+stick.dy*45,18,'rgba(0,229,255,.8)')}}});
+function s3(){return VP?screen(car.x-Math.sin(car.a)*2,.4,car.z-Math.cos(car.a)*2):null}
+function moveTraffic(dt){traffic.forEach(function(o){o.t+=o.dir*o.v*dt;if(o.t>HALF)o.t=-HALF;if(o.t<-HALF)o.t=HALF;
+// বাঁ দিক দিয়ে চলা (বাংলাদেশের নিয়ম)
+if(o.axis){o.x=o.line+o.dir*3.3;o.z=o.t;o.a=o.dir>0?0:Math.PI}else{o.x=o.t;o.z=o.line-o.dir*3.3;o.a=o.dir>0?Math.PI/2:-Math.PI/2}})}"""
 
     private val fence = Regex("```[ \\t]*html[^\\n]*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
 
