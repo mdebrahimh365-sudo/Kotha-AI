@@ -113,6 +113,7 @@ class Commands(context: Context) {
          */
         fun stopAll() {
             stopGen++
+            PhoneTools.stopSosFlash()
             sharedPending.pending = null
             KothaAccessibilityService.instance?.cancelAutomation()
             UiState.confirm = null
@@ -441,7 +442,13 @@ class Commands(context: Context) {
         }
         // আত্মক্ষতির কথা অন্য কোনো কমান্ডে বা ভেন্ট মোডে হারায় না
         if (BanglaBrain.hasCrisisWords(t)) return done(BanglaBrain.crisisReply())
-        if (isEmergency(t)) return emergency(done)
+        if (isEmergency(t)) {
+            // হুবহু শব্দ মেলানো হয়, যাতে "বন্ধু" বললে SOS থেমে না যায়
+            val stop = listOf("বন্ধ", "থামাও").map { BanglaBrain.norm(it) }
+            if (BanglaBrain.norm(t).split(" ").none { it in stop }) return emergency(done)
+            PhoneTools.stopSosFlash()
+            return done(Reply("SOS ফ্ল্যাশ বন্ধ করেছি।", Emotion.NORMAL))
+        }
         parseTranslation(input)?.let { (direction, phrase) -> return translate(direction, phrase, done) }
         if (BanglaBrain.has(t, "একটা ধাঁধা", "ধাঁধা ধরো", "ধাঁধা বলো", "ধাঁধা দাও")) {
             val riddles = listOf(
@@ -650,8 +657,14 @@ fun main() {
             else "আজ এখন পর্যন্ত ${BanglaBrain.toBnDigits(total.toString())} টাকা খরচ হয়েছে। মোট ${count}টা খরচের হিসাব আছে।", Emotion.NORMAL))
     }
 
-    private fun isEmergency(t: String) =
-        BanglaBrain.has(t, "ইমার্জেন্সি", "ইমারজেন্সি", "হেল্প করো", "হেল্প", "এসওএস", "sos", "জরুরি সাহায্য")
+    private fun isEmergency(t: String): Boolean {
+        if (BanglaBrain.has(t, "ইমার্জেন্সি", "ইমারজেন্সি", "এসওএস", "sos", "জরুরি সাহায্য")) return true
+        // শুধু "হেল্প" বা "হেল্প করো" বিপদের ডাক; "পড়ায় হেল্প করো" সাধারণ অনুরোধ
+        val help = setOf(BanglaBrain.norm("হেল্প"), "help")
+        val filler = listOf("করো", "প্লিজ", "আমাকে", "মি", "me", "please").map { BanglaBrain.norm(it) }
+        val words = BanglaBrain.norm(t).split(" ").filter { it.isNotBlank() }
+        return words.size <= 4 && words.any { it in help } && words.all { it in help || it in filler }
+    }
 
     private fun emergency(done: (Reply) -> Unit) {
         PhoneTools.startSosFlash(app)

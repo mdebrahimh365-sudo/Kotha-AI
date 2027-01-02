@@ -2,6 +2,8 @@ package com.example.kothaai
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 
@@ -18,6 +20,7 @@ object AppLauncher {
     private val known: List<Known> by lazy {
         listOf(
             Known("ইউটিউব স্টুডিও", "ইউটিউব স্টুডিও|youtube studio|yt studio", "com.google.android.apps.youtube.creator"),
+            Known("ইউটিউব মিউজিক", "ইউটিউব মিউজিক|youtube music|yt music", "com.google.android.apps.youtube.music"),
             Known("ইউটিউব", "ইউটিউব|ইউটুব|ইউ টিউব|youtube|you tube", "com.google.android.youtube"),
             Known("ফেসবুক", "ফেসবুক|ফেইসবুক|ফেছবুক|facebook|face book", "com.facebook.katana|com.facebook.lite"),
             Known("হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ|হোয়াটসএপ|হোয়াটস অ্যাপ|ওয়াটসঅ্যাপ|whatsapp|whats app|watsapp", "com.whatsapp|com.whatsapp.w4b"),
@@ -40,6 +43,16 @@ object AppLauncher {
                 "com.google.android.deskclock|com.sec.android.app.clockpackage|com.android.deskclock|com.coloros.alarmclock|com.transsion.deskclock"),
             Known("ফাইলস", "ফাইলস|ফাইল ম্যানেজার|files|file manager",
                 "com.google.android.apps.nbu.files|com.sec.android.app.myfiles|com.mi.android.globalFileexplorer|com.coloros.filemanager|com.google.android.documentsui|com.android.documentsui"),
+            Known("স্ন্যাপচ্যাট", "স্ন্যাপচ্যাট|snapchat", "com.snapchat.android"),
+            Known("ক্যাপকাট", "ক্যাপকাট|capcut", "com.lemon.lvoverseas"),
+            Known("জুম", "জুম অ্যাপ|zoom app", "us.zoom.videomeetings"),
+            Known("গুগল ড্রাইভ", "গুগল ড্রাইভ|google drive", "com.google.android.apps.docs"),
+            Known("গুগল ফটোস", "গুগল ফটোস|google photos", "com.google.android.apps.photos"),
+            Known("দারাজ", "দারাজ|daraz", "com.daraz.android"),
+            Known("পাঠাও", "পাঠাও অ্যাপ|pathao", "com.pathao.user"),
+            Known("রকেট", "রকেট অ্যাপ|rocket app", "com.dbbl.mbs.apps.main"),
+            Known("মাই জিপি", "মাই জিপি|mygp|my gp", "com.portonics.mygp"),
+            Known("ফ্রি ফায়ার অ্যাপ", "ফ্রি ফায়ার অ্যাপ|free fire app", "com.dts.freefireth|com.dts.freefiremax"),
             Known("সেটিংস", "সেটিংস|সেটিং|settings", "com.android.settings")
         )
     }
@@ -47,16 +60,27 @@ object AppLauncher {
     /** অ্যাপের তালিকা পড়া ধীর, তাই অল্পক্ষণ মনে রাখা হয় */
     private var cache: List<AppInfo> = emptyList()
     private var cacheAt = 0L
-    private const val CACHE_MS = 30_000L
+    private const val CACHE_MS = 60_000L
+    private var sequence = 0
+
+    /** নতুন অ্যাপ ইনস্টল বা মুছলে ফোন নিজেই জানায়, তখনই তালিকা নতুন করে পড়া হয় */
+    private fun appsChanged(pm: PackageManager): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        return runCatching {
+            pm.getChangedPackages(sequence)?.also { sequence = it.sequenceNumber } != null
+        }.getOrDefault(false)
+    }
 
     @Synchronized
     fun installed(context: Context): List<AppInfo> {
         val now = SystemClock.elapsedRealtime()
-        if (cache.isNotEmpty() && now - cacheAt < CACHE_MS) return cache
         val pm = context.packageManager
+        val changed = appsChanged(pm)
+        if (!changed && cache.isNotEmpty() && now - cacheAt < CACHE_MS) return cache
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        cache = pm.queryIntentActivities(query, 0)
-            .map { AppInfo(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+        val found = runCatching { pm.queryIntentActivities(query, 0) }.getOrNull() ?: return cache
+        cache = found
+            .map { AppInfo(runCatching { it.loadLabel(pm).toString() }.getOrDefault(it.activityInfo.packageName), it.activityInfo.packageName) }
             .filter { it.packageName != context.packageName }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
@@ -146,7 +170,11 @@ object AppLauncher {
     }
 
     fun launch(context: Context, packageName: String): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        val intent = runCatching { context.packageManager.getLaunchIntentForPackage(packageName) }.getOrNull()
+        if (intent == null) {
+            cacheAt = 0L
+            return false
+        }
         val ok = start(context, intent)
         if (ok) recordUsage(context, packageName) else cacheAt = 0L
         return ok

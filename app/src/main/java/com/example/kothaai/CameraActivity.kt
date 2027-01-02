@@ -13,6 +13,13 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,6 +125,14 @@ private fun CameraScreen(autoQuestion: String?, onClose: () -> Unit) {
     var result by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var question by remember { mutableStateOf("") }
+    var focusTap by remember { mutableStateOf<Offset?>(null) }
+
+    LaunchedEffect(focusTap) {
+        if (focusTap != null) {
+            delay(700L)
+            focusTap = null
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -195,7 +210,10 @@ private fun CameraScreen(autoQuestion: String?, onClose: () -> Unit) {
                     .background(Color(0xFF111111))
                     .pointerInput(Unit) { detectTapGestures { tap ->
                         val tv = shown[0]
-                        if (tv != null) CameraVision.focusAt(tap.x, tap.y, tv.width, tv.height)
+                        if (tv != null && CameraVision.running) {
+                            focusTap = tap
+                            CameraVision.focusAt(tap.x, tap.y, tv.width, tv.height)
+                        }
                     } }
             ) {
                 AndroidView(
@@ -207,6 +225,17 @@ private fun CameraScreen(autoQuestion: String?, onClose: () -> Unit) {
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+                focusTap?.let { p ->
+                    Box(
+                        Modifier
+                            .offset {
+                                val half = 28.dp.roundToPx()
+                                IntOffset(p.x.roundToInt() - half, p.y.roundToInt() - half)
+                            }
+                            .size(56.dp)
+                            .border(2.dp, Color(0xFFFFD54F), CircleShape)
+                    )
+                }
             }
         }
 

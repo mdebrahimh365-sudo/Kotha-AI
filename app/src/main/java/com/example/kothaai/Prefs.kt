@@ -57,7 +57,11 @@ private object Secret {
         return generator.generateKey()
     }
 
-    fun encrypt(plain: String): String {
+    // Keystore মাঝে মাঝে সাময়িকভাবে ব্যর্থ হয়, তাই একবার আবার চেষ্টা
+    fun encrypt(plain: String): String =
+        try { encryptOnce(plain) } catch (e: Exception) { encryptOnce(plain) }
+
+    private fun encryptOnce(plain: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val data = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
@@ -233,7 +237,8 @@ class Prefs(context: Context) {
         get() = sp.getString("api_key", null)?.let { Secret.decrypt(it) } ?: ""
         set(value) {
             if (value.isBlank()) sp.edit().remove("api_key").apply()
-            else sp.edit().putString("api_key", Secret.encrypt(value.trim())).apply()
+            else runCatching { Secret.encrypt(value.trim()) }.getOrNull()
+                ?.let { sp.edit().putString("api_key", it).apply() }
         }
 
     var apiUrl: String

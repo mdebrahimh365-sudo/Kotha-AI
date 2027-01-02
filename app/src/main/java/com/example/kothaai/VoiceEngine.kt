@@ -418,7 +418,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         pending = null
         dropWaiting()
         UiState.isSpeaking = false
-        if (ready) tts.stop()
+        if (ready) runCatching { tts.stop() }
         if (UiState.orb == OrbState.SPEAKING) UiState.orb = OrbState.READY
     }
 
@@ -565,7 +565,7 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         pending = null
         cancelListening()
         dropWaiting()
-        tts.stop()
-        tts.shutdown()
+        runCatching { tts.stop() }
+        runCatching { tts.shutdown() }
     }
 }

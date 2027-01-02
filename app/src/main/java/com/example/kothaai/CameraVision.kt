@@ -238,6 +238,20 @@ object CameraVision {
     }
 
     /** ছবিটা খুব অন্ধকার কি না (ছোট নমুনা দেখে) */
+    /** অন্ধকার ঘরে প্রিভিউ আর স্ক্যানের ছবি প্রায় এক ধাপ (+1 EV) উজ্জ্বল করা হয় */
+    private fun brighten() {
+        try {
+            val b = builder ?: return
+            val range = traits?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: return
+            val step = traits?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: return
+            if (step <= 0f || range.upper <= 0) return
+            val index = (1f / step).toInt().coerceIn(1, range.upper)
+            b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, index)
+            session?.setRepeatingRequest(b.build(), null, bg)
+        } catch (e: Exception) {
+        }
+    }
+
     fun isTooDark(): Boolean = try {
         val bmp = view?.getBitmap(24, 24)
         if (bmp == null) false else {
@@ -382,6 +396,7 @@ object CameraVision {
                         s.setRepeatingRequest(request.build(), null, handler)
                         builder = request
                         busyRetries = 0
+                        main.postDelayed({ if (gen == generation && isTooDark()) brighten() }, 1500L)
                         main.post {
                             problem = ""
                             note = if (front) "সামনের ক্যামেরা চলছে" else "পিছনের ক্যামেরা চলছে"

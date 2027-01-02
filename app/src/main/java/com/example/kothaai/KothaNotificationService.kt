@@ -60,7 +60,7 @@ object NotifyBuffer {
 class KothaNotificationService : NotificationListenerService() {
 
     private var lastSpoken = 0L
-    private var lastKey = ""
+    private val recentKeys = LinkedHashMap<String, Long>()
     private val main = Handler(Looper.getMainLooper())
 
     private val skipCategories = setOf(
@@ -98,7 +98,7 @@ class KothaNotificationService : NotificationListenerService() {
         "ওটিপি", "password", "পাসওয়ার্ড", "গোপন নম্বর", "গোপন কোড", "passcode", "পাসকোড", "one time", "verification", "ভেরিফিকেশন",
         "ব্যাংক", "ব্যাঙ্ক", "account", "অ্যাকাউন্ট", "একাউন্ট", "balance", "ব্যালেন্স", "transaction", "ট্রানজ্যাকশন", "লেনদেন",
         "bkash", "b-kash", "বিকাশ", "nagad", "নগদ", "rocket", "upay", "উপায় একাউন্ট", "cash in", "cash out", "cashout",
-        "send money", "ক্যাশ আউট", "ক্যাশ ইন", "সেন্ড মানি"
+        "রকেট", "dbbl", "ট্রানজেকশন", "security code", "send money", "ক্যাশ আউট", "ক্যাশ ইন", "সেন্ড মানি"
     ).map { BanglaBrain.norm(it) }
 
     private val moneyWords = listOf(
@@ -167,9 +167,13 @@ class KothaNotificationService : NotificationListenerService() {
             .joinToString(" ")
         if (isSecret(title, "$text $hidden")) return
         // একই নোটিফিকেশন আবার পোস্ট হলে দ্বিতীয়বার পড়া হয় না
-        val key = "${sbn.key}|${title}|${text}"
-        if (key == lastKey) return
-        lastKey = key
+        val key = "${sbn.packageName}|${title}|${text}"
+        val seenNow = SystemClock.elapsedRealtime()
+        val seenAt = recentKeys[key]
+        if (seenAt != null && seenNow - seenAt < 60_000L) return
+        recentKeys.remove(key)
+        recentKeys[key] = seenNow
+        if (recentKeys.size > 50) recentKeys.remove(recentKeys.keys.first())
         // পড়াশোনার মোডে বিরক্ত করি না; মেসেজ জমা থাকে, পরে সারাংশে শোনা যাবে
         if (UiState.studyEnd > System.currentTimeMillis()) return
         if (prefs.replyPopupOn && grabbed >= 0) main.post {

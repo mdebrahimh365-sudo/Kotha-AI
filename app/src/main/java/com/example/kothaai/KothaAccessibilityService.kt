@@ -920,7 +920,8 @@ class KothaAccessibilityService : AccessibilityService() {
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
             if (out.size >= limit || depth > 60) return
             out.add(node)
-            for (i in 0 until node.childCount) {
+            val count = try { node.childCount } catch (e: Exception) { 0 }
+            for (i in 0 until count) {
                 val child = childOf(node, i) ?: continue
                 visit(child, depth + 1)
             }

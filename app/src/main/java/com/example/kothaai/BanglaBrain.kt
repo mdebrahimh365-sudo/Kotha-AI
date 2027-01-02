@@ -265,23 +265,29 @@ object BanglaBrain {
         return row[b.length]
     }
 
-    /** সাধারণ বাংলা বানান/যতিচিহ্নের হালকা অফলাইন সংশোধন; নাম বা অর্থ অনুমান করে বদলায় না। */
-    fun fixBengaliText(input: String): String {
-        var value = Normalizer.normalize(input.trim(), Normalizer.Form.NFC)
-        val replacements = linkedMapOf(
+    private val spokenFixes by lazy {
+        linkedMapOf(
             "করতেসি" to "করছি", "করতেছি" to "করছি", "করতেছে" to "করছে",
             "দেখতেসি" to "দেখছি", "বুঝতেসি" to "বুঝছি", "আসতেসি" to "আসছি",
             "যাইতেছি" to "যাচ্ছি", "হইছে" to "হয়েছে", "হইসে" to "হয়েছে",
             "কোরে" to "করে", "কইরা" to "করে", "বইলা" to "বলে",
             "আপনে" to "আপনি", "তোমারে" to "তোমাকে", "আমাগো" to "আমাদের",
             "কেনো" to "কেন", "এক্টু" to "একটু", "অনেক্ক" to "অনেক"
-        )
-        replacements.forEach { (wrong, right) ->
-            value = Regex("(?<![\\p{L}])" + Regex.escape(wrong) + "(?![\\p{L}])", RegexOption.IGNORE_CASE).replace(value, right)
+        ).map { (wrong, right) ->
+            Regex("(?<![\\p{L}])" + Regex.escape(wrong) + "(?![\\p{L}])", RegexOption.IGNORE_CASE) to right
         }
-        value = value.replace(Regex("\\s+([।,?!])"), "$1")
-            .replace(Regex("([,;:])(?=\\S)"), "$1 ")
-            .replace(Regex("\\s{2,}"), " ")
+    }
+    private val spaceBeforeMark = Regex("\\s+([।,?!])")
+    private val markWithoutSpace = Regex("([,;:])(?=\\S)")
+    private val manySpaces = Regex("\\s{2,}")
+
+    /** সাধারণ বাংলা বানান/যতিচিহ্নের হালকা অফলাইন সংশোধন; নাম বা অর্থ অনুমান করে বদলায় না। */
+    fun fixBengaliText(input: String): String {
+        var value = Normalizer.normalize(input.trim(), Normalizer.Form.NFC)
+        spokenFixes.forEach { (regex, right) -> value = regex.replace(value, right) }
+        value = value.replace(spaceBeforeMark, "$1")
+            .replace(markWithoutSpace, "$1 ")
+            .replace(manySpaces, " ")
         if (value.isNotEmpty() && value.last() !in "।?!") value += "।"
         return value
     }
@@ -3566,8 +3572,8 @@ object HtmlApps {
             "MOTION AND PHYSICS (77-86): weight and inertia, gradual acceleration and braking, suspension, body roll and lean in turns, wheels spinning at true ground speed, debris, dust and short screen shake on hits, bounce and roll, trailing dust or spray, a fixed 1/60 s physics step with the frame time clamped. " +
             "SOUND (84-85): synthesize with Web Audio only what the game needs: engine hum that follows speed, rain hiss, footsteps, gunfire, explosions, coin chimes, jump and slide, city or wind ambience, quieter with distance. " +
             "CAMERA AND MOOD (87-94): a natural 35-50mm lens feel, smooth delayed follow, subtle handheld sway, gentle bloom on bright lights only, subtle vignette and film grain, cool shadows with warm lights. " +
-            "STEP 4 OPTIMIZE (99): set the pixel ratio to Math.min(window.devicePixelRatio || 1, 1.5), reuse geometry, buffers, objects and pre-rendered textures, simplify or skip far objects, and hold 30-60 fps in an Android WebView. Drop an effect before dropping the frame rate. " +
-            "STEP 5 CHECK: controls, score, high score, pause, restart and win or loss still work. Realism never changes the rules of the game or hides what the player must see. " +
+            "STEP 4 CHECK: controls, score, high score, pause, restart and win or loss still work, and every main action has its own Web Audio sound and a small pooled particle burst; audio starts after the first tap. Realism never changes the rules of the game or hides what the player must see. " +
+            "STEP 5 OPTIMIZE (99): set the pixel ratio to Math.min(window.devicePixelRatio || 1, 1.5), reuse geometry, buffers, objects and pre-rendered textures, simplify or skip far objects, and hold 30-60 fps in an Android WebView. Drop an effect before dropping the frame rate. " +
             "GENRE PRESETS. Bike, car or rickshaw, especially a wet night road: puddles, headlights, body lean, cracked road, tyre marks, street lamps. " +
             "Free Fire style battle royale or shooter: true 3D, virtual joystick with aim, fire, reload and crouch, shrinking safe zone, buildings, trees and crates as cover, muzzle flash, tracers, smoke, explosions, hit debris, screen shake, health and armor HUD, moving enemy AI. " +
             "Ghost or horror: dark night, uneven torch beam, light shafts, peeling plaster, dust motes. " +
@@ -4244,17 +4250,17 @@ object CompanionStyle {
         val male = gender == Gender.MALE
         val ask = when (mood) {
             Emotion.SAD ->
-                if (male) listOf("আরেকটু খুলে বলবি?", "এখন কেমন লাগতেছে রে?", "কোনটা সবচেয়ে বেশি খোঁচাইতেছে?")
-                else listOf("আরেকটু বলবে আমাকে?", "এখন কেমন লাগছে তোমার?", "আমি কি শুধু শুনবো, নাকি একসাথে কিছু ভাববো?")
+                if (male) listOf("আরেকটু খুলে বলবি?", "এখন কেমন লাগতেছে রে?", "কোনটা সবচেয়ে বেশি খোঁচাইতেছে?", "আমি আছি দোস্ত, পুরাটা ঝাড়বি?")
+                else listOf("আরেকটু বলবে আমাকে?", "এখন কেমন লাগছে তোমার?", "আমি কি শুধু শুনবো, নাকি একসাথে কিছু ভাববো?", "আমি পাশেই আছি, একটু খুলে বলবে?")
             Emotion.HAPPY ->
-                if (male) listOf("তারপর কী হইল?", "কারে কারে জানাইলি?", "সেলিব্রেট করবি কেমনে?")
-                else listOf("তারপর কী হলো বলো না?", "আর কাকে জানিয়েছো?", "কীভাবে উদযাপন করবে, শুনি?")
+                if (male) listOf("তারপর কী হইল?", "কারে কারে জানাইলি?", "সেলিব্রেট করবি কেমনে?", "ট্রিট কবে দিতাছস, ক?")
+                else listOf("তারপর কী হলো বলো না?", "আর কাকে জানিয়েছো?", "কীভাবে উদযাপন করবে, শুনি?", "ইশ, শুনে আমারও ভালো লাগছে! মিষ্টি খাওয়াবে তো?")
             Emotion.PLAYFUL ->
                 if (male) listOf("কোনটা আগে করবি?", "রাজি আছস?")
                 else listOf("কোনটা আগে করবে?", "রাজি তো?")
             else ->
-                if (male) listOf("তারপর, আর কী খবর?", "চা-টা খাইছস?")
-                else listOf("আচ্ছা, আজ দিনটা কেমন গেল?", "পানি খেয়েছো তো?")
+                if (male) listOf("তারপর, আর কী খবর?", "চা-টা খাইছস?", "আজকের প্ল্যান কী রে?")
+                else listOf("আচ্ছা, আজ দিনটা কেমন গেল?", "পানি খেয়েছো তো?", "তোমার আজকের সবচেয়ে ভালো মুহূর্তটা কী ছিল?")
         }
         return "${reply} ${ask.random()}"
     }

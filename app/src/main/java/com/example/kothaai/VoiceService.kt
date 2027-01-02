@@ -151,7 +151,8 @@ class VoiceService : Service() {
         val step = object : Runnable {
             override fun run() {
                 if (bubble !== view) return
-                val active = !UiState.batterySaver && view.visibility == View.VISIBLE &&
+                val screenOn = (getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive != false
+                val active = screenOn && !UiState.batterySaver && view.visibility == View.VISIBLE &&
                     (UiState.orb == OrbState.LISTENING || UiState.orb == OrbState.SPEAKING)
                 val wasSmall = small
                 small = active && !small
@@ -160,7 +161,7 @@ class VoiceService : Service() {
                     val scale = if (small) 0.85f else 1f
                     view.animate().scaleX(scale).scaleY(scale).alpha(if (small) 0.7f else 1f).setDuration(450).start()
                 }
-                view.postDelayed(this, if (active) 450L else if (UiState.batterySaver) 3000L else 1000L)
+                view.postDelayed(this, if (active) 450L else if (!screenOn || UiState.batterySaver) 3000L else 1000L)
             }
         }
         view.post(step)

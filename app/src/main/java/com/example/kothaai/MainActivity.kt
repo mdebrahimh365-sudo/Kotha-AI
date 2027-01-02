@@ -4852,6 +4852,17 @@ private fun finishApk(dir: java.io.File, part: java.io.File, tag: java.io.File):
         tag.delete()
         throw UpdateProblem("যা নামলো সেটা APK ফাইল না। Wi-Fi-তে লগইন পেজ আছে কি না দেখো, বা ব্রাউজার দিয়ে ডাউনলোড করো।")
     }
+    // অর্ধেক নামা বা ভাঙা ফাইল ইনস্টলারে যাওয়ার আগেই ধরা পড়বে
+    val whole = try {
+        java.util.zip.ZipFile(part).use { it.getEntry("AndroidManifest.xml") != null && it.getEntry("classes.dex") != null }
+    } catch (e: java.io.IOException) {
+        false
+    }
+    if (!whole) {
+        part.delete()
+        tag.delete()
+        throw UpdateProblem("ডাউনলোড করা APK ফাইলটা ভাঙা। আবার ডাউনলোড করো।")
+    }
     val apk = java.io.File(dir, "kotha-update.apk")
     apk.delete()
     if (!part.renameTo(apk)) throw UpdateProblem("ফাইলটা সেভ করা গেল না। আবার চেষ্টা করো।")

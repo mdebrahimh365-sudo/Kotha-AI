@@ -299,10 +299,19 @@ object PhoneTools {
 
     private val sosHandler = Handler(Looper.getMainLooper())
 
-    fun stopSosFlash() = sosHandler.removeCallbacksAndMessages(null)
+    private var sosContext: Context? = null
+    private var torchId: String? = null
+
+    fun stopSosFlash() {
+        sosHandler.removeCallbacksAndMessages(null)
+        // মাঝপথে থামালে টর্চ যেন জ্বলে না থাকে
+        sosContext?.let { setTorch(it, false) }
+        sosContext = null
+    }
 
     fun startSosFlash(context: Context) {
         stopSosFlash()
+        sosContext = context.applicationContext
         val pattern = listOf(180L, 180L, 180L, 180L, 180L, 180L, 540L, 540L, 540L, 540L, 540L, 540L, 180L, 180L, 180L, 180L, 180L, 180L)
         var on = false
         var index = 0
@@ -310,6 +319,7 @@ object PhoneTools {
             override fun run() {
                 if (index >= pattern.size) {
                     setTorch(context, false)
+                    sosContext = null
                     return
                 }
                 on = !on
@@ -323,7 +333,7 @@ object PhoneTools {
 
     fun setTorch(context: Context, on: Boolean): String? = try {
         val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val id = cm.cameraIdList.firstOrNull {
+        val id = torchId ?: cm.cameraIdList.firstOrNull {
             val ch = cm.getCameraCharacteristics(it)
             ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
                 ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
@@ -333,6 +343,7 @@ object PhoneTools {
         if (id == null) "এই ফোনে ফ্ল্যাশলাইট নেই।"
         else {
             cm.setTorchMode(id, on)
+            torchId = id
             null
         }
     } catch (e: Exception) {
