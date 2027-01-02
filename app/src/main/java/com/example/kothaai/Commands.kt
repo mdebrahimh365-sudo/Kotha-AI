@@ -2070,11 +2070,13 @@ fun main() {
             if (previous != null && kind == "other") return done("${reason} আগের গেমটা যেমন ছিল তেমনই আছে।", null)
             val name = when (kind) {
                 "ttt" -> "টিক-ট্যাক-টো"
-                "race" -> "কার রেসিং"
+                "race" -> "হাইওয়ে রেসিং"
+                "hill" -> "হিল ক্লাইম্ব"
+                "color" -> "কালারিং"
                 "quiz" -> "কুইজ"
-                "3d" -> "3D রোড ডজ"
-                "3dspace" -> "3D স্পেস শুটার"
-                "3drun" -> "3D কিউব রান"
+                "3d" -> "3D হাইওয়ে রেসিং"
+                "3dspace" -> "স্পেস শুটার"
+                "3drun" -> "সাবওয়ে রানার"
                 else -> "সাপ"
             }
             done("${reason} তাই অফলাইনের তৈরি ${name} গেমটা দিলাম।", HtmlApps.offline(kind))
@@ -2883,24 +2885,28 @@ fun main() {
 internal object AiClient {
 
     const val GAME_SYSTEM =
-        "You are an expert HTML5 mobile game developer. Reply with exactly one complete, working, single-file HTML document and nothing else. " +
-            "Visible text in the game is Bangla. Make every game 3D unless the user asks for 2D, using Canvas perspective projection, CSS 3D " +
-            "or small procedural WebGL. Fill a portrait phone screen without scrolling and use devicePixelRatio up to 2. " +
-            "GAME FEEL: a start screen with one-line instructions, neon cinematic visuals, capped particle bursts, brief screen shake, " +
-            "short Web Audio sound effects made with oscillators (create the AudioContext only after the first touch), " +
-            "and fair hitboxes slightly smaller than what is drawn. " +
-            "CONTROLS: pick what suits the game (a virtual joystick drawn on screen, or swipe and drag), plus large buttons for actions; " +
-            "use pointer events with touch-action:none and user-select:none, react on pointerdown (never wait for click), " +
-            "support holding one control while pressing another. " +
-            "PROGRESSION: levels with a visible level-up moment, difficulty that rises gradually and stays playable, a few lives. " +
-            "HUD: a compact row with score, high score and level that never covers the play area; keep the high score in localStorage " +
-            "inside try/catch under a key unique to this game. " +
-            "FLOW: a Pause button, automatic pause on visibilitychange, a clear game-over panel, and a Restart button that resets " +
-            "every variable without reloading and never starts a second animation loop or timer. " +
-            "TIMING: one requestAnimationFrame loop with delta time capped at 0.05s so speed is the same on 60Hz and 120Hz screens. " +
-            "No external files, libraries, fonts or network requests. " +
-            "Before answering, check that every variable and function you use is defined, that the game can be started, won or lost, " +
-            "and restarted, and that the file ends with </html>. A complete working game matters more than extra features."
+        "You are an expert HTML5 mobile game developer who makes rich, colorful, console-style games. Reply with exactly one complete, working, single-file HTML document and nothing else. " +
+            "Visible text in the game is Bangla. Give racing, runner and shooting games a 3D or 2.5D feel with Canvas perspective projection, CSS 3D or small procedural WebGL; " +
+            "use layered 2D for coloring, drawing, puzzle and side-view hill games, or when the user asks for 2D. Fill a portrait phone screen without scrolling and use devicePixelRatio up to 2. " +
+            "OFFLINE ONLY: the game runs inside an Android WebView with the network blocked, so never use external images, CDNs, libraries, fonts or requests. Draw every texture, prop and character procedurally on Canvas or inline SVG, with gradients and shading. " +
+            "WORLD (mandatory wherever the genre has a world): a vibrant gradient sky with day, sunset or neon themes, clouds, and parallax mountain or city skyline silhouettes; " +
+            "textured ground or road (asphalt grain, dashed lane lines, striped curbs, dirt and grass shoulders, scrolling depth); " +
+            "roadside houses and buildings with roofs, glowing windows and shadows, trees with trunks and layered green canopies, and street lamps, all moving with correct depth. " +
+            "Pre-render heavy static layers to an offscreen canvas and recycle objects so it stays at 60fps on a mid-range phone. " +
+            "JUICE: soft shadows under characters and vehicles, speed lines, dust and smoke, explosions and sparks with a capped particle count, floating +10 score popups, brief screen shake on hits. " +
+            "GENRE TEMPLATES (follow the one that fits, and adapt the same quality to any other idea): " +
+            "(1) Car racing or highway traffic: perspective road with textured lanes, buildings and trees rushing past, traffic cars, coins, nitro boost, left and right steering plus a brake button. " +
+            "(2) Endless runner like Subway Surfers: 3-lane perspective track, swipe and buttons to switch lanes, jump and slide, oncoming trains and barriers, glowing coins, magnet and shield, a chaser for tension. " +
+            "(3) Hill climb: smooth procedural hills, wheels with spring suspension, gas and brake pedals, fuel cans, flip bonus, clouds, background trees and mountains. " +
+            "(4) Battle shooter like Free Fire, top-down with 3D feel: virtual joystick plus fire, aim and reload buttons, shrinking safe zone, buildings, trees and crates as cover, enemies that move and shoot, health bar, loot drops, kill counter. " +
+            "(5) Coloring or drawing: clean Canvas or SVG pictures (cars, houses, flowers, animals), bright color tray, brush size, fill bucket, undo and clear, sparkles when saved or finished. " +
+            "CONTROLS: built for thumbs (swipe, drag, large buttons or an on-screen joystick); use pointer events with touch-action:none and user-select:none, react on pointerdown (never wait for click), support multi-touch. " +
+            "AUDIO: Web Audio API only, unlocked on the first tap: the sounds the genre needs (engine hum, coin chime, jump, shot, crash, victory fanfare). " +
+            "HUD: a compact row with score, high score, coins and lives or health, plus Pause and Restart, never covering the play area; keep the high score in localStorage inside try/catch under a key unique to this game. Untimed creative games may skip score and lives. " +
+            "FLOW: a start screen with one-line instructions, levels with rising but fair difficulty, hitboxes slightly smaller than drawn, automatic pause on visibilitychange, a clear game-over panel, and a Restart that resets every variable without reloading or starting a second loop. " +
+            "TIMING: one requestAnimationFrame loop with delta time capped at 0.05s so speed matches on 60Hz and 120Hz screens. " +
+            "Before answering, check that every variable and function you use is defined, that no top-level variable is named like a window property (history, location, name, status), " +
+            "that the game can be started, won or lost and restarted, and that the file ends with </html>. A complete working game matters more than extra features."
 
     fun gameTask(request: String): String =
         if (HtmlApps.is3d(request)) {
@@ -2911,7 +2917,7 @@ internal object AiClient {
     const val GAME_TASK =
         "Return only one complete self-contained HTML file (<!DOCTYPE html> to </html>) with inline CSS and JavaScript, " +
             "mobile friendly with touch controls, pause and restart buttons, sound effects, particles, levels and a saved high score, " +
-            "no external links or assets, at most about 700 lines. " +
+            "no external links or assets, detailed procedural scenery, at most about 900 lines. " +
             "When the player wins call if(window.KothaBridge)KothaBridge.onGameEvent('win',score); once per round, " +
             "and on a new high score call if(window.KothaBridge)KothaBridge.onGameEvent('highscore',score); once at game over. " +
             "score must be a number."
@@ -3014,7 +3020,7 @@ internal object AiClient {
             connection = c
             c.requestMethod = "POST"
             c.connectTimeout = 15000
-            c.readTimeout = if (systemOverride == GAME_SYSTEM) 150000 else if (raw || question.contains("html", ignoreCase = true)) 90000 else 40000
+            c.readTimeout = if (systemOverride == GAME_SYSTEM) 210000 else if (raw || question.contains("html", ignoreCase = true)) 90000 else 40000
             c.instanceFollowRedirects = false
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")

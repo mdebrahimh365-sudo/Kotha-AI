@@ -4201,8 +4201,15 @@ private fun GameBuilderChat(pal: Pal, session: ChatSession, commands: Commands, 
         session = session,
         greeting = "হাই! আজকে কী গেম বানাব?",
         hint = "কী গেম বানাবেন বা কী বদলাবেন বলুন...",
-        busyText = "গেম বানাচ্ছি… আড়াই মিনিট পর্যন্ত লাগতে পারে",
-        starters = listOf("সাপ গেম", "3D কিউব রান", "3D স্পেস শুটার", "কার রেসিং", "কুইজ গেম").map { name -> name to { send(if ("গেম" in name) "${name} বানাও" else "${name} গেম বানাও") } } +
+        busyText = "গেম বানাচ্ছি… সাড়ে তিন মিনিট পর্যন্ত লাগতে পারে",
+        starters = listOf(
+            "গাড়ি গেম (রাস্তা ও ঘরবাড়ি)" to "গাড়ি রেসিং গেম বানাও: রাস্তা, ঘরবাড়ি, গাছ, ট্রাফিক, কয়েন আর নাইট্রোসহ",
+            "Subway Runner" to "Subway Runner গেম বানাও: ৩ লেন, লাফ, স্লাইড, ট্রেন, কয়েন, ম্যাগনেট আর শিল্ডসহ",
+            "Hill Climb" to "Hill Climb গেম বানাও: পাহাড়ি রাস্তা, গ্যাস-ব্রেক, ফুয়েল আর ফ্লিপ বোনাসসহ",
+            "Shooting (Battle)" to "Shooting Battle গেম বানাও: জয়স্টিক, ফায়ার, রিলোড, সেফ জোন, শত্রু আর লুটসহ",
+            "কালারিং গেম" to "কালারিং গেম বানাও: গাড়ি, ঘর, ফুল আর প্রাণীর ছবি, রং প্যালেট, ব্রাশ, ফিল আর আনডুসহ"
+        ).map { (label, prompt) -> label to { send(prompt) } } +
+            listOf("সাপ গেম", "3D কিউব রান", "3D স্পেস শুটার", "কুইজ গেম").map { name -> name to { send(if ("গেম" in name) "${name} বানাও" else "${name} গেম বানাও") } } +
             listOf<Pair<String, () -> Unit>>("📂 সেভ করা গেম" to { showSaved = true }),
         onClose = onClose,
         onSend = {
