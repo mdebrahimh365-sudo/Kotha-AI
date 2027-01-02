@@ -17,13 +17,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Set version 4.9 (49) and release signing
+      - name: Set version 5.0 (50) and release signing
         run: |
           test -f debug.keystore || { echo "debug.keystore is missing from the repo root"; exit 1; }
           F=$(ls app/build.gradle app/build.gradle.kts 2>/dev/null | head -1)
           test -n "$F" || { echo "app/build.gradle(.kts) not found"; exit 1; }
-          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 49/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"4.9\"/" "$F"
-          grep -q "versionCode = 49" "$F" || { echo "versionCode not found in $F"; exit 1; }
+          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode = 50/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName = \"5.0\"/" "$F"
+          grep -q "versionCode = 50" "$F" || { echo "versionCode not found in $F"; exit 1; }
           if ! grep -q "release-signing.gradle" "$F"; then
             case "$F" in
               *.kts) printf '\napply(from = "release-signing.gradle")\n' >> "$F" ;;
@@ -43,7 +43,7 @@ jobs:
           INFO=$("$TOOLS/aapt2" dump badging "$APK")
           grep -q "^package: name='com.example.kothaai'" <<< "$INFO" || { echo "applicationId must stay com.example.kothaai"; exit 1; }
           if grep -q "application-debuggable" <<< "$INFO"; then echo "APK is still debuggable"; exit 1; fi
-          grep -q "versionCode='49' versionName='4.9'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
+          grep -q "versionCode='50' versionName='5.0'" <<< "$INFO" || { echo "Wrong version in APK"; exit 1; }
           if gh release download v4.0 --pattern '*.apk' --dir old; then
             NEW_ID=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$INFO")
             OLD_ID=$("$TOOLS/aapt2" dump badging old/*.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
@@ -54,23 +54,28 @@ jobs:
           if grep -qs 'isAccessibilityTool="true"' app/src/main/res/xml/accessibility_service_config.xml; then
             echo "::warning::isAccessibilityTool=true can trigger a Play Protect 'deceptive accessibility tool' warning"
           fi
-          cp "$APK" KothaAI-v4.9.apk
+          cp "$APK" KothaAI-v5.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: KothaAI-v49
-          path: KothaAI-v4.9.apk
+          name: KothaAI-v50
+          path: KothaAI-v5.0.apk
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.9
-          name: কথা AI v4.9
+          tag_name: v5.0
+          name: কথা AI v5.0
           make_latest: 'true'
           fail_on_unmatched_files: true
-          files: KothaAI-v4.9.apk
+          files: KothaAI-v5.0.apk
           body: |
-            • গেম স্টুডিওর AI এখন আলো, আকাশ, রাস্তা, পানি, শব্দ আর ক্যামেরার বাস্তবতার নিয়ম মেনে গেম বানায়
-            • তৈরি গেমের পাশে নতুন বোতাম: রিয়েলিস্টিক করো, ফাস্ট করো, সাউন্ড ও পার্টিকেল
-            • নতুন দ্রুত-বোতাম: Free Fire স্টাইল 3D, রাতের ভেজা রাস্তা, রিকশা, ভূত আর নৌকার গেম
-            • অফলাইন গেমগুলো ফোনে আরও হালকা চলে
+            • "পড়ায় হেল্প করো" বললে আর ভুল করে SOS চালু হবে না, STOP বা "SOS বন্ধ করো"-তে ফ্ল্যাশ থামবে
+            • অন্ধকারে ক্যামেরা নিজে থেকে একটু উজ্জ্বল হবে
+            • নতুন ইনস্টল করা অ্যাপ তাড়াতাড়ি চিনবে, আরও অ্যাপের নাম বুঝবে
+            • একই নোটিফিকেশন বারবার পড়বে না, গোপন মেসেজের সুরক্ষা আরও কড়া
+            • ক্যামেরায় ছুঁলে ফোকাসের গোল চিহ্ন, SOS থামালে টর্চ নিভবে
+            • গেম স্টুডিওর AI এখন দেখে, বাছে, বানায়, যাচাই করে, তারপর ফোনের জন্য হালকা করে
+            • প্রতিটা মূল কাজে শব্দ আর পার্টিকেল ইফেক্ট রাখতে বলা হয়েছে
+            • নামানো আপডেট ভাঙা থাকলে ইনস্টলের আগেই ধরা পড়বে
+            • কথা গুছিয়ে লেখার কাজ আরও দ্রুত, আর মেয়ে ও ছেলে দুই সঙ্গীর নতুন কিছু কথা
             • আগের ভার্সনের ওপর সরাসরি আপডেট হবে, আনইনস্টল করতে হবে না
